@@ -3,6 +3,8 @@ import {
   Building2,
   ChartGantt,
   TriangleAlert,
+  MessageSquare,
+  PhoneCall,
   Users,
   Search,
   LogOut,
@@ -21,15 +23,20 @@ import { ProjectsPanel } from './components/ProjectsPanel';
 import { UsersPanel } from './components/UsersPanel';
 import { AssistantPanel } from './components/AssistantPanel';
 import { DevTestPage } from './components/DevTestPage';
+import { WeeklyPlanPanel } from './components/WeeklyPlanPanel';
+import { WhatsappWebPanel } from './components/WhatsappWebPanel';
+import { CallsInboxPanel } from './components/CallsInboxPanel';
 import { LocalClient } from './planning/client';
 import { Planning } from './planning/Planning';
 
-type NavTab = 'projects' | 'planning' | 'decisions' | 'users' | 'assistant';
+type NavTab = 'projects' | 'planning' | 'decisions' | 'whatsapp' | 'calls' | 'users' | 'assistant';
 
 const NAV_ITEMS: Array<{ id: NavTab; label: string; icon: typeof Building2 }> = [
   { id: 'projects', label: 'Obras y Edificios', icon: Building2 },
   { id: 'planning', label: 'Planificación', icon: ChartGantt },
   { id: 'decisions', label: 'Trabas y Decisiones', icon: TriangleAlert },
+  { id: 'whatsapp', label: 'WhatsApp', icon: MessageSquare },
+  { id: 'calls', label: 'Llamadas', icon: PhoneCall },
   { id: 'users', label: 'Equipo y permisos', icon: Users },
   { id: 'assistant', label: 'Consultas rápidas', icon: Search },
 ];
@@ -139,8 +146,14 @@ export function App() {
     );
   }
 
+  const isFullBleed = activeTab === 'whatsapp' || activeTab === 'calls';
+
   return (
-    <div className="min-h-screen bg-[#F6F5F1] flex flex-col lg:flex-row">
+    <div
+      className={`bg-[#F6F5F1] flex flex-col lg:flex-row ${
+        isFullBleed ? 'h-screen overflow-hidden' : 'min-h-screen'
+      }`}
+    >
       <aside className="relative lg:w-[232px] shrink-0 bg-[#132347] text-[#F1F5F9] flex flex-col lg:sticky lg:top-0 lg:h-screen">
         <div className="px-4 py-3 lg:p-5 border-b border-[#24407D]">
           <div className="flex items-center gap-2.5">
@@ -201,8 +214,8 @@ export function App() {
         </div>
       </aside>
 
-      <div className="flex-1 flex flex-col min-w-0">
-        <header className="min-h-[56px] gap-3 py-2 bg-white border-b border-[#E2E0D8] px-4 lg:px-8 flex items-center justify-between">
+      <div className={`flex-1 flex flex-col min-w-0 ${isFullBleed ? 'min-h-0 overflow-hidden' : ''}`}>
+        <header className="h-[56px] shrink-0 gap-3 py-2 bg-white border-b border-[#E2E0D8] px-4 lg:px-8 flex items-center justify-between">
           <h1 className="text-[17px] font-semibold text-[#17191C]">
             {NAV_ITEMS.find((n) => n.id === activeTab)?.label}
           </h1>
@@ -214,7 +227,13 @@ export function App() {
           </div>
         </header>
 
-        <main className="flex-1 px-3 py-4 sm:px-6 lg:px-8 lg:py-7 wrap-anywhere max-w-[1280px] w-full">
+        <main
+          className={
+            isFullBleed
+              ? 'flex-1 flex flex-col min-w-0 min-h-0 overflow-hidden p-0'
+              : 'flex-1 px-3 py-4 sm:px-6 lg:px-8 lg:py-7 wrap-anywhere max-w-[1280px] w-full'
+          }
+        >
           {workspace === 'error' && (
             <div role="alert" className="mb-4">
               No pudimos cargar las obras.{' '}
@@ -225,11 +244,18 @@ export function App() {
             <p role="status">Cargando planificación…</p>
           )}
           {(activeTab === 'planning' || activeTab === 'decisions') && workspace === 'ready' && planning && (
-            <Planning client={planning} path={path} navigate={navigate} />
+            <>
+              {(path === '/trabas' || path === '/trabas/') && (
+                <WeeklyPlanPanel projects={projects} />
+              )}
+              <Planning client={planning} path={path} navigate={navigate} />
+            </>
           )}
           {activeTab === 'projects' && (
             <ProjectsPanel user={user} projects={projects} onRefresh={loadWorkspaceData} />
           )}
+          {activeTab === 'whatsapp' && <WhatsappWebPanel users={users} />}
+          {activeTab === 'calls' && <CallsInboxPanel projects={projects} users={users} />}
           {activeTab === 'users' && (
             <UsersPanel
               currentUser={user}

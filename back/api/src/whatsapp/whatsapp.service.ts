@@ -29,6 +29,7 @@ import {
 } from '@destraba/shared';
 import { EventChannel, type Prisma } from '@destraba/database';
 import { AiService } from '../ai/ai.service';
+import { RoleSimulatorService } from '../omnichannel/role-simulator.service';
 import { PrismaService } from '../prisma/prisma.service';
 import type { AuthUserContext } from '../common/tenant-context';
 
@@ -71,11 +72,23 @@ export class WhatsappService implements OnModuleInit, OnModuleDestroy {
   private redis: Redis;
   private outboundQueue: Queue<WaOutboundJob>;
   private inboundWorker: Worker<WaInboundJob>;
+  private transportMode: 'real' | 'sim' =
+    process.env.WA_TRANSPORT === 'sim' ? 'sim' : 'real';
 
   constructor(
     private readonly prisma: PrismaService,
     @Optional() private readonly aiService?: AiService,
+    @Optional() private readonly roleSimulator?: RoleSimulatorService,
   ) {}
+
+  getTransportMode(): 'real' | 'sim' {
+    return this.transportMode;
+  }
+
+  setTransportMode(mode: 'real' | 'sim') {
+    this.transportMode = mode;
+    return { transportMode: this.transportMode };
+  }
 
   private getMediaRoot() {
     return path.resolve(process.env.WA_MEDIA_PATH || '.wa_media');
@@ -293,8 +306,20 @@ export class WhatsappService implements OnModuleInit, OnModuleDestroy {
     const configured = ctx.tenantSlug === this.config.tenantSlug;
     const state = configured ? await this.readStatus() : null;
     const canLink = configured && ctx.tenantRole === 'TENANT_ADMIN';
+    if (this.transportMode === 'sim') {
+      return {
+        status: 'CONNECTED' as const,
+        transportMode: this.transportMode,
+        qrDataUrl: null,
+        info: { pushname: 'Destraba (Simulador LLM)', phone: 'simulado' },
+        updatedAt: new Date().toISOString(),
+        canLink,
+        canSend: this.canSend(ctx),
+      };
+    }
     return {
       status: configured ? state?.status ?? 'OFFLINE' : 'NOT_CONFIGURED',
+      transportMode: this.transportMode,
       qrDataUrl: canLink && state?.status === 'QR_READY' ? state.qrDataUrl : null,
       info: state?.status === 'CONNECTED' && this.canSend(ctx) ? state.info : null,
       updatedAt: state?.updatedAt ?? null,
@@ -309,12 +334,78 @@ export class WhatsappService implements OnModuleInit, OnModuleDestroy {
     if (!parsed.success) {
       throw new BadRequestException('Ingresa un número con código de país y un mensaje de hasta 2000 caracteres.');
     }
-    const { to, projectId } = parsed.data;
+    const { to, message, projectId } = parsed.data;
     if (projectId && !await this.prisma.project.findFirst({
       where: { id: projectId, tenantId: ctx.tenantId },
       select: { id: true },
     })) {
       throw new BadRequestException('La obra no pertenece a tu constructora.');
+    }
+
+    // Channel-agnostic LLM Role Simulator transport (saves identical SiteEvent inbound reply)
+    if (this.transportMode === 'sim') {
+      const simJobId = `sim_${Date.now()}`;
+      const simReply = this.roleSimulator
+        ? await this.roleSimulator.simulateWhatsappReply({
+            tenantId: ctx.tenantId,
+            projectId,
+            toPhone: to,
+            outboundMessage: message,
+          })
+        : {
+            senderName: 'Contacto de Obra',
+            replyText: 'Recibido, reviso ahora mismo y te confirmo.',
+            usedLlm: false,
+          };
+
+      const now = new Date();
+      await this.prisma.siteEvent.create({
+        data: {
+          tenantId: ctx.tenantId,
+          projectId: projectId ?? null,
+          channel: EventChannel.WHATSAPP_DM,
+          externalId: `sim_out_${Date.now()}_${randomUUID().slice(0, 6)}`,
+          senderRef: 'Destraba (Saliente)',
+          senderName: `Destraba → ${simReply.senderName}`,
+          rawText: message,
+          capturedAt: now,
+          extractedJson: { simulated: true, direction: 'outbound', to },
+        },
+      });
+
+      await this.prisma.siteEvent.create({
+        data: {
+          tenantId: ctx.tenantId,
+          projectId: projectId ?? null,
+          channel: EventChannel.WHATSAPP_DM,
+          externalId: `sim_in_${Date.now()}_${randomUUID().slice(0, 6)}`,
+          senderRef: to,
+          senderName: simReply.senderName,
+          rawText: simReply.replyText,
+          capturedAt: new Date(now.getTime() + 1000),
+          extractedJson: { simulated: true, direction: 'inbound', usedLlm: simReply.usedLlm },
+        },
+      });
+
+      await this.prisma.auditLog.create({
+        data: {
+          tenantId: ctx.tenantId,
+          projectId,
+          actorUserId: ctx.userId,
+          actorEmail: ctx.email,
+          action: 'WA_MESSAGE_SIMULATED',
+          payloadJson: { to, jobId: simJobId, replyFrom: simReply.senderName },
+        },
+      }).catch(() => undefined);
+
+      return {
+        queued: true,
+        jobId: simJobId,
+        simulatedReply: {
+          senderName: simReply.senderName,
+          text: simReply.replyText,
+        },
+      };
     }
 
     const state = await this.readStatus();
@@ -347,6 +438,9 @@ export class WhatsappService implements OnModuleInit, OnModuleDestroy {
 
   async getSendStatus(ctx: AuthUserContext, jobId: string) {
     if (!this.canSend(ctx)) throw new ForbiddenException();
+    if (jobId.startsWith('sim_')) {
+      return { status: 'SENT' as const };
+    }
     const job = /^\d+$/.test(jobId) ? await this.outboundQueue.getJob(jobId) : null;
     if (!job || job.data.tenantId !== ctx.tenantId || job.data.requestedByUserId !== ctx.userId) {
       throw new NotFoundException('Envío de WhatsApp no encontrado.');
@@ -366,7 +460,11 @@ export class WhatsappService implements OnModuleInit, OnModuleDestroy {
       take: 30,
     });
     if (!Array.isArray(rows)) return rows;
-    return rows.map((row) => {
+    const filtered =
+      this.transportMode === 'sim'
+        ? rows.filter((row) => Boolean((row.extractedJson as { simulated?: boolean } | null)?.simulated))
+        : rows;
+    return filtered.map((row) => {
       const extracted = row.extractedJson as { chatId?: string; chatName?: string; media?: StoredMediaMetadata } | null;
       if (!extracted?.media) return row;
       const { storageKey: _hidden, ...publicMedia } = extracted.media;

@@ -16,6 +16,11 @@ export class WhatsappController {
     return this.whatsappService.getStatus(user);
   }
 
+  @Post('mode')
+  setMode(@Body('mode') mode: 'real' | 'sim') {
+    return this.whatsappService.setTransportMode(mode === 'sim' ? 'sim' : 'real');
+  }
+
   @Post('send')
   send(@CurrentUser() user: AuthUserContext, @Body() body: unknown) {
     return this.whatsappService.sendMessage(user, body);

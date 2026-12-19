@@ -1,0 +1,4 @@
+﻿WBS,Partida,Fecha_Inicio,Fecha_Fin,Duracion,Material,Cantidad_Requerida,Unidad,Responsable
+SEM-01,Instalación WC piso 4 Torre Norte,2026-12-21,2026-12-23,3,WC Cerámico Completo,20,unidad,Jefe de Terreno
+SEM-02,Perforación anclajes fachada,2026-12-22,2026-12-23,2,Taladro Percutor Industrial,1,unidad,Jefe de Maquinaria
+SEM-03,Enfierradura losa piso 5,2026-12-23,2026-12-25,3,Acero A630-420H,12,ton,Jefe de Obra

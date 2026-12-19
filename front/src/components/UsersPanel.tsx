@@ -35,6 +35,23 @@ export function UsersPanel({ currentUser, users, projects, onRefresh }: UsersPan
   const [projectRole, setProjectRole] = useState('FIELD_CHIEF');
   const [busy, setBusy] = useState(false);
   const [message, setMessage] = useState<string | null>(null);
+  const [editingPhoneId, setEditingPhoneId] = useState<string | null>(null);
+  const [phoneDraft, setPhoneDraft] = useState('');
+
+  async function handleSavePhone(userId: string) {
+    setBusy(true);
+    setMessage(null);
+    try {
+      await api.updateUserRoles(userId, { phone: phoneDraft.trim() || null });
+      setEditingPhoneId(null);
+      await onRefresh();
+      setMessage('Teléfono actualizado correctamente.');
+    } catch (err) {
+      setMessage(err instanceof Error ? err.message : 'No se pudo actualizar el teléfono.');
+    } finally {
+      setBusy(false);
+    }
+  }
 
   async function handleCreateUser(e: React.FormEvent) {
     e.preventDefault();
@@ -247,7 +264,48 @@ export function UsersPanel({ currentUser, users, projects, onRefresh }: UsersPan
                   <div className="text-[12px] text-[#6B7280] font-numeric">{u.email}</div>
                 </td>
                 <td className="md:py-3.5 px-4 min-w-0 font-numeric text-[13px] text-[#4B525E]">
-                  {u.phone || '—'}
+                  {canEditRoles && editingPhoneId === u.id ? (
+                    <div className="flex items-center gap-1.5">
+                      <input
+                        type="tel"
+                        value={phoneDraft}
+                        onChange={(e) => setPhoneDraft(e.target.value)}
+                        placeholder="+56912345678"
+                        className="h-8 w-36 px-2 rounded-[5px] border border-[#C8C5BA] bg-white text-[13px]"
+                      />
+                      <button
+                        type="button"
+                        disabled={busy}
+                        onClick={() => void handleSavePhone(u.id)}
+                        className="h-8 px-2.5 rounded-[5px] bg-[#132347] text-white text-[12px]"
+                      >
+                        Guardar
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => setEditingPhoneId(null)}
+                        className="h-8 px-2 text-[12px] text-[#6B7280]"
+                      >
+                        Cancelar
+                      </button>
+                    </div>
+                  ) : (
+                    <div className="flex items-center gap-2">
+                      <span>{u.phone || '—'}</span>
+                      {canEditRoles && (
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setEditingPhoneId(u.id);
+                            setPhoneDraft(u.phone || '+569');
+                          }}
+                          className="text-[11px] text-[#1C3D8C] hover:underline"
+                        >
+                          Editar
+                        </button>
+                      )}
+                    </div>
+                  )}
                 </td>
                 <td className="md:py-3.5 px-4 min-w-0">
                   {canEditRoles && u.id !== currentUser.id ? (

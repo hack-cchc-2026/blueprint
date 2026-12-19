@@ -7,5 +7,6 @@ import { WhatsappService } from './whatsapp.service';
   imports: [AiModule],
   controllers: [WhatsappController],
   providers: [WhatsappService],
+  exports: [WhatsappService],
 })
 export class WhatsappModule {}

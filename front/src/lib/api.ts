@@ -310,6 +310,7 @@ export const api = {
     payload: {
       tenantRole?: 'TENANT_ADMIN' | 'OPERATIONS_MANAGER' | 'MEMBER';
       isActive?: boolean;
+      phone?: string | null;
       projectAssignments?: Array<{ projectId: string; role: string }>;
     },
   ) => request(`/users/${userId}/roles`, { method: 'PATCH', body: JSON.stringify(payload) }),
@@ -346,6 +347,7 @@ export const api = {
   voiceStatus: () =>
     request<{
       configured: boolean;
+      transportMode?: 'real' | 'sim';
       openaiConfigured: boolean;
       accountSid: string | null;
       twimlAppSid: string | null;
@@ -404,7 +406,103 @@ export const api = {
     request<{ id: string; status: string }>(`/voice/calls/${id}/hangup`, {
       method: 'POST',
     }),
+  voiceSetMode: (mode: 'real' | 'sim') =>
+    request<{ transportMode: 'real' | 'sim' }>('/voice/mode', {
+      method: 'POST',
+      body: JSON.stringify({ mode }),
+    }),
+  waSetMode: (mode: 'real' | 'sim') =>
+    request<{ transportMode: 'real' | 'sim' }>('/whatsapp/mode', {
+      method: 'POST',
+      body: JSON.stringify({ mode }),
+    }),
+  listWeeklyAlerts: (projectId?: string) =>
+    request<WeeklyUploadRecord[]>(
+      `/planning/weekly/alerts${projectId ? `?projectId=${encodeURIComponent(projectId)}` : ''}`,
+    ),
+  uploadWeeklyPlan: async (projectId: string, file: File, autoDispatch: boolean) => {
+    const form = new FormData();
+    form.append('projectId', projectId);
+    form.append('autoDispatch', String(autoDispatch));
+    form.append('file', file);
+    const { res, signal } = await fetchAuthorized('/planning/weekly/upload', {
+      method: 'POST',
+      body: form,
+    });
+    const data = res.ok ? await res.json() : await res.json().catch(() => ({}));
+    signal.throwIfAborted();
+    currentSession();
+    if (!res.ok) {
+      const msg = Array.isArray(data.message) ? data.message.join(', ') : data.message;
+      throw new Error(msg || 'No se pudo procesar la planificación semanal.');
+    }
+    return data as WeeklyUploadRecord;
+  },
+  executeWeeklyAlertAction: (
+    alertId: string,
+    action: 'call_warehouse' | 'whatsapp_manager' | 'call_manager' | 'approve' | 'dismiss',
+  ) =>
+    request<AlertActionLog>(`/planning/weekly/alerts/${encodeURIComponent(alertId)}/action`, {
+      method: 'POST',
+      body: JSON.stringify({ action }),
+    }),
 };
+
+export interface AlertActionLog {
+  id: string;
+  action: 'call_warehouse' | 'whatsapp_manager' | 'call_manager';
+  targetName: string;
+  targetPhone: string;
+  status: 'ok' | 'error';
+  detail: string;
+  summary?: string;
+  replyText?: string;
+  transcript?: Array<{ role: 'user' | 'assistant'; text: string; timestamp: string }>;
+  timestamp: string;
+}
+
+export interface PreventiveAlert {
+  id: string;
+  projectId: string;
+  projectName: string;
+  planVersionNumber: number;
+  wbsCode: string;
+  taskName: string;
+  plannedStart: string;
+  materialName: string;
+  requiredQty: number;
+  availableQty: number;
+  shortageQty: number;
+  unit: string;
+  severity: 'HIGH' | 'MEDIUM';
+  reason: string;
+  erpCheck: {
+    poNumber?: string;
+    supplierName?: string;
+    remainingQty?: number;
+    dispatchRequested?: boolean;
+    summary: string;
+  };
+  warehouseContact?: { name: string; phone: string };
+  managerContact?: { name: string; phone: string };
+  resolutionStatus?: 'PENDING_APPROVAL' | 'APPROVED' | 'DISMISSED';
+  resolvedAt?: string;
+  actions: AlertActionLog[];
+  createdAt: string;
+}
+
+export interface WeeklyUploadRecord {
+  id: string;
+  projectId: string;
+  projectName: string;
+  filename: string;
+  planVersionNumber: number;
+  rowCount: number;
+  alertCount: number;
+  uploadedBy: string;
+  uploadedAt: string;
+  alerts: PreventiveAlert[];
+}
 
 export const TENANT_ROLE_TEXT: Record<string, string> = {
   TENANT_ADMIN: 'Administrador de Constructora',

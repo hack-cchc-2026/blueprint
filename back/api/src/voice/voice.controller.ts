@@ -26,6 +26,12 @@ export class VoiceController {
     return this.voiceService.getStatus();
   }
 
+  @Post('mode')
+  @UseGuards(JwtAuthGuard)
+  setMode(@Body('mode') mode: 'real' | 'sim') {
+    return this.voiceService.setTransportMode(mode === 'sim' ? 'sim' : 'real');
+  }
+
   @Post('call')
   @UseGuards(JwtAuthGuard)
   createCall(@CurrentUser() user: AuthUserContext, @Body() body: unknown) {

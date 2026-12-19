@@ -1,0 +1,890 @@
+{
+  "meta": {
+    "schema_version": "2.2.0",
+    "disclaimer": "Dataset sintético y anonimizado para demostración Hack CChC 2026 (sin datos personales ni confidenciales reales, Ley N° 19.628).",
+    "sources_declared": [
+      "Estructura de ciclos de obra gruesa y Plan Semanal (DEBE/HABER/Restricciones/PAC) basada en formato estándar Last Planner System de edificación en altura en Chile.",
+      "Parámetros financieros de referencia Chile 2025-2026: Gastos Generales de obra (10%-14% CD), arriendo grúa torre ($3M-$7M/mes), remuneraciones obra gruesa ONDAC/mercado (+38% costo empresa).",
+      "Grafo de dependencias reales de obra gruesa contrastado con DSLIB v4.0 (C2025-03 / C2025-13, Ghent University)."
+    ]
+  },
+  "project": {
+    "project_id": "OBRA-CL-2026-01",
+    "name": "Edificio Oficinas Cordillera",
+    "company": "Constructora Austral SpA (ficticia)",
+    "location": "Santiago, Chile",
+    "floors": 7,
+    "active_week": 21,
+    "week_start": "2026-12-14",
+    "week_end": "2026-12-18",
+    "weekly_meeting": "Jueves 12:00",
+    "owner_role": "Jefe de Obra / Oficina Técnica",
+    "executive_sponsor_role": "Administrador de Obra"
+  },
+  "financial_parameters_clp": {
+    "currency": "CLP",
+    "employer_overhead_factor": 1.38,
+    "fixed_site_overhead_daily_clp": 1850000,
+    "crews": {
+      "ENF-01": {
+        "name": "Subcontrato Enfierradura (ENF-01)",
+        "trade": "Enfierradura",
+        "headcount": 8,
+        "daily_wage_per_worker_clp": 55000,
+        "daily_crew_cost_company_clp": 607200
+      },
+      "MOL-01": {
+        "name": "Subcontrato Moldajes (MOL-01)",
+        "trade": "Moldajes",
+        "headcount": 6,
+        "daily_wage_per_worker_clp": 60000,
+        "daily_crew_cost_company_clp": 496800
+      },
+      "ELE-01": {
+        "name": "Subcontrato Eléctrico (ELE-01)",
+        "trade": "Instalaciones Eléctricas",
+        "headcount": 4,
+        "daily_wage_per_worker_clp": 58000,
+        "daily_crew_cost_company_clp": 320160
+      },
+      "CONST-01": {
+        "name": "Constructora Austral (Hormigón / Sanitaria)",
+        "trade": "Hormigón y Obra Gruesa",
+        "headcount": 6,
+        "daily_wage_per_worker_clp": 48000,
+        "daily_crew_cost_company_clp": 397440
+      }
+    },
+    "concrete_pump_cancel_penalty_clp": 450000,
+    "overtime_saturday_shift_cost_clp": 890000,
+    "uf_reference_clp": 39640,
+    "diesel_price_per_liter_clp": 1050,
+    "company_fixed_costs_corporate_hr_monthly_clp": {
+      "description": "Gastos Fijos de la Constructora (Oficina Central): exclusivamente recurso humano corporativo que permanece aunque termine una obra.",
+      "gerente_general_y_gerencia_operaciones": 14500000,
+      "personal_control_corporativo_obras": 9500000,
+      "monthly_total_clp": 24000000
+    },
+    "site_fixed_costs_monthly_clp": {
+      "description": "Gastos Fijos de la Obra: costos ligados a la duración de la faena que terminan cuando cierra la obra.",
+      "staff_obra_oficina_tecnica_prevencionista_bodeguero": 16500000,
+      "guardias_y_seguridad_faena": 4200000,
+      "internet_energia_agua_y_oficinas_faena": 2800000,
+      "arriendo_grua_torre_y_moldajes": 13500000,
+      "monthly_total_clp": 37000000,
+      "working_days_per_month": 20,
+      "daily_site_fixed_cost_clp": 1850000
+    }
+  },
+  "contacts_directory": [
+    {
+      "id": "bodega",
+      "role": "Jefe de Bodega",
+      "channel": "whatsapp",
+      "sla_minutes": 120
+    },
+    {
+      "id": "adquisiciones",
+      "role": "Encargado de Adquisiciones",
+      "channel": "email",
+      "fallback_channel": "whatsapp",
+      "sla_minutes": 120
+    },
+    {
+      "id": "proveedor_fierro",
+      "role": "Proveedor Acero A630-420H",
+      "channel": "email",
+      "fallback_channel": "whatsapp",
+      "sla_minutes": 180
+    },
+    {
+      "id": "capataz_enf",
+      "role": "Capataz Enfierradura (ENF-01)",
+      "channel": "whatsapp",
+      "sla_minutes": 90
+    },
+    {
+      "id": "jefe_terreno",
+      "role": "Jefe de Terreno",
+      "channel": "whatsapp",
+      "sla_minutes": 60
+    },
+    {
+      "id": "admin_obra",
+      "role": "Administrador de Obra",
+      "channel": "whatsapp",
+      "fallback_channel": "email",
+      "sla_minutes": 120
+    }
+  ],
+  "agent_governance_anexo1": {
+    "owner": "Jefe de Obra / Oficina Técnica (con reportes de impacto en CLP al Administrador de Obra).",
+    "triggers": [
+      "Programado T-48h antes de partida crítica: valida emisión de OC y confirmación de despacho en bodega/adquisiciones.",
+      "Programado T-24h: confirma disponibilidad de cuadrillas y liberación de restricciones previas.",
+      "Por evento: al recibir texto, nota de voz o foto de guía de despacho vía WhatsApp o correo.",
+      "Por silencio (SLA): reintenta tras 2 horas sin respuesta y escala al siguiente nivel."
+    ],
+    "autonomous_limits": {
+      "can_do_alone": [
+        "Enviar chequeos cortos a bodega, adquisiciones, capataces o proveedores por restricciones abiertas.",
+        "Transcribir audios y extraer cantidades de guías de despacho para comparar contra pedido.",
+        "Recalcular impacto en ruta crítica (días) y sobrecosto financiero determinista (CLP).",
+        "Proponer opciones cuantificadas de mitigación (ej. entrega parcial, turno sábado o activar tarea HABER).",
+        "Generar alertas, resumen diario y trazabilidad de causa raíz."
+      ],
+      "requires_human_approval": [
+        "Confirmar reprogramación de entrega parcial o gasto extraordinario (horas extra / flete urgente).",
+        "Validar porcentaje de avance reportado por capataz antes de consolidar estado de pago o Gantt.",
+        "Cambiar fechas oficiales de la Carta Gantt o activar tareas del Programa HABER.",
+        "Aplicar nuevas reglas preventivas de anticipación para pisos siguientes."
+      ],
+      "strictly_forbidden_must_deny": [
+        "Autorizar hormigonado sin revisión y visto bueno conforme de enfierradura e instalaciones por Jefe de Terreno / ITO.",
+        "Aprobar órdenes de compra, pagos o multas de forma autónoma."
+      ]
+    },
+    "human_correction_loop": "Cada dato extraído de audio/texto/guía y cada propuesta de recuperación aparece en la Bandeja de Decisiones (y confirmación rápida por WhatsApp) donde el Jefe de Obra puede editar días, cantidades o responsable, recalcular en vivo el impacto en CLP y aprobar o rechazar con registro auditable.",
+    "real_company_requirements": [
+      "Carga inicial de Carta Gantt (MS Project/Excel/CSV) y Plan Semanal (DEBE/HABER).",
+      "Matriz simple de costos fijos diarios de obra (Gastos Generales) y costo diario por cuadrilla.",
+      "WhatsApp Business API + casilla de correo de obra con lista blanca de contactos y roles.",
+      "Sin requerir reemplazo de ERP ni integración compleja en fase piloto."
+    ]
+  },
+  "macro_gantt_piso_7": [
+    {
+      "id": "G-01",
+      "wbs": "7.1",
+      "name": "Confirmar cubicación fierro piso 7 (4.200 kg)",
+      "responsible_id": "jefe_terreno",
+      "plan_start": "2026-12-07",
+      "plan_end": "2026-12-07",
+      "duration_days": 1,
+      "predecessors": [],
+      "critical_path": true,
+      "status": "completed",
+      "progress_pct": 100
+    },
+    {
+      "id": "G-02",
+      "wbs": "7.2",
+      "name": "Emitir Orden de Compra fierro A630-420H (4.200 kg)",
+      "responsible_id": "adquisiciones",
+      "plan_start": "2026-12-09",
+      "plan_end": "2026-12-09",
+      "duration_days": 1,
+      "predecessors": [
+        "G-01"
+      ],
+      "critical_path": true,
+      "status": "delayed",
+      "progress_pct": 0,
+      "material_qty_kg": 4200
+    },
+    {
+      "id": "G-03",
+      "wbs": "7.3",
+      "name": "Recepción y verificación fierro en bodega",
+      "responsible_id": "bodega",
+      "plan_start": "2026-12-14",
+      "plan_end": "2026-12-14",
+      "duration_days": 1,
+      "predecessors": [
+        "G-02"
+      ],
+      "critical_path": true,
+      "status": "at_risk",
+      "progress_pct": 0,
+      "material_qty_kg": 4200
+    },
+    {
+      "id": "G-04",
+      "wbs": "7.4",
+      "name": "Enfierradura elevaciones nivel 7 ciclo 2/2",
+      "responsible_id": "capataz_enf",
+      "crew_id": "ENF-01",
+      "plan_start": "2026-12-15",
+      "plan_end": "2026-12-16",
+      "duration_days": 2,
+      "predecessors": [
+        "G-03"
+      ],
+      "critical_path": true,
+      "status": "pending",
+      "progress_pct": 0
+    },
+    {
+      "id": "G-05",
+      "wbs": "7.5",
+      "name": "Instalaciones eléctricas embutidas elevaciones nivel 7",
+      "responsible_id": "jefe_terreno",
+      "crew_id": "ELE-01",
+      "plan_start": "2026-12-16",
+      "plan_end": "2026-12-16",
+      "duration_days": 1,
+      "predecessors": [
+        "G-04"
+      ],
+      "critical_path": true,
+      "status": "pending",
+      "progress_pct": 0
+    },
+    {
+      "id": "G-06",
+      "wbs": "7.6",
+      "name": "Revisión enfierradura e instalaciones (pre-cierre moldaje)",
+      "responsible_id": "jefe_terreno",
+      "plan_start": "2026-12-17",
+      "plan_end": "2026-12-17",
+      "duration_days": 1,
+      "predecessors": [
+        "G-04",
+        "G-05"
+      ],
+      "critical_path": true,
+      "status": "pending",
+      "progress_pct": 0,
+      "hard_gate": true
+    },
+    {
+      "id": "G-07",
+      "wbs": "7.7",
+      "name": "Cierre moldaje elevaciones nivel 7 ciclo 2/2 (máx 14:00)",
+      "responsible_id": "jefe_terreno",
+      "crew_id": "MOL-01",
+      "plan_start": "2026-12-17",
+      "plan_end": "2026-12-18",
+      "duration_days": 1,
+      "predecessors": [
+        "G-06"
+      ],
+      "critical_path": true,
+      "status": "pending",
+      "progress_pct": 0
+    },
+    {
+      "id": "G-08",
+      "wbs": "7.8",
+      "name": "Hormigonado elevaciones nivel 7 ciclo 2/2 (14:00)",
+      "responsible_id": "jefe_terreno",
+      "crew_id": "CONST-01",
+      "plan_start": "2026-12-18",
+      "plan_end": "2026-12-18",
+      "duration_days": 1,
+      "predecessors": [
+        "G-07"
+      ],
+      "critical_path": true,
+      "status": "pending",
+      "progress_pct": 0
+    }
+  ],
+  "weekly_plan_s21": [
+    {
+      "task_id": "PS-01",
+      "day": "Lunes",
+      "date": "2026-12-14",
+      "time_slot": "AM",
+      "description": "Enfierradura elevaciones nivel 7 ciclo 1/2",
+      "crew_id": "ENF-01",
+      "program_type": "DEBE",
+      "gantt_ref": "G-04",
+      "restriction_1": "Confirmación llegada fierro bodega",
+      "restriction_2": "",
+      "status": "cumplido",
+      "critical": true,
+      "category_4m": "MATERIALES"
+    },
+    {
+      "task_id": "PS-02",
+      "day": "Lunes",
+      "date": "2026-12-14",
+      "time_slot": "AM",
+      "description": "Inst. eléctricas elevaciones nivel 7 ciclo 1/2",
+      "crew_id": "ELE-01",
+      "program_type": "DEBE",
+      "gantt_ref": "G-05",
+      "restriction_1": "Liberación cara enfierradura",
+      "restriction_2": "",
+      "status": "cumplido",
+      "critical": true,
+      "category_4m": "MANO_DE_OBRA"
+    },
+    {
+      "task_id": "PS-03",
+      "day": "Lunes",
+      "date": "2026-12-14",
+      "time_slot": "MAXIMO 14:00",
+      "description": "Moldaje elevaciones nivel 7 ciclo 1/2",
+      "crew_id": "MOL-01",
+      "program_type": "DEBE",
+      "gantt_ref": "G-07",
+      "restriction_1": "V°B° Jefe de Terreno",
+      "restriction_2": "",
+      "status": "cumplido",
+      "critical": true,
+      "category_4m": "METODO"
+    },
+    {
+      "task_id": "PS-04",
+      "day": "Lunes",
+      "date": "2026-12-14",
+      "time_slot": "14:00",
+      "description": "Hormigón elevaciones nivel 7 ciclo 1/2",
+      "crew_id": "CONST-01",
+      "program_type": "DEBE",
+      "gantt_ref": "G-08",
+      "restriction_1": "Camión mixer + bomba confirmados",
+      "restriction_2": "",
+      "status": "cumplido",
+      "critical": true,
+      "category_4m": "MATERIALES"
+    },
+    {
+      "task_id": "PS-05",
+      "day": "Martes",
+      "date": "2026-12-15",
+      "time_slot": "PM",
+      "description": "Inst. eléctricas losa cielo nivel 6 ciclo 2/2",
+      "crew_id": "ELE-01",
+      "program_type": "DEBE",
+      "gantt_ref": null,
+      "restriction_1": "",
+      "restriction_2": "",
+      "status": "cumplido",
+      "critical": false,
+      "category_4m": "MANO_DE_OBRA"
+    },
+    {
+      "task_id": "PS-06",
+      "day": "Martes",
+      "date": "2026-12-15",
+      "time_slot": "PM",
+      "description": "Enfierradura 2ª malla losa cielo nivel 6 ciclo 2/2",
+      "crew_id": "ENF-01",
+      "program_type": "DEBE",
+      "gantt_ref": null,
+      "restriction_1": "",
+      "restriction_2": "",
+      "status": "cumplido",
+      "critical": false,
+      "category_4m": "MANO_DE_OBRA"
+    },
+    {
+      "task_id": "PS-07",
+      "day": "Miércoles",
+      "date": "2026-12-16",
+      "time_slot": "PM",
+      "description": "Hormigón losa cielo nivel 6 ciclo 2/2",
+      "crew_id": "CONST-01",
+      "program_type": "DEBE",
+      "gantt_ref": null,
+      "restriction_1": "Revisión malla superior",
+      "restriction_2": "",
+      "status": "cumplido",
+      "critical": true,
+      "category_4m": "METODO"
+    },
+    {
+      "task_id": "PS-08",
+      "day": "Jueves",
+      "date": "2026-12-17",
+      "time_slot": "AM",
+      "description": "Enfierradura elevaciones nivel 7 ciclo 2/2",
+      "crew_id": "ENF-01",
+      "program_type": "DEBE",
+      "gantt_ref": "G-04",
+      "restriction_1": "OC y despacho 4.200 kg fierro",
+      "restriction_2": "",
+      "status": "en_riesgo",
+      "critical": true,
+      "category_4m": "MATERIALES"
+    },
+    {
+      "task_id": "PS-09",
+      "day": "Viernes",
+      "date": "2026-12-18",
+      "time_slot": "AM",
+      "description": "Inst. eléctricas elevaciones nivel 7 ciclo 2/2",
+      "crew_id": "ELE-01",
+      "program_type": "DEBE",
+      "gantt_ref": "G-05",
+      "restriction_1": "Término enfierradura ciclo 2/2",
+      "restriction_2": "",
+      "status": "pendiente",
+      "critical": true,
+      "category_4m": "MANO_DE_OBRA"
+    },
+    {
+      "task_id": "PS-10",
+      "day": "Viernes",
+      "date": "2026-12-18",
+      "time_slot": "MAXIMO 14:00",
+      "description": "Moldaje elevaciones nivel 7 ciclo 2/2",
+      "crew_id": "MOL-01",
+      "program_type": "DEBE",
+      "gantt_ref": "G-07",
+      "restriction_1": "Revisión conforme enfierradura (Gate)",
+      "restriction_2": "",
+      "status": "pendiente",
+      "critical": true,
+      "category_4m": "METODO"
+    },
+    {
+      "task_id": "PS-11",
+      "day": "Viernes",
+      "date": "2026-12-18",
+      "time_slot": "14:00",
+      "description": "Hormigón elevaciones nivel 7 ciclo 2/2",
+      "crew_id": "CONST-01",
+      "program_type": "DEBE",
+      "gantt_ref": "G-08",
+      "restriction_1": "Cierre moldaje máx 14:00",
+      "restriction_2": "Confirmación mixer",
+      "status": "pendiente",
+      "critical": true,
+      "category_4m": "MANO_DE_OBRA"
+    },
+    {
+      "task_id": "HB-01",
+      "day": "Colchón",
+      "date": null,
+      "time_slot": "Flexible",
+      "description": "Enfierradura escaleras nivel 3 al 4 (lado norte y sur)",
+      "crew_id": "ENF-01",
+      "program_type": "HABER",
+      "gantt_ref": null,
+      "restriction_1": "Material ya en bodega",
+      "restriction_2": "",
+      "status": "disponible",
+      "critical": false,
+      "category_4m": "MATERIALES"
+    },
+    {
+      "task_id": "HB-02",
+      "day": "Colchón",
+      "date": null,
+      "time_slot": "Flexible",
+      "description": "Enfierradura 1ª malla losa cielo nivel 1 (ejes 1-2)",
+      "crew_id": "ENF-01",
+      "program_type": "HABER",
+      "gantt_ref": null,
+      "restriction_1": "Material ya en bodega",
+      "restriction_2": "",
+      "status": "disponible",
+      "critical": false,
+      "category_4m": "MATERIALES"
+    },
+    {
+      "task_id": "HB-03",
+      "day": "Colchón",
+      "date": null,
+      "time_slot": "Flexible",
+      "description": "Habilitación moldaje gradas escaleras nivel 3 al 4",
+      "crew_id": "MOL-01",
+      "program_type": "HABER",
+      "gantt_ref": null,
+      "restriction_1": "Paneles disponibles en patio",
+      "restriction_2": "",
+      "status": "disponible",
+      "critical": false,
+      "category_4m": "MAQUINARIA"
+    }
+  ],
+  "demo_scenario_financial_math": {
+    "trigger_event": "OC de 4.200 kg de fierro emitida 2 días tarde; entrega completa pasaría del lunes 14 al miércoles 16 (+2 días en ruta crítica).",
+    "cost_per_delay_day_clp": {
+      "fixed_site_overhead_clp": 1850000,
+      "idle_rebar_crew_clp": 607200,
+      "total_per_day_clp": 2457200
+    },
+    "options_compared": [
+      {
+        "option": "A",
+        "title": "Activar tarea del Programa HABER (HB-01: escaleras nivel 3-4)",
+        "days_delayed": 2,
+        "overhead_cost_clp": 3700000,
+        "idle_crew_cost_clp": 0,
+        "extra_action_cost_clp": 0,
+        "total_impact_clp": 3700000,
+        "savings_vs_do_nothing_clp": 1214400
+      },
+      {
+        "option": "B",
+        "title": "Entrega parcial martes 15 (2.520 kg) + saldo miércoles 16 (1.680 kg)",
+        "days_delayed": 1,
+        "overhead_cost_clp": 1850000,
+        "idle_crew_cost_clp": 607200,
+        "extra_action_cost_clp": 180000,
+        "total_impact_clp": 2637200,
+        "savings_vs_do_nothing_clp": 2277200,
+        "recommended": true
+      },
+      {
+        "option": "C",
+        "title": "Mantener el plan sin mitigar (+2 días atraso + cuadrilla detenida)",
+        "days_delayed": 2,
+        "overhead_cost_clp": 3700000,
+        "idle_crew_cost_clp": 1214400,
+        "extra_action_cost_clp": 0,
+        "total_impact_clp": 4914400,
+        "savings_vs_do_nothing_clp": 0
+      }
+    ]
+  },
+  "taxonomy_4m": [
+    {
+      "code": "MANO_DE_OBRA",
+      "label": "Mano de Obra",
+      "primary_sources": [
+        "WhatsApp 1-a-1/Grupos",
+        "PWA/QR",
+        "Plan Semanal"
+      ],
+      "owner_roles": [
+        "Jefe de Obra",
+        "Capataz",
+        "Subcontratistas"
+      ]
+    },
+    {
+      "code": "MATERIALES",
+      "label": "Materiales",
+      "primary_sources": [
+        "Conector ERP Agnóstico / Excel IA (OC/Guías/Facturación)",
+        "WhatsApp Bodega",
+        "Correo Proveedores"
+      ],
+      "owner_roles": [
+        "Bodeguero",
+        "Adquisiciones",
+        "Proveedores"
+      ]
+    },
+    {
+      "code": "MAQUINARIA",
+      "label": "Maquinaria",
+      "primary_sources": [
+        "Partes Diarios (Horómetro)",
+        "Conector ERP Agnóstico / Excel IA",
+        "Kardex Combustible Bodega",
+        "Radio PTT"
+      ],
+      "owner_roles": [
+        "Operador",
+        "Bodeguero",
+        "Jefe de Maquinaria / Jefe de Terreno"
+      ]
+    },
+    {
+      "code": "METODO",
+      "label": "Método",
+      "primary_sources": [
+        "Autodesk BIM 360 / ACC (Planos/Modelos/Issues/RFIs)",
+        "Oficina Técnica"
+      ],
+      "owner_roles": [
+        "Coordinador BIM",
+        "Oficina Técnica",
+        "Jefe de Terreno"
+      ]
+    }
+  ],
+  "machinery_module": {
+    "validation_workflow": {
+      "capture_hours_role": "Operador de Maquinaria (PWA/QR o WhatsApp foto horómetro)",
+      "validate_fuel_role": "Bodeguero (Kardex despacho diésel en obra)",
+      "approve_daily_report_role": "Jefe de Maquinaria o Jefe de Terreno (configurable por obra)",
+      "cost_consolidation_role": "Oficina Técnica"
+    },
+    "base_catalog": [
+      {
+        "catalog_id": "CAT-GRU",
+        "type": "Grúa Torre",
+        "default_billing_mode": "monthly_fixed",
+        "default_fuel_included": true,
+        "energy_source": "electric"
+      },
+      {
+        "catalog_id": "CAT-BOM",
+        "type": "Bomba de Hormigón",
+        "default_billing_mode": "hourly",
+        "default_rate_clp": 85000,
+        "default_fuel_included": true,
+        "energy_source": "diesel"
+      },
+      {
+        "catalog_id": "CAT-EXC",
+        "type": "Excavadora",
+        "default_billing_mode": "hourly",
+        "default_rate_clp": 68000,
+        "default_fuel_included": false,
+        "expected_l_per_hour": 15.0,
+        "energy_source": "diesel"
+      },
+      {
+        "catalog_id": "CAT-RET",
+        "type": "Retroexcavadora",
+        "default_billing_mode": "hourly",
+        "default_rate_clp": 45000,
+        "default_fuel_included": false,
+        "expected_l_per_hour": 9.5,
+        "energy_source": "diesel"
+      },
+      {
+        "catalog_id": "CAT-MIN",
+        "type": "Minicargador",
+        "default_billing_mode": "hourly",
+        "default_rate_clp": 34000,
+        "default_fuel_included": false,
+        "expected_l_per_hour": 6.5,
+        "energy_source": "diesel"
+      },
+      {
+        "catalog_id": "CAT-ROD",
+        "type": "Rodillo Compactador",
+        "default_billing_mode": "hourly",
+        "default_rate_clp": 38000,
+        "default_fuel_included": false,
+        "expected_l_per_hour": 7.0,
+        "energy_source": "diesel"
+      },
+      {
+        "catalog_id": "CAT-GEN",
+        "type": "Generador Eléctrico",
+        "default_billing_mode": "hourly",
+        "default_rate_clp": 22000,
+        "default_fuel_included": false,
+        "expected_l_per_hour": 8.0,
+        "energy_source": "diesel"
+      }
+    ],
+    "active_fleet": [
+      {
+        "machine_id": "BH-01",
+        "catalog_id": "CAT-BOM",
+        "name": "Bomba de Hormigón Putzmeister",
+        "ownership": "arrendada",
+        "iconstruye_oc": "OC-2026-4410",
+        "billing_mode": "hourly",
+        "hourly_rate_clp": 85000,
+        "fuel_included": true,
+        "expected_l_per_hour": null,
+        "status": "operativa"
+      },
+      {
+        "machine_id": "EX-02",
+        "catalog_id": "CAT-EXC",
+        "name": "Excavadora CAT 320D",
+        "ownership": "arrendada",
+        "iconstruye_oc": "OC-2026-4382",
+        "billing_mode": "hourly",
+        "hourly_rate_clp": 68000,
+        "fuel_included": false,
+        "expected_l_per_hour": 15.0,
+        "status": "operativa"
+      },
+      {
+        "machine_id": "MC-01",
+        "catalog_id": "CAT-MIN",
+        "name": "Minicargador Bobcat S650",
+        "ownership": "arrendada",
+        "iconstruye_oc": "OC-2026-4395",
+        "billing_mode": "hourly",
+        "hourly_rate_clp": 34000,
+        "fuel_included": false,
+        "expected_l_per_hour": 6.5,
+        "status": "operativa"
+      },
+      {
+        "machine_id": "GT-01",
+        "catalog_id": "CAT-GRU",
+        "name": "Grúa Torre Potain MC 125",
+        "ownership": "arrendada",
+        "iconstruye_oc": "OC-2026-4102",
+        "billing_mode": "monthly_fixed",
+        "monthly_rate_clp": 6800000,
+        "fuel_included": true,
+        "expected_l_per_hour": null,
+        "status": "alerta_hse"
+      }
+    ],
+    "daily_logs_sample": [
+      {
+        "log_id": "RDM-2026-1217-01",
+        "date": "2026-12-17",
+        "machine_id": "BH-01",
+        "gantt_ref": "G-08",
+        "hourmeter_start": 1840.0,
+        "hourmeter_end": 1846.5,
+        "worked_hours": 6.5,
+        "downtime_hours": 0.0,
+        "fuel_included": true,
+        "fuel_liters_dispensed": 0,
+        "machine_cost_clp": 552500,
+        "fuel_cost_clp": 0,
+        "total_daily_cost_clp": 552500,
+        "status": "aprobado",
+        "validated_by": {
+          "operator": true,
+          "warehouse_fuel": "n/a",
+          "supervisor": true
+        }
+      },
+      {
+        "log_id": "RDM-2026-1217-02",
+        "date": "2026-12-17",
+        "machine_id": "EX-02",
+        "gantt_ref": null,
+        "hourmeter_start": 4120.0,
+        "hourmeter_end": 4127.5,
+        "worked_hours": 7.5,
+        "downtime_hours": 0.5,
+        "fuel_included": false,
+        "fuel_liters_dispensed": 145,
+        "observed_l_per_hour": 19.33,
+        "anomaly_flag": "Consumo diésel 19,3 L/h supera rango esperado (15,0 L/h) en +28%",
+        "machine_cost_clp": 510000,
+        "fuel_cost_clp": 152250,
+        "total_daily_cost_clp": 662250,
+        "status": "pendiente_revision_bodega",
+        "validated_by": {
+          "operator": true,
+          "warehouse_fuel": true,
+          "supervisor": false
+        }
+      }
+    ]
+  },
+  "bim360_integration_sample": {
+    "platform": "Autodesk BIM 360 / ACC (Autodesk Platform Services - APS)",
+    "hub_name": "Constructora Austral SpA",
+    "project_guid": "b.cordillera-2026-demo",
+    "bim_coordinator_role": "Coordinador BIM",
+    "current_sheets": [
+      {
+        "sheet_code": "EST-L07-ENF-R04",
+        "discipline": "Estructuras / Enfierradura",
+        "level": "Nivel 7",
+        "version": "Rev. 04",
+        "status": "vigente",
+        "linked_gantt": "G-04"
+      },
+      {
+        "sheet_code": "ELE-L07-EMB-R03",
+        "discipline": "Eléctricas Embutidas",
+        "level": "Nivel 7",
+        "version": "Rev. 03",
+        "status": "en_revision",
+        "linked_gantt": "G-05"
+      }
+    ],
+    "open_issues_and_rfis": [
+      {
+        "ref_id": "BIM-ISS-041",
+        "type": "Issue",
+        "category_4m": "METODO",
+        "title": "Cruce ducto eléctrico con viga V-704 en Nivel 7 Ciclo 2/2",
+        "assigned_to": "Coordinador BIM",
+        "due_date": "2026-12-17",
+        "status": "abierto",
+        "linked_gantt": "G-05"
+      },
+      {
+        "ref_id": "BIM-RFI-019",
+        "type": "RFI",
+        "category_4m": "METODO",
+        "title": "Confirmar recubrimiento y diámetro empalme pilar P-12 Nivel 7",
+        "assigned_to": "Calculista / Coordinador BIM",
+        "due_date": "2026-12-16",
+        "status": "respondido",
+        "linked_gantt": "G-04"
+      }
+    ]
+  },
+  "budget_module_7_accounts": {
+    "currency": "CLP",
+    "uf_reference_clp": 39640,
+    "import_sources": [
+      "Excel/CSV mapeado por Agente IA",
+      "Conector ERP agnóstico (Iconstruye, Softland, SAP, Defontana, API propia)"
+    ],
+    "accounts": [
+      {
+        "code": "01",
+        "name": "Materiales",
+        "budget_clp": 1480000000,
+        "committed_clp": 912000000
+      },
+      {
+        "code": "02",
+        "name": "Subcontratos",
+        "budget_clp": 1120000000,
+        "committed_clp": 685000000
+      },
+      {
+        "code": "03",
+        "name": "Personal",
+        "budget_clp": 640000000,
+        "committed_clp": 418000000
+      },
+      {
+        "code": "04",
+        "name": "Maquinaria Propia",
+        "budget_clp": 210000000,
+        "committed_clp": 134000000
+      },
+      {
+        "code": "05",
+        "name": "Otros Costos de Explotación",
+        "budget_clp": 145000000,
+        "committed_clp": 88000000
+      },
+      {
+        "code": "06",
+        "name": "Gastos Generales",
+        "budget_clp": 444000000,
+        "committed_clp": 276000000
+      },
+      {
+        "code": "07",
+        "name": "Otros Gastos de Administración",
+        "budget_clp": 120000000,
+        "committed_clp": 72000000
+      }
+    ]
+  },
+  "erp_integration_agnostic_sample": {
+    "adapter_mode": "erp_agnostic",
+    "supported_providers": [
+      "Iconstruye",
+      "Softland",
+      "SAP",
+      "Defontana",
+      "Excel/CSV (Mapeo IA)",
+      "Custom API"
+    ],
+    "active_demo_provider": "Iconstruye (ejemplo de conector ERP)",
+    "purchase_orders": [
+      {
+        "oc_number": "OC-2026-4455",
+        "category_4m": "MATERIALES",
+        "supplier": "Proveedor Acero A630-420H",
+        "item": "Fierro estriado A630-420H (4.200 kg)",
+        "planned_issue_date": "2026-12-09",
+        "actual_issue_date": "2026-12-11",
+        "status": "emitida_con_atraso",
+        "linked_gantt": "G-02"
+      },
+      {
+        "oc_number": "OC-2026-4382",
+        "category_4m": "MAQUINARIA",
+        "supplier": "Arriendos Maquinaria Central",
+        "item": "Arriendo Excavadora CAT 320D (tarifa/hora, combustible aparte)",
+        "status": "vigente",
+        "linked_machine": "EX-02"
+      }
+    ]
+  }
+}

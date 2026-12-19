@@ -32,6 +32,7 @@ const CreateUserSchema = z.object({
 const UpdateRolesSchema = z.object({
   tenantRole: z.enum(TenantRoles).optional(),
   isActive: z.boolean().optional(),
+  phone: z.string().trim().max(32).nullable().optional(),
   projectAssignments: AssignmentsSchema.optional(),
 });
 
@@ -168,12 +169,17 @@ export class UsersService {
     }
 
     await this.prisma.$transaction(async (tx) => {
-      if (parsed.data.tenantRole !== undefined || parsed.data.isActive !== undefined) {
+      if (
+        parsed.data.tenantRole !== undefined ||
+        parsed.data.isActive !== undefined ||
+        parsed.data.phone !== undefined
+      ) {
         await tx.user.update({
           where: { id: target.id },
           data: {
             ...(parsed.data.tenantRole !== undefined ? { tenantRole: parsed.data.tenantRole } : {}),
             ...(parsed.data.isActive !== undefined ? { isActive: parsed.data.isActive } : {}),
+            ...(parsed.data.phone !== undefined ? { phone: parsed.data.phone || null } : {}),
           },
         });
       }

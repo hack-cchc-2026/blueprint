@@ -1,5 +1,7 @@
+import * as fs from 'fs';
+import * as path from 'path';
 import { initializeBudget } from '../src/budgets';
-import { PrismaClient, TenantRole, ProjectRole, ResourceType } from '@prisma/client';
+import { PrismaClient, TenantRole, ProjectRole, ResourceType, BudgetAccountType } from '@prisma/client';
 import bcrypt from 'bcryptjs';
 
 const prisma = new PrismaClient();
@@ -420,6 +422,282 @@ async function main() {
         email: 'despacho@sanitariospacifico.cl',
       },
     });
+  }
+
+  // Dataset oficial Hack CChC 2026: obra_demo_chile_mvp.json (Edificio Oficinas Cordillera)
+  const datasetPath = path.join(__dirname, 'obra_demo_chile_mvp.json');
+  if (fs.existsSync(datasetPath)) {
+    const rawDataset = JSON.parse(fs.readFileSync(datasetPath, 'utf-8')) as {
+      project: { project_id: string; name: string; location: string; floors: number };
+      financial_parameters_clp: { fixed_site_overhead_daily_clp: number; uf_reference_clp: number };
+      macro_gantt_piso_7: Array<{
+        id: string;
+        wbs: string;
+        name: string;
+        plan_start: string;
+        plan_end: string;
+        duration_days: number;
+        predecessors: string[];
+        status: string;
+      }>;
+      budget_module_7_accounts: {
+        accounts: Array<{ code: string; name: string; budget_clp: number; committed_clp: number }>;
+      };
+      erp_integration_agnostic_sample: {
+        purchase_orders: Array<{
+          oc_number: string;
+          category_4m: string;
+          supplier: string;
+          item: string;
+          status: string;
+        }>;
+      };
+    };
+
+    const ufVal = rawDataset.financial_parameters_clp?.uf_reference_clp || 39640;
+    await prisma.ufDailyRate.upsert({
+      where: { rateDate: '2026-12-17' },
+      update: { valueClp: ufVal, source: 'DATASET_MVP' },
+      create: { rateDate: '2026-12-17', valueClp: ufVal, source: 'DATASET_MVP' },
+    });
+
+    const mvpProject = await prisma.project.upsert({
+      where: {
+        tenantId_code: { tenantId: andes.id, code: rawDataset.project.project_id },
+      },
+      update: {
+        name: rawDataset.project.name,
+        location: rawDataset.project.location,
+        siteFixedDailyClp: rawDataset.financial_parameters_clp.fixed_site_overhead_daily_clp,
+      },
+      create: {
+        tenantId: andes.id,
+        code: rawDataset.project.project_id,
+        name: rawDataset.project.name,
+        location: rawDataset.project.location,
+        siteFixedDailyClp: rawDataset.financial_parameters_clp.fixed_site_overhead_daily_clp,
+        workingHoursJson: DEFAULT_WORKING_HOURS,
+      },
+    });
+
+    await prisma.projectBuilding.upsert({
+      where: { projectId_code: { projectId: mvpProject.id, code: 'TORRE-A' } },
+      update: { floors: rawDataset.project.floors },
+      create: {
+        tenantId: andes.id,
+        projectId: mvpProject.id,
+        code: 'TORRE-A',
+        name: 'Torre Oficinas Cordillera',
+        floors: rawDataset.project.floors,
+      },
+    });
+
+    // Asignar los 4 roles del equipo a la obra del dataset
+    for (const rb of roleBindings) {
+      await prisma.userProjectRole.upsert({
+        where: {
+          userId_projectId_role: {
+            userId: rb.userId,
+            projectId: mvpProject.id,
+            role: rb.role,
+          },
+        },
+        update: {},
+        create: {
+          tenantId: andes.id,
+          userId: rb.userId,
+          projectId: mvpProject.id,
+          role: rb.role,
+        },
+      });
+    }
+
+    // 7 Cuentas Presupuestarias reales del dataset
+    const codeToAccountType: Record<string, BudgetAccountType> = {
+      '01': BudgetAccountType.MATERIALES,
+      '02': BudgetAccountType.SUBCONTRATOS,
+      '03': BudgetAccountType.PERSONAL,
+      '04': BudgetAccountType.MAQUINARIA_PROPIA,
+      '05': BudgetAccountType.OTROS_EXPLOTACION,
+      '06': BudgetAccountType.GASTOS_GENERALES,
+      '07': BudgetAccountType.OTROS_ADMIN,
+    };
+    for (const acc of rawDataset.budget_module_7_accounts.accounts) {
+      const accountType = codeToAccountType[acc.code] || BudgetAccountType.MATERIALES;
+      await prisma.budgetAccount.upsert({
+        where: { projectId_code: { projectId: mvpProject.id, code: acc.code } },
+        update: {
+          budgetClp: acc.budget_clp,
+          committedClp: acc.committed_clp,
+        },
+        create: {
+          tenantId: andes.id,
+          projectId: mvpProject.id,
+          code: acc.code,
+          accountType,
+          budgetClp: acc.budget_clp,
+          committedClp: acc.committed_clp,
+          spentClp: Math.round(acc.committed_clp * 0.65),
+        },
+      });
+    }
+
+    // Recursos + Stock en bodega + OCs del ERP (Fierro A630-420H y Excavadora CAT 320D)
+    const fierro = await prisma.resourceItem.upsert({
+      where: { projectId_sku: { projectId: mvpProject.id, sku: 'MAT-FIERRO-A630' } },
+      update: {},
+      create: {
+        tenantId: andes.id,
+        projectId: mvpProject.id,
+        sku: 'MAT-FIERRO-A630',
+        name: 'Fierro estriado A630-420H',
+        resourceType: ResourceType.MATERIAL,
+        unit: 'kg',
+      },
+    });
+
+    await prisma.inventoryStock.upsert({
+      where: { projectId_resourceId: { projectId: mvpProject.id, resourceId: fierro.id } },
+      update: {},
+      create: {
+        tenantId: andes.id,
+        projectId: mvpProject.id,
+        resourceId: fierro.id,
+        onHandQty: 400,
+        reservedQty: 0,
+        availableQty: 400,
+      },
+    });
+
+    await prisma.purchaseOrder.upsert({
+      where: { projectId_poNumber: { projectId: mvpProject.id, poNumber: 'OC-2026-4455' } },
+      update: {},
+      create: {
+        tenantId: andes.id,
+        projectId: mvpProject.id,
+        resourceId: fierro.id,
+        poNumber: 'OC-2026-4455',
+        supplierName: 'Proveedor Acero A630-420H',
+        orderedQty: 4200,
+        dispatchedQty: 0,
+        remainingQty: 4200,
+        dispatchRequested: false,
+        status: 'OPEN',
+      },
+    });
+
+    const excavadora = await prisma.resourceItem.upsert({
+      where: { projectId_sku: { projectId: mvpProject.id, sku: 'MAQ-EX-02' } },
+      update: {},
+      create: {
+        tenantId: andes.id,
+        projectId: mvpProject.id,
+        sku: 'MAQ-EX-02',
+        name: 'Excavadora CAT 320D',
+        resourceType: ResourceType.TOOL,
+        unit: 'hora',
+      },
+    });
+
+    await prisma.inventoryStock.upsert({
+      where: { projectId_resourceId: { projectId: mvpProject.id, resourceId: excavadora.id } },
+      update: {},
+      create: {
+        tenantId: andes.id,
+        projectId: mvpProject.id,
+        resourceId: excavadora.id,
+        onHandQty: 1,
+        reservedQty: 0,
+        availableQty: 1,
+      },
+    });
+
+    await prisma.purchaseOrder.upsert({
+      where: { projectId_poNumber: { projectId: mvpProject.id, poNumber: 'OC-2026-4382' } },
+      update: {},
+      create: {
+        tenantId: andes.id,
+        projectId: mvpProject.id,
+        resourceId: excavadora.id,
+        poNumber: 'OC-2026-4382',
+        supplierName: 'Arriendos Maquinaria Central',
+        orderedQty: 160,
+        dispatchedQty: 40,
+        remainingQty: 120,
+        dispatchRequested: true,
+        status: 'OPEN',
+      },
+    });
+
+    // PlanVersion v1 + Macro Gantt Piso 7 (G-01..G-08)
+    const mvpPlan = await prisma.planVersion.upsert({
+      where: { projectId_versionNumber: { projectId: mvpProject.id, versionNumber: 1 } },
+      update: {},
+      create: {
+        tenantId: andes.id,
+        projectId: mvpProject.id,
+        versionNumber: 1,
+        kind: 'BASE',
+        label: 'Macro Gantt Piso 7 (Semana 21)',
+        calendarJson: { workdays: [1, 2, 3, 4, 5], holidays: [] },
+        siteFixedDailyClp: rawDataset.financial_parameters_clp.fixed_site_overhead_daily_clp,
+        isActive: true,
+      },
+    });
+
+    for (const gt of rawDataset.macro_gantt_piso_7) {
+      await prisma.ganttTask.upsert({
+        where: { planVersionId_wbsCode: { planVersionId: mvpPlan.id, wbsCode: gt.id } },
+        update: {},
+        create: {
+          tenantId: andes.id,
+          projectId: mvpProject.id,
+          planVersionId: mvpPlan.id,
+          wbsCode: gt.id,
+          name: gt.name,
+          durationDays: gt.duration_days,
+          predecessorsJson: gt.predecessors,
+          plannedStart: gt.plan_start,
+          plannedEnd: gt.plan_end,
+          status: gt.status.toUpperCase(),
+        },
+      });
+    }
+
+    await prisma.qrPoint.upsert({
+      where: { projectId_code: { projectId: mvpProject.id, code: 'QR-N7-ENF' } },
+      update: {},
+      create: {
+        tenantId: andes.id,
+        projectId: mvpProject.id,
+        code: 'QR-N7-ENF',
+        label: 'Torre Oficinas · Nivel 7 · Enfierradura',
+        floor: 'Nivel 7',
+        sector: 'Elevaciones Ciclo 2/2',
+        tokenHash: 'seed_qr_edificio_cordillera_n7_hash',
+      },
+    });
+
+    const existingSteelVendor = await prisma.externalContact.findFirst({
+      where: {
+        tenantId: andes.id,
+        projectId: mvpProject.id,
+        company: 'Proveedor Acero A630-420H',
+      },
+    });
+    if (!existingSteelVendor) {
+      await prisma.externalContact.create({
+        data: {
+          tenantId: andes.id,
+          projectId: mvpProject.id,
+          name: 'Despacho Acero A630-420H',
+          company: 'Proveedor Acero A630-420H',
+          roleLabel: 'Proveedor OC-2026-4455',
+          phone: '+56933330002',
+          email: 'despacho@aceroschile.cl',
+        },
+      });
+    }
   }
 
   console.log('Seed completado con éxito.');

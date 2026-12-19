@@ -1,0 +1,15 @@
+task_id,day,date,time_slot,description,crew_id,program_type,gantt_ref,restriction_1,restriction_2,status,critical
+PS-01,Lunes,2026-12-14,AM,Enfierradura elevaciones nivel 7 ciclo 1/2,ENF-01,DEBE,G-04,Confirmación llegada fierro bodega,,cumplido,True
+PS-02,Lunes,2026-12-14,AM,Inst. eléctricas elevaciones nivel 7 ciclo 1/2,ELE-01,DEBE,G-05,Liberación cara enfierradura,,cumplido,True
+PS-03,Lunes,2026-12-14,MAXIMO 14:00,Moldaje elevaciones nivel 7 ciclo 1/2,MOL-01,DEBE,G-07,V°B° Jefe de Terreno,,cumplido,True
+PS-04,Lunes,2026-12-14,14:00,Hormigón elevaciones nivel 7 ciclo 1/2,CONST-01,DEBE,G-08,Camión mixer + bomba confirmados,,cumplido,True
+PS-05,Martes,2026-12-15,PM,Inst. eléctricas losa cielo nivel 6 ciclo 2/2,ELE-01,DEBE,,,,cumplido,False
+PS-06,Martes,2026-12-15,PM,Enfierradura 2ª malla losa cielo nivel 6 ciclo 2/2,ENF-01,DEBE,,,,cumplido,False
+PS-07,Miércoles,2026-12-16,PM,Hormigón losa cielo nivel 6 ciclo 2/2,CONST-01,DEBE,,Revisión malla superior,,cumplido,True
+PS-08,Jueves,2026-12-17,AM,Enfierradura elevaciones nivel 7 ciclo 2/2,ENF-01,DEBE,G-04,OC y despacho 4.200 kg fierro,,en_riesgo,True
+PS-09,Viernes,2026-12-18,AM,Inst. eléctricas elevaciones nivel 7 ciclo 2/2,ELE-01,DEBE,G-05,Término enfierradura ciclo 2/2,,pendiente,True
+PS-10,Viernes,2026-12-18,MAXIMO 14:00,Moldaje elevaciones nivel 7 ciclo 2/2,MOL-01,DEBE,G-07,Revisión conforme enfierradura (Gate),,pendiente,True
+PS-11,Viernes,2026-12-18,14:00,Hormigón elevaciones nivel 7 ciclo 2/2,CONST-01,DEBE,G-08,Cierre moldaje máx 14:00,Confirmación mixer,pendiente,True
+HB-01,Colchón,,Flexible,Enfierradura escaleras nivel 3 al 4 (lado norte y sur),ENF-01,HABER,,Material ya en bodega,,disponible,False
+HB-02,Colchón,,Flexible,Enfierradura 1ª malla losa cielo nivel 1 (ejes 1-2),ENF-01,HABER,,Material ya en bodega,,disponible,False
+HB-03,Colchón,,Flexible,Habilitación moldaje gradas escaleras nivel 3 al 4,MOL-01,HABER,,Paneles disponibles en patio,,disponible,False
