@@ -152,6 +152,7 @@ const emptyDraft: ConstraintDraft = { open: false, category: 'ARQUITECTURA', tit
 export function LookaheadPlanningPanel({ projects, user }: LookaheadPlanningPanelProps) {
   const params = new URLSearchParams(window.location.search);
   const [projectId, setProjectId] = useState(projects.find(p => p.id === params.get('projectId'))?.id || projects[0]?.id || '');
+  const [buildingId, setBuildingId] = useState('');
   const [week, setWeek] = useState('');
   const [status, setStatus] = useState('');
   const [owner, setOwner] = useState('');
@@ -167,6 +168,9 @@ export function LookaheadPlanningPanel({ projects, user }: LookaheadPlanningPane
 
   const [drafts, setDrafts] = useState<Record<string, ConstraintDraft>>({});
 
+  const selectedProject = projects.find((p) => p.id === projectId) ?? projects[0];
+  const buildings = selectedProject?.buildings ?? [];
+
   function clearFilters() {
     setQuery('');
     setWeek('');
@@ -181,6 +185,13 @@ export function LookaheadPlanningPanel({ projects, user }: LookaheadPlanningPane
       setProjectId(projects[0].id);
     }
   }, [projectId, projects]);
+
+  useEffect(() => {
+    const nextBuildings = projects.find((p) => p.id === projectId)?.buildings ?? [];
+    if (!nextBuildings.some((b) => b.id === buildingId)) {
+      setBuildingId(nextBuildings[0]?.id ?? '');
+    }
+  }, [projectId, projects, buildingId]);
 
   const loadData = useCallback(async (targetProjectId: string) => {
     if (!targetProjectId) {
@@ -514,26 +525,50 @@ export function LookaheadPlanningPanel({ projects, user }: LookaheadPlanningPane
           ) : null}
         </div>
 
-        <div className="flex flex-wrap items-center gap-2.5 pt-3 border-t border-[#ECEAE2]">
-          <div className="flex items-center gap-2 min-w-0 max-w-full">
-            <Building2 className="w-4 h-4 text-[#6B7280]" />
+        <div className="flex flex-wrap items-end gap-2.5 pt-3 border-t border-[#ECEAE2]">
+          <label className="flex flex-col gap-1 min-w-0 max-w-full">
+            <span className="text-[11px] font-semibold uppercase tracking-[0.04em] text-[#6B7280]">Obra</span>
+            <div className="flex items-center gap-2 min-w-0 max-w-full">
+              <Building2 className="w-4 h-4 text-[#6B7280] shrink-0" />
+              <select
+                aria-label="Seleccionar obra"
+                value={projectId}
+                disabled={!!busyKey}
+                onChange={(e) => {
+                  setPlan(null); setProjectId(e.target.value); setBuildingId(''); setDrafts({});
+                  clearFilters(); setBanner(null);
+                }}
+                className="min-h-11 px-3 rounded-[6px] border border-[#D4D2C9] bg-white text-[13px] font-medium text-[#17191C] min-w-0 max-w-full"
+              >
+                {projects.map((p) => (
+                  <option key={p.id} value={p.id}>
+                    {p.code} · {p.name}
+                  </option>
+                ))}
+              </select>
+            </div>
+          </label>
+
+          <label className="flex flex-col gap-1 min-w-0 max-w-full">
+            <span className="text-[11px] font-semibold uppercase tracking-[0.04em] text-[#6B7280]">Edificio</span>
             <select
-              aria-label="Seleccionar obra"
-              value={projectId}
-              disabled={!!busyKey}
-              onChange={(e) => {
-                setPlan(null); setProjectId(e.target.value); setDrafts({});
-                clearFilters(); setBanner(null);
-              }}
-              className="min-h-11 px-3 rounded-[6px] border border-[#D4D2C9] bg-white text-[13px] font-medium text-[#17191C] min-w-0 max-w-full"
+              aria-label="Seleccionar edificio"
+              value={buildingId}
+              disabled={!!busyKey || buildings.length === 0}
+              onChange={(e) => setBuildingId(e.target.value)}
+              className="min-h-11 px-3 rounded-[6px] border border-[#D4D2C9] bg-white text-[13px] font-medium text-[#17191C] min-w-[220px] max-w-full"
             >
-              {projects.map((p) => (
-                <option key={p.id} value={p.id}>
-                  {p.code} · {p.name}
-                </option>
-              ))}
+              {buildings.length === 0 ? (
+                <option value="">Sin edificios registrados</option>
+              ) : (
+                buildings.map((b) => (
+                  <option key={b.id} value={b.id}>
+                    {b.code} · {b.name}
+                  </option>
+                ))
+              )}
             </select>
-          </div>
+          </label>
 
           <input
             ref={fileInputRef}

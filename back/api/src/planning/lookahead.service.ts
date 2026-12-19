@@ -1015,10 +1015,13 @@ export class LookaheadService {
     authorizeProjectAccess(ctx, projectId, 'write');
     if (!/\.(csv|xlsx)$/i.test(file.originalname)) throw new BadRequestException('Adjunta CSV o XLSX.');
     const rawRows = readRows(file.buffer, file.originalname).filter(row => Object.values(row).some(v => String(v ?? '').trim()));
-    if (rawRows.length > 18) throw new BadRequestException('Adjunta hasta 18 partidas por plan.');
+    const MAX_LOOKAHEAD_TASKS = 60;
+    if (rawRows.length > MAX_LOOKAHEAD_TASKS) {
+      throw new BadRequestException(`Adjunta hasta ${MAX_LOOKAHEAD_TASKS} partidas por plan.`);
+    }
     const validated = parseWeeklyPlan(file.buffer, file.originalname);
     const parsedTasks = rawRows
-      .slice(0, 18)
+      .slice(0, MAX_LOOKAHEAD_TASKS)
       .map((raw, idx) => {
         const norm: Record<string, string> = {};
         for (const [k, v] of Object.entries(raw)) {

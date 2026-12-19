@@ -335,9 +335,9 @@ export function ProjectsPanel({ projectSlot, user, projects, onRefresh }: Projec
                   <div>
                     <Clock size={21} />
                     <span>
-                      {daysText === 'Lun, Mar, Mié, Jue, Vie' ? 'Lunes a viernes' : daysText + ' · '}
+                      Horario jornada laboral
                       <strong>
-                        {wh.start}–{wh.end}
+                        {(daysText === 'Lun, Mar, Mié, Jue, Vie' ? 'Lunes a viernes' : daysText)} {wh.start}–{wh.end}
                       </strong>
                     </span>
                   </div>
@@ -609,9 +609,9 @@ function BuildingSection({ project, daysText, wh, busy, canManage, open }: {
                 </dd>
                 <dt>Ubicación</dt>
                 <dd>{project.location || 'Por definir'}</dd>
-                <dt>Jornada</dt>
+                <dt>Horario jornada laboral</dt>
                 <dd>
-                  {daysText} · {wh.start}–{wh.end}
+                  {(daysText === 'Lun, Mar, Mié, Jue, Vie' ? 'Lunes a viernes' : daysText)} {wh.start}–{wh.end}
                 </dd>
                 <dt>Registro</dt>
                 <dd>{buildingDate.format(new Date(b.createdAt))}</dd>
