@@ -1,7 +1,9 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   AlertTriangle,
-  Bot,
+  ArrowLeft,
+  ArrowRight,
+  Bell,
   Building2,
   CalendarDays,
   Check,
@@ -9,138 +11,186 @@ import {
   ClipboardCheck,
   Compass,
   Database,
+  Download,
+  FileSpreadsheet,
   HardHat,
-  Layers,
+  History,
   Loader2,
+  Mail,
   MessageSquare,
   Package,
+  Pencil,
   PhoneCall,
+  Play,
   Plus,
-  RefreshCw,
   ShieldCheck,
   Sparkles,
   Upload,
   Users,
+  Workflow,
   Wrench,
   X,
 } from 'lucide-react';
 import {
   api,
   formatClp,
-  type LookaheadChecklistTemplate,
   type LookaheadConstraintCategory,
   type LookaheadConstraintItem,
+  type LookaheadDirectoryResponse,
   type LookaheadExecutionMode,
   type LookaheadPlanRecord,
-  type LookaheadReleaseStatus,
-  type LookaheadUnblockAction,
+  type LookaheadTask,
+  type LookaheadTaskAutomation,
+  type LookaheadTaskAutomationChannel,
+  type LookaheadTaskAutomationOwner,
+  type LookaheadTaskAutomationSchedule,
   type ProjectItem,
 } from '../lib/api';
+import { TaskAutomationFlowEditor } from './TaskAutomationFlowEditor';
 
 interface LookaheadPlanningPanelProps {
   projects: ProjectItem[];
+  onOpenControl?: (params: { projectId: string; buildingId?: string | null; planId: string }) => void;
 }
+
+type PanelView = 'history' | 'wizard';
+type WizardStep = 1 | 2 | 3 | 4;
 
 const CATEGORY_META: Record<
   LookaheadConstraintCategory,
-  { label: string; Icon: typeof Package; pillClass: string }
+  { label: string; Icon: typeof Package; badgeClass: string }
 > = {
   MATERIALES: {
     label: 'Materiales · ERP',
     Icon: Package,
-    pillClass: 'bg-[#EEF2FF] text-[#1E3A8A] border-[#C7D2FE]',
+    badgeClass: 'bg-[#EBF0FA] text-[#1C3D8C] border-[#C5D4F2]',
   },
   MANO_DE_OBRA: {
-    label: 'Mano de obra',
+    label: 'Personal',
     Icon: Users,
-    pillClass: 'bg-[#F0FDF4] text-[#166534] border-[#BBF7D0]',
+    badgeClass: 'bg-[#EDF7F1] text-[#157347] border-[#B7E1C8]',
   },
   SEGURIDAD: {
     label: 'Seguridad (HSE)',
     Icon: HardHat,
-    pillClass: 'bg-[#FEF2F2] text-[#991B1B] border-[#FECACA]',
+    badgeClass: 'bg-[#FEF3F2] text-[#B42318] border-[#FECDCA]',
   },
   TERRENO: {
-    label: 'Condiciones terreno',
+    label: 'Cancha / Terreno',
     Icon: Wrench,
-    pillClass: 'bg-[#FFFBEB] text-[#92400E] border-[#FDE68A]',
+    badgeClass: 'bg-[#FDF3EC] text-[#B84A0E] border-[#F5CBB0]',
   },
   ARQUITECTURA: {
-    label: 'Arquitectura / Método',
+    label: 'Definición Técnica',
     Icon: Compass,
-    pillClass: 'bg-[#F5F3FF] text-[#5B21B6] border-[#DDD6FE]',
+    badgeClass: 'bg-[#EFEDE7] text-[#132347] border-[#C8C5BA]',
   },
 };
 
-const STATUS_META: Record<
-  LookaheadReleaseStatus,
-  { label: string; badgeClass: string; dotClass: string }
-> = {
-  LIBERADA: {
-    label: 'Liberada',
-    badgeClass: 'bg-[#ECFDF5] text-[#065F46] border-[#A7F3D0]',
-    dotClass: 'bg-[#10B981]',
-  },
-  EN_GESTION: {
-    label: 'En gestión agéntica',
-    badgeClass: 'bg-[#EFF6FF] text-[#1D4ED8] border-[#BFDBFE]',
-    dotClass: 'bg-[#3B82F6]',
-  },
-  BLOQUEADA: {
-    label: 'Bloqueada',
-    badgeClass: 'bg-[#FEF2F2] text-[#991B1B] border-[#FECACA]',
-    dotClass: 'bg-[#EF4444]',
-  },
-  PENDIENTE: {
-    label: 'Pendiente',
-    badgeClass: 'bg-[#FFFBEB] text-[#92400E] border-[#FDE68A]',
-    dotClass: 'bg-[#F59E0B]',
-  },
+const CHANNEL_LABELS: Record<LookaheadTaskAutomationChannel, string> = {
+  WHATSAPP: 'WhatsApp',
+  CALL: 'Llamada',
+  EMAIL: 'Correo',
 };
 
-const ACTION_LABELS: Record<LookaheadUnblockAction, string> = {
-  VERIFY_ERP: 'Consultar ERP',
-  CALL_SUPPLIER: 'Llamar proveedor / bodega',
-  WHATSAPP_SUBCONTRACTOR: 'WhatsApp subcontratista',
-  CALL_SUBCONTRACTOR: 'Llamar subcontratista',
-  CALL_FIELD_CHIEF: 'Llamar Jefe de Obra',
-  WHATSAPP_FIELD_CHIEF: 'WhatsApp Jefe de Obra',
-  MARK_RELEASED: 'Marcar liberada',
-};
-
-function getQuickActions(
-  item: LookaheadConstraintItem,
-  executionMode: LookaheadExecutionMode,
-): LookaheadUnblockAction[] {
-  if (item.category === 'MATERIALES') {
-    return ['VERIFY_ERP', 'CALL_SUPPLIER', 'MARK_RELEASED'];
-  }
-  if (item.category === 'MANO_DE_OBRA') {
-    return executionMode === 'SUBCONTRATISTA'
-      ? ['WHATSAPP_SUBCONTRACTOR', 'CALL_SUBCONTRACTOR', 'CALL_FIELD_CHIEF', 'MARK_RELEASED']
-      : ['CALL_FIELD_CHIEF', 'WHATSAPP_FIELD_CHIEF', 'MARK_RELEASED'];
-  }
-  return ['CALL_FIELD_CHIEF', 'WHATSAPP_FIELD_CHIEF', 'MARK_RELEASED'];
+function nextMondayLocalIso(): string {
+  const now = new Date();
+  const day = now.getDay();
+  const delta = day === 1 ? 0 : day === 0 ? 1 : 8 - day;
+  const target = new Date(now.getFullYear(), now.getMonth(), now.getDate() + delta);
+  return target.toISOString().slice(0, 10);
 }
 
-export function LookaheadPlanningPanel({ projects }: LookaheadPlanningPanelProps) {
-  const [projectId, setProjectId] = useState(projects[0]?.id || '');
-  const [plan, setPlan] = useState<LookaheadPlanRecord | null>(null);
-  const [templates, setTemplates] = useState<LookaheadChecklistTemplate[]>([]);
-  const [selectedTaskId, setSelectedTaskId] = useState<string>('');
-  const [loading, setLoading] = useState(true);
-  const [busyKey, setBusyKey] = useState<string | null>(null);
-  const [error, setError] = useState<string | null>(null);
-  const [banner, setBanner] = useState<string | null>(null);
+function addDaysLocalIso(iso: string, days: number): string {
+  const ms = Date.parse(`${iso}T00:00:00Z`);
+  if (Number.isNaN(ms)) return iso;
+  return new Date(ms + days * 86_400_000).toISOString().slice(0, 10);
+}
 
-  // Manual constraint form state
-  const [showAddForm, setShowAddForm] = useState(false);
+function formatDateEs(iso: string | null | undefined): string {
+  if (!iso) return '—';
+  const clean = iso.length > 10 ? iso.slice(0, 10) : iso;
+  const d = new Date(`${clean}T12:00:00Z`);
+  if (Number.isNaN(d.getTime())) return iso;
+  return d.toLocaleDateString('es-CL', {
+    day: 'numeric',
+    month: 'short',
+    year: 'numeric',
+    timeZone: 'UTC',
+  });
+}
+
+function ChannelBadgeIcon({ channel }: { channel: LookaheadTaskAutomationChannel }) {
+  if (channel === 'CALL') return <PhoneCall className="w-3 h-3" />;
+  if (channel === 'EMAIL') return <Mail className="w-3 h-3" />;
+  return <MessageSquare className="w-3 h-3" />;
+}
+
+export function LookaheadPlanningPanel({
+  projects,
+  onOpenControl,
+}: LookaheadPlanningPanelProps) {
+  const [projectId, setProjectId] = useState<string>(projects[0]?.id || '');
+  const [buildingId, setBuildingId] = useState<string>('');
+  const [view, setView] = useState<PanelView>('history');
+  const [wizardStep, setWizardStep] = useState<WizardStep>(1);
+
+  const [plans, setPlans] = useState<LookaheadPlanRecord[]>([]);
+  const [activePlan, setActivePlan] = useState<LookaheadPlanRecord | null>(null);
+  const [directory, setDirectory] = useState<LookaheadDirectoryResponse | null>(null);
+
+  const [selectedWeek, setSelectedWeek] = useState<number>(1);
+  const [selectedTaskId, setSelectedTaskId] = useState<string>('');
+
+  // Step 1 upload form state
+  const [uploadStartDate, setUploadStartDate] = useState<string>(nextMondayLocalIso);
+  const [uploadEndDate, setUploadEndDate] = useState<string>(() =>
+    addDaysLocalIso(nextMondayLocalIso(), 20),
+  );
+  const [uploadTitle, setUploadTitle] = useState<string>('');
+  const [pendingFile, setPendingFile] = useState<File | null>(null);
+
+  // Add manual constraint state
+  const [showAddConstraint, setShowAddConstraint] = useState(false);
   const [newCategory, setNewCategory] = useState<LookaheadConstraintCategory>('ARQUITECTURA');
   const [newTitle, setNewTitle] = useState('');
   const [newDetail, setNewDetail] = useState('');
   const [newSaveToTemplate, setNewSaveToTemplate] = useState(true);
+  const [newAutoWithAi, setNewAutoWithAi] = useState(true);
+
+  // Add standalone task automation modal
+  const [showCreateAutoModal, setShowCreateAutoModal] = useState(false);
+  const [createAutoName, setCreateAutoName] = useState('');
+  const [createAutoPrompt, setCreateAutoPrompt] = useState('');
+  const [createAutoUseAi, setCreateAutoUseAi] = useState(true);
+
+  // Dedicated visual flow editor target (homologated with /automatizaciones)
+  const [editingAuto, setEditingAuto] = useState<{
+    taskId: string;
+    autoId: string;
+  } | null>(null);
+
+  const [loadingHistory, setLoadingHistory] = useState(false);
+  const [busyKey, setBusyKey] = useState<string | null>(null);
+  const [error, setError] = useState<string | null>(null);
+  const [banner, setBanner] = useState<string | null>(null);
 
   const fileInputRef = useRef<HTMLInputElement>(null);
+
+  const selectedProject = useMemo(
+    () => projects.find((p) => p.id === projectId) || null,
+    [projects, projectId],
+  );
+
+  const projectBuildings = useMemo(
+    () => selectedProject?.buildings || [],
+    [selectedProject],
+  );
+
+  // Projects without buildings allow a synthetic '__general__' selection so the empty-until-selected UX still works cleanly
+  const hasExplicitBuildings = projectBuildings.length > 0;
+  const effectiveBuildingId = buildingId === '__general__' ? undefined : buildingId || undefined;
+  const isBuildingSelected = Boolean(buildingId);
 
   useEffect(() => {
     if (!projectId && projects[0]?.id) {
@@ -148,184 +198,333 @@ export function LookaheadPlanningPanel({ projects }: LookaheadPlanningPanelProps
     }
   }, [projectId, projects]);
 
-  const loadData = useCallback(async (targetProjectId: string) => {
-    if (!targetProjectId) {
-      setLoading(false);
-      return;
-    }
-    setLoading(true);
-    setError(null);
-    try {
-      const [plans, tpls] = await Promise.all([
-        api.listLookaheadPlans(targetProjectId),
-        api.listLookaheadTemplates(),
-      ]);
-      setTemplates(tpls);
-      const current = plans[0] || null;
-      setPlan(current);
-      if (current?.tasks.length) {
-        setSelectedTaskId((prev) =>
-          current.tasks.some((t) => t.id === prev) ? prev : current.tasks[0].id,
-        );
-      } else {
-        setSelectedTaskId('');
-      }
-    } catch (err) {
-      setError(err instanceof Error ? err.message : 'No se pudo cargar la planificación.');
-    } finally {
-      setLoading(false);
-    }
+  // Support deep-link ?planId=... from Copilot or Control
+  useEffect(() => {
+    const params = new URLSearchParams(window.location.search);
+    const targetPlanId = params.get('planId');
+    if (!targetPlanId) return;
+    api
+      .getLookaheadPlan(targetPlanId)
+      .then((loaded) => {
+        setProjectId(loaded.projectId);
+        setBuildingId(loaded.buildingId || '__general__');
+        setActivePlan(loaded);
+        setSelectedWeek(loaded.tasks[0]?.weekNumber || 1);
+        setSelectedTaskId(loaded.tasks[0]?.id || '');
+        setView('wizard');
+        setWizardStep(3);
+      })
+      .catch(() => undefined);
   }, []);
 
-  useEffect(() => {
-    if (projectId) {
-      void loadData(projectId);
-    }
-  }, [projectId, loadData]);
-
-  const selectedTask = useMemo(
-    () => plan?.tasks.find((t) => t.id === selectedTaskId) || plan?.tasks[0] || null,
-    [plan, selectedTaskId],
-  );
-
-  const stats = useMemo(() => {
-    if (!plan) {
-      return { total: 0, released: 0, inProgress: 0, blocked: 0, pendingReview: 0, pct: 0 };
-    }
-    let total = 0;
-    let released = 0;
-    let inProgress = 0;
-    let blocked = 0;
-    let pendingReview = 0;
-
-    for (const task of plan.tasks) {
-      for (const c of task.constraints) {
-        if (c.approvalStatus === 'REJECTED') continue;
-        if (c.approvalStatus === 'PENDING_REVIEW') {
-          pendingReview += 1;
-          continue;
-        }
-        total += 1;
-        if (c.releaseStatus === 'LIBERADA') released += 1;
-        else if (c.releaseStatus === 'EN_GESTION') inProgress += 1;
-        else if (c.releaseStatus === 'BLOQUEADA') blocked += 1;
+  const loadBuildingHistory = useCallback(
+    async (targetProjectId: string, targetBuildingSelection: string) => {
+      if (!targetProjectId || !targetBuildingSelection) {
+        setPlans([]);
+        return;
       }
-    }
-    return {
-      total,
-      released,
-      inProgress,
-      blocked,
-      pendingReview,
-      pct: total > 0 ? Math.round((released / total) * 100) : 0,
-    };
-  }, [plan]);
-
-  const learnedTotal = useMemo(
-    () => templates.reduce((acc, t) => acc + t.learnedCount, 0),
-    [templates],
+      setLoadingHistory(true);
+      setError(null);
+      try {
+        const bId = targetBuildingSelection === '__general__' ? undefined : targetBuildingSelection;
+        const [planList, dir] = await Promise.all([
+          api.listLookaheadPlans(targetProjectId, bId),
+          api.getLookaheadDirectory(targetProjectId).catch(() => null),
+        ]);
+        setPlans(planList);
+        if (dir) setDirectory(dir);
+      } catch (err) {
+        setError(err instanceof Error ? err.message : 'No se pudo cargar el historial del edificio.');
+      } finally {
+        setLoadingHistory(false);
+      }
+    },
+    [],
   );
 
-  async function handleLoadBathroomDemo() {
-    if (!projectId) return;
-    setBusyKey('demo');
+  useEffect(() => {
+    if (projectId && buildingId) {
+      void loadBuildingHistory(projectId, buildingId);
+    } else {
+      setPlans([]);
+    }
+  }, [projectId, buildingId, loadBuildingHistory]);
+
+  function handleSelectProject(nextProjectId: string) {
+    setProjectId(nextProjectId);
+    setBuildingId('');
+    setActivePlan(null);
+    setView('history');
     setError(null);
     setBanner(null);
+  }
+
+  function handleSelectBuilding(nextBuildingId: string) {
+    setBuildingId(nextBuildingId);
+    setActivePlan(null);
+    setView('history');
+    setError(null);
+    setBanner(null);
+  }
+
+  function startNewPlanWizard() {
+    const start = nextMondayLocalIso();
+    setUploadStartDate(start);
+    setUploadEndDate(addDaysLocalIso(start, 20));
+    setUploadTitle('');
+    setPendingFile(null);
+    setActivePlan(null);
+    setWizardStep(1);
+    setView('wizard');
+    setError(null);
+    setBanner(null);
+  }
+
+  function openExistingPlan(planRecord: LookaheadPlanRecord, step: WizardStep = 2) {
+    setActivePlan(planRecord);
+    const firstWeek = planRecord.tasks[0]?.weekNumber || 1;
+    setSelectedWeek(firstWeek);
+    setSelectedTaskId(planRecord.tasks[0]?.id || '');
+    setWizardStep(step);
+    setView('wizard');
+    setError(null);
+  }
+
+  function syncUpdatedPlan(updated: LookaheadPlanRecord) {
+    setActivePlan(updated);
+    setPlans((prev) => {
+      const exists = prev.some((p) => p.id === updated.id);
+      return exists ? prev.map((p) => (p.id === updated.id ? updated : p)) : [updated, ...prev];
+    });
+  }
+
+  async function handleDownloadSample() {
+    setBusyKey('sample');
+    setError(null);
     try {
-      const created = await api.createBathroomDemoPlan(projectId);
-      setPlan(created);
-      setSelectedTaskId(created.tasks[0]?.id || '');
-      const tpls = await api.listLookaheadTemplates();
-      setTemplates(tpls);
-      setBanner(
-        'Planificación de 3 semanas (Terminación Baño) cargada, cruzada con ERP y enriquecida con sugerencias IA.',
-      );
+      const sample = await api.getLookaheadSampleCsv(uploadStartDate);
+      const blob = new Blob([sample.csv], { type: 'text/csv;charset=utf-8;' });
+      const url = URL.createObjectURL(blob);
+      const link = document.createElement('a');
+      link.href = url;
+      link.download = sample.filename;
+      document.body.appendChild(link);
+      link.click();
+      link.remove();
+      URL.revokeObjectURL(url);
     } catch (err) {
-      setError(err instanceof Error ? err.message : 'No se pudo cargar la demo.');
+      setError(err instanceof Error ? err.message : 'No se pudo descargar la plantilla.');
     } finally {
       setBusyKey(null);
     }
   }
 
-  async function handleFileUpload(file: File | null) {
-    if (!file || !projectId) return;
+  async function handleUploadSubmit(e: React.FormEvent) {
+    e.preventDefault();
+    if (!projectId || !pendingFile) return;
+    if (!uploadStartDate) {
+      setError('Selecciona la fecha de la semana de inicio antes de procesar.');
+      return;
+    }
     setBusyKey('upload');
     setError(null);
     setBanner(null);
     try {
-      const created = await api.uploadLookaheadPlan(projectId, file);
-      setPlan(created);
+      const created = await api.uploadLookaheadPlan(projectId, pendingFile, {
+        buildingId: effectiveBuildingId,
+        startDate: uploadStartDate,
+        endDate: uploadEndDate || undefined,
+        title: uploadTitle.trim() || undefined,
+      });
+      syncUpdatedPlan(created);
+      const firstWeek = created.tasks[0]?.weekNumber || 1;
+      setSelectedWeek(firstWeek);
       setSelectedTaskId(created.tasks[0]?.id || '');
-      const tpls = await api.listLookaheadTemplates();
-      setTemplates(tpls);
+      setWizardStep(2);
       setBanner(
-        `Planificación "${file.name}" procesada: ${created.tasks.length} tareas con checklist de restricciones y cruce ERP.`,
+        `Planificación cargada (${created.horizonWeeks} semanas · Sem. ${created.startWeekNumber} a ${created.endWeekNumber}). Stock cruzado automáticamente con ERP.`,
       );
     } catch (err) {
-      setError(err instanceof Error ? err.message : 'No se pudo procesar el archivo.');
-    } finally {
-      setBusyKey(null);
-      if (fileInputRef.current) fileInputRef.current.value = '';
-    }
-  }
-
-  async function handleModeChange(mode: LookaheadExecutionMode) {
-    if (!plan || !selectedTask || selectedTask.executionMode === mode) return;
-    setBusyKey(`mode:${selectedTask.id}`);
-    setError(null);
-    try {
-      const updated = await api.updateLookaheadTaskMode(plan.id, selectedTask.id, mode);
-      setPlan(updated);
-    } catch (err) {
-      setError(err instanceof Error ? err.message : 'No se pudo cambiar la modalidad.');
+      setError(err instanceof Error ? err.message : 'No se pudo procesar el archivo Excel/CSV.');
     } finally {
       setBusyKey(null);
     }
   }
 
-  async function handleReview(
-    constraintId: string,
-    decision: 'APPROVE' | 'REJECT',
-  ) {
-    if (!plan || !selectedTask) return;
-    setBusyKey(`review:${constraintId}`);
+  async function handleLoadDemoExample() {
+    if (!projectId) return;
+    if (!uploadStartDate) {
+      setError('Selecciona la fecha de la semana de inicio.');
+      return;
+    }
+    setBusyKey('demo');
     setError(null);
+    setBanner(null);
     try {
-      const updated = await api.reviewLookaheadConstraint(
-        plan.id,
-        selectedTask.id,
-        constraintId,
-        decision,
-        true,
+      const created = await api.createBathroomDemoPlan(projectId, {
+        buildingId: effectiveBuildingId,
+        startDate: uploadStartDate,
+        endDate: uploadEndDate || undefined,
+        title: uploadTitle.trim() || undefined,
+      });
+      syncUpdatedPlan(created);
+      setSelectedWeek(created.tasks[0]?.weekNumber || 1);
+      setSelectedTaskId(created.tasks[0]?.id || '');
+      setWizardStep(2);
+      setBanner(
+        `Planificación de ejemplo cargada para ${created.buildingName || created.projectName} (Sem. ${created.startWeekNumber}–${created.endWeekNumber}).`,
       );
-      setPlan(updated);
-      const tpls = await api.listLookaheadTemplates();
-      setTemplates(tpls);
-      if (decision === 'APPROVE') {
-        setBanner('Restricción aprobada y guardada en la plantilla base para futuras obras.');
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'No se pudo cargar la planificación de ejemplo.');
+    } finally {
+      setBusyKey(null);
+    }
+  }
+
+  const weeksSummary = useMemo(() => {
+    if (!activePlan) return [];
+    const maxW = Math.max(
+      activePlan.horizonWeeks || 1,
+      ...activePlan.tasks.map((t) => t.weekNumber),
+    );
+    const list = [];
+    for (let w = 1; w <= maxW; w++) {
+      const tasks = activePlan.tasks.filter((t) => t.weekNumber === w);
+      if (tasks.length === 0) continue;
+      const calWeek = activePlan.startWeekNumber + (w - 1);
+      const wStart = addDaysLocalIso(activePlan.startDate, (w - 1) * 7);
+      const wEnd = addDaysLocalIso(wStart, 4);
+      const constraints = tasks.flatMap((t) =>
+        t.constraints.filter((c) => c.approvalStatus !== 'REJECTED'),
+      );
+      const satisfied = constraints.filter((c) => c.releaseStatus === 'LIBERADA').length;
+      const blocked = constraints.length - satisfied;
+      const activeAutos = tasks.reduce(
+        (acc, t) => acc + t.automations.filter((a) => a.enabled).length,
+        0,
+      );
+      const riskClp = tasks.reduce((acc, t) => acc + (t.riskClp || 0), 0);
+      list.push({
+        weekNumber: w,
+        calendarWeekNumber: calWeek,
+        startDate: wStart,
+        endDate: wEnd,
+        tasks,
+        constraintsTotal: constraints.length,
+        satisfied,
+        blocked,
+        activeAutos,
+        riskClp,
+      });
+    }
+    return list;
+  }, [activePlan]);
+
+  const currentWeekTasks = useMemo(
+    () => (activePlan?.tasks || []).filter((t) => t.weekNumber === selectedWeek),
+    [activePlan, selectedWeek],
+  );
+
+  const selectedTask: LookaheadTask | null = useMemo(() => {
+    if (!activePlan) return null;
+    const inWeek = currentWeekTasks.find((t) => t.id === selectedTaskId);
+    if (inWeek) return inWeek;
+    return currentWeekTasks[0] || activePlan.tasks[0] || null;
+  }, [activePlan, currentWeekTasks, selectedTaskId]);
+
+  const planTotals = useMemo(() => {
+    if (!activePlan) {
+      return {
+        tasksCount: 0,
+        inHouseCount: 0,
+        subCount: 0,
+        satisfiedCount: 0,
+        unsatisfiedCount: 0,
+        enabledAutos: 0,
+        totalRiskDays: 0,
+        totalRiskClp: 0,
+      };
+    }
+    let satisfiedCount = 0;
+    let unsatisfiedCount = 0;
+    let enabledAutos = 0;
+    let totalRiskDays = 0;
+    let totalRiskClp = 0;
+    for (const t of activePlan.tasks) {
+      totalRiskDays += t.riskDays || 0;
+      totalRiskClp += t.riskClp || 0;
+      enabledAutos += t.automations.filter((a) => a.enabled).length;
+      for (const c of t.constraints) {
+        if (c.approvalStatus === 'REJECTED') continue;
+        if (c.releaseStatus === 'LIBERADA') satisfiedCount += 1;
+        else unsatisfiedCount += 1;
       }
+    }
+    return {
+      tasksCount: activePlan.tasks.length,
+      inHouseCount: activePlan.tasks.filter((t) => t.executionMode === 'POR_LA_CASA').length,
+      subCount: activePlan.tasks.filter((t) => t.executionMode === 'SUBCONTRATISTA').length,
+      satisfiedCount,
+      unsatisfiedCount,
+      enabledAutos,
+      totalRiskDays,
+      totalRiskClp,
+    };
+  }, [activePlan]);
+
+  function openAutomationEditor(task: LookaheadTask, auto: LookaheadTaskAutomation) {
+    setEditingAuto({ taskId: task.id, autoId: auto.id });
+    window.scrollTo({ top: 0, behavior: 'smooth' });
+  }
+
+  async function handleSaveFlowEditor(patch: {
+    name: string;
+    enabled: boolean;
+    executionOwner: LookaheadTaskAutomationOwner;
+    channels: LookaheadTaskAutomationChannel[];
+    targetType: 'ROLE' | 'CONTACT';
+    targetRole?: string;
+    targetContactId?: string;
+    targetName: string;
+    targetRoleLabel: string;
+    targetPhone?: string;
+    targetEmail?: string;
+    objectivePrompt: string;
+    expectedFields: string[];
+    schedulePolicy: LookaheadTaskAutomationSchedule;
+  }) {
+    if (!activePlan || !editingAuto) return;
+    setBusyKey(`edit-auto:${editingAuto.autoId}`);
+    setError(null);
+    try {
+      const updated = await api.updateLookaheadTaskAutomation(
+        activePlan.id,
+        editingAuto.taskId,
+        editingAuto.autoId,
+        patch,
+      );
+      syncUpdatedPlan(updated);
+      setEditingAuto(null);
+      setBanner('Flujo de automatización actualizado para esta planificación.');
     } catch (err) {
-      setError(err instanceof Error ? err.message : 'No se pudo actualizar la sugerencia.');
+      setError(err instanceof Error ? err.message : 'No se pudo guardar la automatización.');
     } finally {
       setBusyKey(null);
     }
   }
 
-  async function handleUnblock(
-    constraintId: string,
-    action: LookaheadUnblockAction,
-  ) {
-    if (!plan || !selectedTask) return;
-    setBusyKey(`unblock:${constraintId}:${action}`);
+  async function handleRunFlowEditorNow() {
+    if (!activePlan || !editingAuto) return;
+    setBusyKey(`run-auto:${editingAuto.autoId}`);
     setError(null);
     try {
-      const updated = await api.triggerLookaheadUnblock(
-        plan.id,
-        selectedTask.id,
-        constraintId,
-        action,
+      const updated = await api.runLookaheadTaskAutomation(
+        activePlan.id,
+        editingAuto.taskId,
+        editingAuto.autoId,
       );
-      setPlan(updated);
+      syncUpdatedPlan(updated);
+      setBanner('Automatización despachada en vivo por el agente.');
     } catch (err) {
       setError(err instanceof Error ? err.message : 'No se pudo ejecutar la automatización.');
     } finally {
@@ -333,28 +532,94 @@ export function LookaheadPlanningPanel({ projects }: LookaheadPlanningPanelProps
     }
   }
 
-  async function handleAddConstraint(e: React.FormEvent) {
-    e.preventDefault();
-    if (!plan || !selectedTask || !newTitle.trim()) return;
-    setBusyKey('add-manual');
+  async function handleQuickAutomationDecision(
+    task: LookaheadTask,
+    auto: LookaheadTaskAutomation,
+    mode: 'APPROVE_AGENT' | 'SELF_REMINDER' | 'DISABLE',
+  ) {
+    if (!activePlan) return;
+    setBusyKey(`auto-toggle:${auto.id}`);
     setError(null);
     try {
-      const updated = await api.addLookaheadConstraint(plan.id, selectedTask.id, {
+      const payload =
+        mode === 'APPROVE_AGENT'
+          ? { enabled: true, executionOwner: 'AGENT' as const }
+          : mode === 'SELF_REMINDER'
+            ? { enabled: true, executionOwner: 'FIELD_CHIEF_REMINDER' as const }
+            : { enabled: false };
+      const updated = await api.updateLookaheadTaskAutomation(
+        activePlan.id,
+        task.id,
+        auto.id,
+        payload,
+      );
+      syncUpdatedPlan(updated);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'No se pudo actualizar la acción.');
+    } finally {
+      setBusyKey(null);
+    }
+  }
+
+  async function handleToggleConstraintSatisfied(
+    task: LookaheadTask,
+    cst: LookaheadConstraintItem,
+    released: boolean,
+  ) {
+    if (!activePlan) return;
+    setBusyKey(`resolve:${cst.id}`);
+    setError(null);
+    try {
+      const updated = await api.resolveLookaheadConstraint(
+        activePlan.id,
+        task.id,
+        cst.id,
+        released,
+      );
+      syncUpdatedPlan(updated);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'No se pudo cambiar el estado de la restricción.');
+    } finally {
+      setBusyKey(null);
+    }
+  }
+
+  async function handleModeChange(mode: LookaheadExecutionMode) {
+    if (!activePlan || !selectedTask || selectedTask.executionMode === mode) return;
+    setBusyKey(`mode:${selectedTask.id}`);
+    setError(null);
+    try {
+      const updated = await api.updateLookaheadTaskMode(activePlan.id, selectedTask.id, mode);
+      syncUpdatedPlan(updated);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'No se pudo actualizar la modalidad.');
+    } finally {
+      setBusyKey(null);
+    }
+  }
+
+  async function handleAddConstraintSubmit(e: React.FormEvent) {
+    e.preventDefault();
+    if (!activePlan || !selectedTask || !newTitle.trim()) return;
+    setBusyKey('add-constraint');
+    setError(null);
+    try {
+      const updated = await api.addLookaheadConstraint(activePlan.id, selectedTask.id, {
         category: newCategory,
         title: newTitle.trim(),
         detail: newDetail.trim() || undefined,
         saveToTemplate: newSaveToTemplate,
+        createAutomation: true,
+        generateAutomationWithAi: newAutoWithAi,
       });
-      setPlan(updated);
-      const tpls = await api.listLookaheadTemplates();
-      setTemplates(tpls);
+      syncUpdatedPlan(updated);
       setNewTitle('');
       setNewDetail('');
-      setShowAddForm(false);
+      setShowAddConstraint(false);
       setBanner(
         newSaveToTemplate
-          ? 'Restricción agregada al checklist y aprendida en la plantilla base.'
-          : 'Restricción agregada al checklist.',
+          ? 'Restricción y su automatización agregadas a la tarea y aprendidas para futuras obras.'
+          : 'Restricción y automatización agregadas a esta planificación.',
       );
     } catch (err) {
       setError(err instanceof Error ? err.message : 'No se pudo agregar la restricción.');
@@ -363,143 +628,161 @@ export function LookaheadPlanningPanel({ projects }: LookaheadPlanningPanelProps
     }
   }
 
-  async function handleMoreAiSuggestions() {
-    if (!plan || !selectedTask) return;
-    setBusyKey(`suggest:${selectedTask.id}`);
+  async function handleCreateStandaloneAutomation(e: React.FormEvent) {
+    e.preventDefault();
+    if (!activePlan || !selectedTask || !createAutoName.trim()) return;
+    setBusyKey('create-auto');
     setError(null);
     try {
-      const updated = await api.suggestLookaheadConstraints(plan.id, selectedTask.id);
-      setPlan(updated);
+      const updated = await api.createLookaheadTaskAutomation(activePlan.id, selectedTask.id, {
+        name: createAutoName.trim(),
+        objectivePrompt: createAutoPrompt.trim() || undefined,
+        generateWithAi: createAutoUseAi,
+      });
+      syncUpdatedPlan(updated);
+      setCreateAutoName('');
+      setCreateAutoPrompt('');
+      setShowCreateAutoModal(false);
+      setBanner('Nueva automatización creada en la tarea.');
     } catch (err) {
-      setError(err instanceof Error ? err.message : 'No se pudieron generar sugerencias.');
+      setError(err instanceof Error ? err.message : 'No se pudo crear la automatización.');
     } finally {
       setBusyKey(null);
     }
   }
 
-  const pendingReviewItems = useMemo(
-    () =>
-      (selectedTask?.constraints || []).filter(
-        (c) => c.approvalStatus === 'PENDING_REVIEW',
-      ),
-    [selectedTask],
-  );
+  async function handleMoreAiSuggestions() {
+    if (!activePlan || !selectedTask) return;
+    setBusyKey(`ai-more:${selectedTask.id}`);
+    setError(null);
+    try {
+      const updated = await api.suggestLookaheadConstraints(activePlan.id, selectedTask.id);
+      syncUpdatedPlan(updated);
+      setBanner('La IA incorporó verificaciones y propuestas adicionales para esta partida.');
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'No se pudieron generar sugerencias IA.');
+    } finally {
+      setBusyKey(null);
+    }
+  }
 
-  const activeChecklistItems = useMemo(
-    () =>
-      (selectedTask?.constraints || []).filter(
-        (c) => c.approvalStatus === 'APPROVED',
-      ),
-    [selectedTask],
-  );
+  async function handleActivatePlan() {
+    if (!activePlan) return;
+    setBusyKey('activate');
+    setError(null);
+    try {
+      const res = await api.activateLookaheadPlan(activePlan.id);
+      syncUpdatedPlan(res.plan);
+      setBanner(
+        res.launchedCount > 0
+          ? `Planificación activada: ${res.launchedCount} automatización(es) iniciadas por el agente en segundo plano.`
+          : 'Planificación guardada y activada.',
+      );
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'No se pudo activar la planificación.');
+    } finally {
+      setBusyKey(null);
+    }
+  }
+
+  const latestBuildingPlan = plans[0] || null;
+  const standaloneAutomations = useMemo(() => {
+    if (!selectedTask) return [];
+    const constraintIds = new Set(selectedTask.constraints.map((c) => c.id));
+    return selectedTask.automations.filter(
+      (a) => !a.constraintId || !constraintIds.has(a.constraintId),
+    );
+  }, [selectedTask]);
+
+  const editingContext = useMemo(() => {
+    if (!editingAuto || !activePlan) return null;
+    const task = activePlan.tasks.find((t) => t.id === editingAuto.taskId);
+    const auto = task?.automations.find((a) => a.id === editingAuto.autoId);
+    if (!task || !auto) return null;
+    const constraint = auto.constraintId
+      ? task.constraints.find((c) => c.id === auto.constraintId)
+      : undefined;
+    return { task, auto, constraint };
+  }, [editingAuto, activePlan]);
+
+  if (editingContext && activePlan) {
+    return (
+      <TaskAutomationFlowEditor
+        plan={activePlan}
+        task={editingContext.task}
+        automation={editingContext.auto}
+        constraint={editingContext.constraint}
+        directory={directory}
+        busy={busyKey !== null}
+        onBack={() => setEditingAuto(null)}
+        onSave={handleSaveFlowEditor}
+        onRunNow={handleRunFlowEditorNow}
+      />
+    );
+  }
 
   return (
-    <div className="space-y-6">
-      {/* Header & Controls Bar */}
-      <div className="bg-white border border-[#E2E0D8] rounded-[10px] p-4 lg:p-5 space-y-4">
-        <div className="flex flex-wrap items-start justify-between gap-4">
+    <div className="space-y-5 wrap-normal">
+      {/* Top Bar: Cascading Project -> Building Selectors */}
+      <div className="bg-white border border-[#E2E0D8] rounded-[10px] p-4 lg:p-5">
+        <div className="flex flex-wrap items-center justify-between gap-4">
           <div>
-            <div className="flex items-center gap-2 text-[12px] font-semibold uppercase tracking-wider text-[#1C3D8C]">
+            <div className="text-[11.5px] font-semibold uppercase tracking-wider text-[#1C3D8C] flex items-center gap-1.5">
               <ClipboardCheck className="w-4 h-4" />
-              <span>Last Planner System · Horizonte 3 Semanas</span>
+              <span>Planificación a Corto y Mediano Plazo</span>
             </div>
-            <h2 className="text-[20px] font-semibold text-[#132347] mt-1">
-              Planificación a corto plazo y chequeo de restricciones
+            <h2 className="text-[20px] font-semibold text-[#132347] mt-0.5">
+              Planificador por Obra y Edificio
             </h2>
-            <p className="text-[13.5px] text-[#4B525E] mt-0.5 max-w-[740px]">
-              Sube tu planificación de 3 semanas. Destraba genera el checklist desde plantillas
-              base, cruza presupuesto y stock en ERP, sugiere restricciones con IA y dispara
-              gestiones automáticas para llegar al viernes con todo liberado.
-            </p>
           </div>
 
-          {plan?.erpSummary ? (
-            <div className="px-3.5 py-2.5 rounded-[8px] bg-[#F8FAFC] border border-[#CBD5E1] text-[12px] min-w-[250px]">
-              <div className="flex items-center gap-1.5 font-semibold text-[#0F172A]">
-                <Database className="w-3.5 h-3.5 text-[#059669]" />
-                <span>{plan.erpSummary.systemName}</span>
-                <span className="ml-auto inline-flex items-center gap-1 px-1.5 py-0.5 rounded bg-[#ECFDF5] text-[#065F46] text-[10.5px] font-semibold">
-                  Conectado
-                </span>
-              </div>
-              <div className="mt-1.5 text-[#475569] flex flex-wrap gap-x-3 gap-y-0.5">
-                <span>
-                  Presupuesto Mat.:{' '}
-                  <strong className="text-[#0F172A]">
-                    {formatClp(plan.erpSummary.materialsAvailableClp)}
-                  </strong>
-                </span>
-                <span>
-                  Bodega: <strong className="text-[#0F172A]">{plan.erpSummary.skuCount} SKUs</strong>
-                </span>
-                <span>
-                  OC abiertas:{' '}
-                  <strong className="text-[#0F172A]">{plan.erpSummary.openPoCount}</strong>
-                </span>
-              </div>
+          <div className="flex flex-wrap items-center gap-2.5">
+            <div className="flex flex-col">
+              <label
+                htmlFor="plan-project-select"
+                className="text-[11px] font-semibold uppercase tracking-wider text-[#6B7280] mb-1"
+              >
+                1. Proyecto / Obra
+              </label>
+              <select
+                id="plan-project-select"
+                value={projectId}
+                onChange={(e) => handleSelectProject(e.target.value)}
+                className="h-9 px-3 rounded-[6px] border border-[#C8C5BA] bg-white text-[13.5px] font-medium text-[#17191C] min-w-[220px]"
+              >
+                {projects.map((p) => (
+                  <option key={p.id} value={p.id}>
+                    {p.code} · {p.name}
+                  </option>
+                ))}
+              </select>
             </div>
-          ) : null}
-        </div>
 
-        <div className="flex flex-wrap items-center gap-2.5 pt-3 border-t border-[#ECEAE2]">
-          <div className="flex items-center gap-2">
-            <Building2 className="w-4 h-4 text-[#6B7280]" />
-            <select
-              aria-label="Seleccionar obra"
-              value={projectId}
-              onChange={(e) => setProjectId(e.target.value)}
-              className="h-9 px-3 rounded-[6px] border border-[#D4D2C9] bg-white text-[13px] font-medium text-[#17191C] min-w-[230px]"
-            >
-              {projects.map((p) => (
-                <option key={p.id} value={p.id}>
-                  {p.code} · {p.name}
-                </option>
-              ))}
-            </select>
-          </div>
-
-          <input
-            ref={fileInputRef}
-            type="file"
-            accept=".xlsx,.xls,.csv"
-            className="hidden"
-            onChange={(e) => void handleFileUpload(e.target.files?.[0] || null)}
-          />
-          <button
-            type="button"
-            disabled={busyKey !== null || !projectId}
-            onClick={() => fileInputRef.current?.click()}
-            className="h-9 px-3.5 rounded-[6px] border border-[#132347] bg-[#132347] hover:bg-[#1C3263] text-white text-[13px] font-medium inline-flex items-center gap-2 disabled:opacity-50 transition-colors"
-          >
-            {busyKey === 'upload' ? (
-              <Loader2 className="w-4 h-4 animate-spin" />
-            ) : (
-              <Upload className="w-4 h-4" />
-            )}
-            <span>Subir Excel / CSV</span>
-          </button>
-
-          <button
-            type="button"
-            disabled={busyKey !== null || !projectId}
-            onClick={() => void handleLoadBathroomDemo()}
-            className="h-9 px-3.5 rounded-[6px] border border-[#1C3D8C] bg-[#EEF2FF] hover:bg-[#E0E7FF] text-[#132347] text-[13px] font-semibold inline-flex items-center gap-2 disabled:opacity-50 transition-colors"
-          >
-            {busyKey === 'demo' ? (
-              <Loader2 className="w-4 h-4 animate-spin" />
-            ) : (
-              <Sparkles className="w-4 h-4 text-[#1C3D8C]" />
-            )}
-            <span>Cargar demo: Baño (3 semanas)</span>
-          </button>
-
-          <div className="ml-auto text-[12px] text-[#6B7280] flex items-center gap-2">
-            <Layers className="w-3.5 h-3.5" />
-            <span>
-              {templates.length} plantillas base ·{' '}
-              <strong className="text-[#132347]">{learnedTotal}</strong>{' '}
-              {learnedTotal === 1 ? 'aprendizaje guardado' : 'aprendizajes guardados'}
-            </span>
+            <div className="flex flex-col">
+              <label
+                htmlFor="plan-building-select"
+                className="text-[11px] font-semibold uppercase tracking-wider text-[#6B7280] mb-1"
+              >
+                2. Edificio / Sector
+              </label>
+              <select
+                id="plan-building-select"
+                value={buildingId}
+                onChange={(e) => handleSelectBuilding(e.target.value)}
+                className="h-9 px-3 rounded-[6px] border border-[#C8C5BA] bg-white text-[13.5px] font-medium text-[#17191C] min-w-[220px]"
+              >
+                <option value="">— Selecciona un edificio —</option>
+                {hasExplicitBuildings ? (
+                  projectBuildings.map((b) => (
+                    <option key={b.id} value={b.id}>
+                      {b.code} · {b.name} ({b.floors} pisos)
+                    </option>
+                  ))
+                ) : (
+                  <option value="__general__">Obra general (sin edificios separados)</option>
+                )}
+              </select>
+            </div>
           </div>
         </div>
       </div>
@@ -507,281 +790,754 @@ export function LookaheadPlanningPanel({ projects }: LookaheadPlanningPanelProps
       {error ? (
         <div
           role="alert"
-          className="px-4 py-3 rounded-[8px] bg-[#FEF2F2] border border-[#FECACA] text-[#991B1B] text-[13px] flex items-center justify-between gap-3"
+          className="px-4 py-3 rounded-[6px] bg-[#FEF3F2] border border-[#FECDCA] text-[#B42318] text-[13px] flex items-center justify-between gap-3"
         >
           <div className="flex items-center gap-2">
             <AlertTriangle className="w-4 h-4 shrink-0" />
             <span>{error}</span>
           </div>
-          <button type="button" onClick={() => setError(null)}>
+          <button type="button" onClick={() => setError(null)} aria-label="Cerrar error">
             <X className="w-4 h-4" />
           </button>
         </div>
       ) : null}
 
       {banner ? (
-        <div className="px-4 py-2.5 rounded-[8px] bg-[#ECFDF5] border border-[#A7F3D0] text-[#065F46] text-[13px] flex items-center justify-between gap-3">
+        <div className="px-4 py-2.5 rounded-[6px] bg-[#EDF7F1] border border-[#B7E1C8] text-[#157347] text-[13px] flex items-center justify-between gap-3">
           <div className="flex items-center gap-2">
             <CheckCircle2 className="w-4 h-4 shrink-0" />
             <span>{banner}</span>
           </div>
-          <button type="button" onClick={() => setBanner(null)}>
+          <button type="button" onClick={() => setBanner(null)} aria-label="Cerrar aviso">
             <X className="w-4 h-4" />
           </button>
         </div>
       ) : null}
 
-      {loading ? (
-        <div className="bg-white border border-[#E2E0D8] rounded-[10px] p-10 text-center text-[14px] text-[#4B525E]">
-          Cargando planificación y conexión ERP…
+      {/* Empty state until Building is selected */}
+      {!isBuildingSelected ? (
+        <div className="bg-white border border-[#E2E0D8] rounded-[10px] p-12 text-center">
+          <div className="w-11 h-11 rounded-[8px] bg-[#EFEDE7] text-[#132347] flex items-center justify-center mx-auto">
+            <Building2 className="w-5 h-5" />
+          </div>
+          <h3 className="text-[16px] font-semibold text-[#132347] mt-3">
+            Selecciona el edificio para ver su historial o cargar una nueva planificación
+          </h3>
+          <p className="text-[13.5px] text-[#4B525E] mt-1 max-w-[520px] mx-auto">
+            Elige primero el proyecto y luego el edificio en la barra superior para desplegar las
+            planificaciones cargadas y su rango de semanas proyectadas.
+          </p>
+          {hasExplicitBuildings ? (
+            <div className="mt-4 flex flex-wrap items-center justify-center gap-2">
+              {projectBuildings.map((b) => (
+                <button
+                  key={b.id}
+                  type="button"
+                  onClick={() => handleSelectBuilding(b.id)}
+                  className="h-9 px-3.5 rounded-[6px] border border-[#C8C5BA] bg-[#FAF9F6] hover:bg-[#EFEDE7] text-[13px] font-medium text-[#132347] inline-flex items-center gap-2 transition-colors"
+                >
+                  <Building2 className="w-3.5 h-3.5 text-[#1C3D8C]" />
+                  <span>
+                    {b.name} ({b.floors} pisos)
+                  </span>
+                </button>
+              ))}
+            </div>
+          ) : (
+            <div className="mt-4">
+              <button
+                type="button"
+                onClick={() => handleSelectBuilding('__general__')}
+                className="h-9 px-4 rounded-[6px] bg-[#132347] text-white text-[13px] font-medium"
+              >
+                Abrir planificaciones de {selectedProject?.name}
+              </button>
+            </div>
+          )}
         </div>
-      ) : !plan ? (
-        <div className="bg-white border border-[#E2E0D8] rounded-[10px] p-10 text-center space-y-4">
-          <div className="w-12 h-12 rounded-full bg-[#EEF2FF] text-[#1C3D8C] flex items-center justify-center mx-auto">
-            <CalendarDays className="w-6 h-6" />
-          </div>
-          <div className="max-w-[520px] mx-auto">
-            <h3 className="text-[17px] font-semibold text-[#132347]">
-              Aún no hay una planificación a 3 semanas cargada para esta obra
-            </h3>
-            <p className="text-[13.5px] text-[#4B525E] mt-1">
-              Sube tu Excel/CSV con las tareas de las próximas 3 semanas o carga el caso de ejemplo
-              de <strong>Terminación de Baño</strong> (Semana 1 Cerámica · Semana 2 WC y Vanitorio ·
-              Semana 3 Grifería, Sifón y Espejo).
-            </p>
-          </div>
-          <div className="flex items-center justify-center gap-3 pt-1">
-            <button
-              type="button"
-              onClick={() => void handleLoadBathroomDemo()}
-              disabled={busyKey !== null}
-              className="h-10 px-5 rounded-[6px] bg-[#132347] hover:bg-[#1C3263] text-white text-[13.5px] font-semibold inline-flex items-center gap-2"
-            >
-              <Sparkles className="w-4 h-4" />
-              <span>Cargar demo: Baño (3 semanas)</span>
-            </button>
-            <button
-              type="button"
-              onClick={() => fileInputRef.current?.click()}
-              disabled={busyKey !== null}
-              className="h-10 px-4 rounded-[6px] border border-[#D4D2C9] bg-white hover:bg-[#FAF9F6] text-[#17191C] text-[13.5px] font-medium inline-flex items-center gap-2"
-            >
-              <Upload className="w-4 h-4" />
-              <span>Subir archivo</span>
-            </button>
+      ) : view === 'history' ? (
+        /* ==================== BUILDING HISTORY VIEW ==================== */
+        <div className="space-y-4">
+          {/* Last Uploaded Projection Banner */}
+          {latestBuildingPlan ? (
+            <div className="bg-[#FAF9F6] border border-[#C8C5BA] rounded-[8px] px-4 py-3.5 flex flex-wrap items-center justify-between gap-3">
+              <div className="flex items-start gap-3">
+                <CalendarDays className="w-5 h-5 text-[#1C3D8C] shrink-0 mt-0.5" />
+                <div className="text-[13.5px] text-[#17191C]">
+                  Tu última planificación fue ingresada el{' '}
+                  <strong>{formatDateEs(latestBuildingPlan.uploadedAt)}</strong> y se proyecta desde
+                  la{' '}
+                  <strong className="font-numeric text-[#132347]">
+                    Semana {latestBuildingPlan.startWeekNumber} hasta la Semana{' '}
+                    {latestBuildingPlan.endWeekNumber}
+                  </strong>{' '}
+                  ({formatDateEs(latestBuildingPlan.startDate)} al{' '}
+                  {formatDateEs(latestBuildingPlan.endDate)} ·{' '}
+                  <span className="font-numeric">{latestBuildingPlan.horizonWeeks}</span> semanas).
+                </div>
+              </div>
+              <div className="flex items-center gap-2">
+                {onOpenControl ? (
+                  <button
+                    type="button"
+                    onClick={() =>
+                      onOpenControl({
+                        projectId: latestBuildingPlan.projectId,
+                        buildingId: latestBuildingPlan.buildingId,
+                        planId: latestBuildingPlan.id,
+                      })
+                    }
+                    className="h-8 px-3 rounded-[6px] border border-[#C8C5BA] bg-white hover:bg-[#EFEDE7] text-[12.5px] font-medium text-[#132347]"
+                  >
+                    Ver seguimiento
+                  </button>
+                ) : null}
+                <button
+                  type="button"
+                  onClick={() => openExistingPlan(latestBuildingPlan, 2)}
+                  className="h-8 px-3 rounded-[6px] bg-[#1C3D8C] hover:bg-[#153070] text-white text-[12.5px] font-medium"
+                >
+                  Abrir última
+                </button>
+              </div>
+            </div>
+          ) : null}
+
+          {/* Historical Table Card */}
+          <div className="bg-white border border-[#E2E0D8] rounded-[10px] overflow-hidden">
+            <div className="px-5 py-4 border-b border-[#E2E0D8] flex flex-wrap items-center justify-between gap-3">
+              <div className="flex items-center gap-2">
+                <History className="w-4 h-4 text-[#132347]" />
+                <h3 className="text-[15.5px] font-semibold text-[#132347]">
+                  Histórico de planificaciones cargadas
+                </h3>
+                <span className="px-2 py-0.5 rounded-[4px] bg-[#EFEDE7] text-[#4B525E] font-numeric text-[12px] font-semibold">
+                  {plans.length}
+                </span>
+              </div>
+
+              <button
+                type="button"
+                onClick={startNewPlanWizard}
+                className="h-9 px-4 rounded-[6px] bg-[#132347] hover:bg-[#1C3263] text-white text-[13px] font-medium inline-flex items-center gap-1.5 transition-colors"
+              >
+                <Plus className="w-4 h-4" />
+                <span>Nueva planificación</span>
+              </button>
+            </div>
+
+            {loadingHistory ? (
+              <div className="p-10 text-center text-[13.5px] text-[#4B525E]">
+                Cargando planificaciones del edificio…
+              </div>
+            ) : plans.length === 0 ? (
+              <div className="p-10 text-center space-y-3">
+                <p className="text-[14px] font-medium text-[#132347]">
+                  Aún no has cargado una planificación para este edificio.
+                </p>
+                <p className="text-[13px] text-[#4B525E] max-w-[460px] mx-auto">
+                  Inicia el asistente paso a paso para subir tu Excel semanal, validar restricciones
+                  contra ERP y activar las automatizaciones por tarea.
+                </p>
+                <button
+                  type="button"
+                  onClick={startNewPlanWizard}
+                  className="h-9 px-4 rounded-[6px] bg-[#132347] hover:bg-[#1C3263] text-white text-[13px] font-medium inline-flex items-center gap-1.5"
+                >
+                  <Plus className="w-4 h-4" />
+                  <span>Agregar primera planificación</span>
+                </button>
+              </div>
+            ) : (
+              <div className="overflow-x-auto">
+                <table className="w-full text-left border-collapse text-[13px]">
+                  <thead>
+                    <tr className="bg-[#FAF9F6] border-b border-[#E2E0D8] text-[11.5px] font-semibold uppercase tracking-wider text-[#4B525E] whitespace-nowrap">
+                      <th className="py-2.5 px-3.5">Planificación</th>
+                      <th className="py-2.5 px-3.5">Semanas y Vigencia</th>
+                      <th className="py-2.5 px-3.5">Partidas y Restricciones</th>
+                      <th className="py-2.5 px-3.5">Automatizaciones</th>
+                      <th className="py-2.5 px-3.5">Estado</th>
+                      <th className="py-2.5 px-3.5 text-right">Acciones</th>
+                    </tr>
+                  </thead>
+                  <tbody className="divide-y divide-[#E2E0D8]">
+                    {plans.map((p) => {
+                      const csts = p.tasks.flatMap((t) =>
+                        t.constraints.filter((c) => c.approvalStatus !== 'REJECTED'),
+                      );
+                      const openCsts = csts.filter((c) => c.releaseStatus !== 'LIBERADA').length;
+                      const autosCount = p.tasks.reduce(
+                        (acc, t) => acc + t.automations.filter((a) => a.enabled).length,
+                        0,
+                      );
+                      return (
+                        <tr key={p.id} className="hover:bg-[#FAF9F6] transition-colors">
+                          <td className="py-3 px-3.5">
+                            <div className="font-semibold text-[#132347]">{p.title}</div>
+                            <div className="text-[11.5px] text-[#6B7280] mt-0.5">
+                              Ingresada {formatDateEs(p.uploadedAt)} · {p.sourceFilename}
+                            </div>
+                          </td>
+                          <td className="py-3 px-3.5 whitespace-nowrap">
+                            <div className="font-numeric font-semibold text-[#132347]">
+                              Semana {p.startWeekNumber} → {p.endWeekNumber}{' '}
+                              <span className="font-normal text-[#6B7280]">({p.horizonWeeks} sem.)</span>
+                            </div>
+                            <div className="text-[11.5px] text-[#4B525E] mt-0.5">
+                              {formatDateEs(p.startDate)} al {formatDateEs(p.endDate)}
+                            </div>
+                          </td>
+                          <td className="py-3 px-3.5 whitespace-nowrap">
+                            <div className="font-medium text-[#17191C]">
+                              <span className="font-numeric">{p.tasks.length}</span> tareas
+                            </div>
+                            <div className="text-[12px] text-[#6B7280]">
+                              {openCsts === 0 ? (
+                                <span className="text-[#157347] font-medium">Todo liberado</span>
+                              ) : (
+                                <span className="text-[#B42318] font-medium">
+                                  {openCsts} {openCsts === 1 ? 'restricción abierta' : 'restricciones abiertas'}
+                                </span>
+                              )}
+                            </div>
+                          </td>
+                          <td className="py-3 px-3.5 font-numeric text-[#132347] whitespace-nowrap">
+                            {autosCount} activa{autosCount === 1 ? '' : 's'}
+                          </td>
+                          <td className="py-3 px-3.5 whitespace-nowrap">
+                            <span
+                              className={`inline-flex items-center whitespace-nowrap px-2 py-0.5 rounded-[4px] border text-[11.5px] font-semibold ${
+                                p.status === 'ACTIVE'
+                                  ? 'bg-[#EDF7F1] text-[#157347] border-[#B7E1C8]'
+                                  : 'bg-[#FDF3EC] text-[#B84A0E] border-[#F5CBB0]'
+                              }`}
+                            >
+                              {p.status === 'ACTIVE' ? 'En seguimiento' : 'En revisión'}
+                            </span>
+                          </td>
+                          <td className="py-3 px-3.5 text-right space-x-2 whitespace-nowrap">
+                            <button
+                              type="button"
+                              onClick={() => openExistingPlan(p, 3)}
+                              className="h-8 px-3 rounded-[6px] border border-[#C8C5BA] bg-white hover:bg-[#EFEDE7] text-[#132347] text-[12.5px] font-medium"
+                            >
+                              Revisar detalle
+                            </button>
+                            {onOpenControl ? (
+                              <button
+                                type="button"
+                                onClick={() =>
+                                  onOpenControl({
+                                    projectId: p.projectId,
+                                    buildingId: p.buildingId,
+                                    planId: p.id,
+                                  })
+                                }
+                                className="h-8 px-3 rounded-[6px] bg-[#132347] hover:bg-[#1C3263] text-white text-[12.5px] font-medium"
+                              >
+                                Seguimiento
+                              </button>
+                            ) : null}
+                          </td>
+                        </tr>
+                      );
+                    })}
+                  </tbody>
+                </table>
+              </div>
+            )}
           </div>
         </div>
       ) : (
-        <>
-          {/* KPI Summary Strip */}
-          <div className="grid grid-cols-2 lg:grid-cols-4 gap-3">
-            <div className="bg-white border border-[#E2E0D8] rounded-[8px] p-4">
-              <div className="text-[12px] text-[#6B7280] font-medium">
-                Restricciones liberadas
-              </div>
-              <div className="mt-1 flex items-baseline gap-2">
-                <span className="text-[24px] font-bold text-[#065F46]">{stats.pct}%</span>
-                <span className="text-[13px] text-[#4B525E]">
-                  ({stats.released} de {stats.total})
-                </span>
-              </div>
-              <div className="mt-2 h-1.5 w-full rounded-full bg-[#ECEAE2] overflow-hidden">
-                <div
-                  className="h-full bg-[#10B981] transition-all"
-                  style={{ width: `${stats.pct}%` }}
-                />
-              </div>
+        /* ==================== 4-STEP PLANNING WIZARD ==================== */
+        <div className="space-y-4">
+          {/* Wizard Stepper Header */}
+          <div className="bg-white border border-[#E2E0D8] rounded-[10px] p-4 space-y-3">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <button
+                type="button"
+                onClick={() => setView('history')}
+                className="text-[13px] font-medium text-[#1C3D8C] hover:underline inline-flex items-center gap-1.5"
+              >
+                <ArrowLeft className="w-4 h-4" />
+                <span>Volver al histórico del edificio</span>
+              </button>
+
+              {activePlan ? (
+                <div className="text-[12.5px] text-[#4B525E]">
+                  <strong className="text-[#132347]">{activePlan.title}</strong> ·{' '}
+                  <span className="font-numeric">
+                    Sem. {activePlan.startWeekNumber}–{activePlan.endWeekNumber}
+                  </span>{' '}
+                  ({formatDateEs(activePlan.startDate)} al {formatDateEs(activePlan.endDate)})
+                </div>
+              ) : null}
             </div>
 
-            <div className="bg-white border border-[#E2E0D8] rounded-[8px] p-4">
-              <div className="text-[12px] text-[#6B7280] font-medium">
-                Bloqueadas (ERP / Terreno)
-              </div>
-              <div className="mt-1 flex items-baseline gap-2">
-                <span className="text-[24px] font-bold text-[#991B1B]">{stats.blocked}</span>
-                <span className="text-[12.5px] text-[#6B7280]">requieren destrabe</span>
-              </div>
-            </div>
-
-            <div className="bg-white border border-[#E2E0D8] rounded-[8px] p-4">
-              <div className="text-[12px] text-[#6B7280] font-medium">
-                En gestión agéntica
-              </div>
-              <div className="mt-1 flex items-baseline gap-2">
-                <span className="text-[24px] font-bold text-[#1D4ED8]">{stats.inProgress}</span>
-                <span className="text-[12.5px] text-[#6B7280]">WhatsApp / Llamadas</span>
-              </div>
-            </div>
-
-            <div className="bg-white border border-[#E2E0D8] rounded-[8px] p-4">
-              <div className="text-[12px] text-[#6B7280] font-medium">
-                Sugerencias IA por aprobar
-              </div>
-              <div className="mt-1 flex items-baseline gap-2">
-                <span className="text-[24px] font-bold text-[#5B21B6]">
-                  {stats.pendingReview}
-                </span>
-                <span className="text-[12.5px] text-[#6B7280]">validación humana</span>
-              </div>
-            </div>
-          </div>
-
-          {/* Main 2-column workspace */}
-          <div className="grid grid-cols-1 lg:grid-cols-12 gap-5 items-start">
-            {/* Left column: 3-Week Lookahead Tasks */}
-            <div className="lg:col-span-4 space-y-4">
-              {([1, 2, 3] as const).map((weekNum) => {
-                const weekTasks = plan.tasks.filter((t) => t.weekNumber === weekNum);
-                if (weekTasks.length === 0) return null;
+            <ol className="grid grid-cols-1 sm:grid-cols-4 gap-2">
+              {(
+                [
+                  { step: 1, title: '1. Carga y Fechas', sub: 'Excel + semana inicio' },
+                  { step: 2, title: '2. Semanas', sub: 'Cruce ERP por semana' },
+                  { step: 3, title: '3. Tareas y Restricciones', sub: 'Automatizaciones (1..N)' },
+                  { step: 4, title: '4. Resumen y Activación', sub: 'Disparo de agentes' },
+                ] as const
+              ).map((s) => {
+                const enabled = s.step === 1 || Boolean(activePlan);
+                const current = wizardStep === s.step;
+                const done = wizardStep > s.step && Boolean(activePlan);
                 return (
-                  <div
-                    key={weekNum}
-                    className="bg-white border border-[#E2E0D8] rounded-[10px] overflow-hidden"
-                  >
-                    <div className="px-4 py-2.5 bg-[#FAF9F6] border-b border-[#ECEAE2] flex items-center justify-between">
-                      <span className="text-[12.5px] font-semibold uppercase tracking-wide text-[#132347]">
-                        Semana {weekNum}
-                      </span>
-                      <span className="text-[11.5px] text-[#6B7280]">
-                        {weekNum === 1
-                          ? 'Inicio próximo lunes'
-                          : weekNum === 2
-                            ? 'Preparación intermedia'
-                            : 'Anticipación compras'}
-                      </span>
-                    </div>
-
-                    <div className="divide-y divide-[#ECEAE2]">
-                      {weekTasks.map((task) => {
-                        const approved = task.constraints.filter(
-                          (c) => c.approvalStatus === 'APPROVED',
-                        );
-                        const released = approved.filter(
-                          (c) => c.releaseStatus === 'LIBERADA',
-                        ).length;
-                        const blocked = approved.filter(
-                          (c) => c.releaseStatus === 'BLOQUEADA',
-                        ).length;
-                        const pendingAi = task.constraints.filter(
-                          (c) => c.approvalStatus === 'PENDING_REVIEW',
-                        ).length;
-                        const pct =
-                          approved.length > 0
-                            ? Math.round((released / approved.length) * 100)
-                            : 0;
-                        const isSelected = selectedTask?.id === task.id;
-
-                        return (
-                          <button
-                            key={task.id}
-                            type="button"
-                            onClick={() => setSelectedTaskId(task.id)}
-                            className={`w-full text-left p-4 transition-colors ${
-                              isSelected
-                                ? 'bg-[#EEF2FF]/70 border-l-4 border-l-[#132347]'
-                                : 'hover:bg-[#FAF9F6] border-l-4 border-l-transparent'
-                            }`}
-                          >
-                            <div className="flex items-start justify-between gap-2">
-                              <div>
-                                <div className="text-[11px] font-semibold text-[#6B7280]">
-                                  {task.wbsCode} · {task.zone}
-                                </div>
-                                <div className="text-[14px] font-semibold text-[#132347] mt-0.5">
-                                  {task.name}
-                                </div>
-                              </div>
-                              <span
-                                className={`shrink-0 px-2 py-0.5 rounded text-[11px] font-medium border ${
-                                  task.executionMode === 'SUBCONTRATISTA'
-                                    ? 'bg-[#EFF6FF] text-[#1D4ED8] border-[#BFDBFE]'
-                                    : 'bg-[#F0FDF4] text-[#166534] border-[#BBF7D0]'
-                                }`}
-                              >
-                                {task.executionMode === 'SUBCONTRATISTA'
-                                  ? 'Subcontratista'
-                                  : 'Por la casa'}
-                              </span>
-                            </div>
-
-                            <div className="mt-2 flex items-center justify-between text-[12px] text-[#4B525E]">
-                              <span>
-                                {task.plannedStart} → {task.plannedEnd}
-                              </span>
-                              <span className="font-semibold text-[#132347]">
-                                {released}/{approved.length} liberadas
-                              </span>
-                            </div>
-
-                            <div className="mt-1.5 h-1.5 w-full rounded-full bg-[#E5E7EB] overflow-hidden">
-                              <div
-                                className={`h-full transition-all ${
-                                  pct === 100 ? 'bg-[#10B981]' : 'bg-[#1C3D8C]'
-                                }`}
-                                style={{ width: `${pct}%` }}
-                              />
-                            </div>
-
-                            <div className="mt-2 flex flex-wrap gap-1.5">
-                              {blocked > 0 ? (
-                                <span className="px-1.5 py-0.5 rounded bg-[#FEF2F2] text-[#991B1B] text-[11px] font-medium">
-                                  {blocked} bloqueada{blocked > 1 ? 's' : ''}
-                                </span>
-                              ) : null}
-                              {pendingAi > 0 ? (
-                                <span className="px-1.5 py-0.5 rounded bg-[#F5F3FF] text-[#5B21B6] text-[11px] font-medium inline-flex items-center gap-1">
-                                  <Sparkles className="w-3 h-3" />
-                                  {pendingAi} sugerencia{pendingAi > 1 ? 's' : ''} IA
-                                </span>
-                              ) : null}
-                            </div>
-                          </button>
-                        );
-                      })}
-                    </div>
-                  </div>
+                  <li key={s.step}>
+                    <button
+                      type="button"
+                      disabled={!enabled}
+                      onClick={() => enabled && setWizardStep(s.step)}
+                      className={`w-full text-left px-3 py-2.5 rounded-[6px] border transition-colors ${
+                        current
+                          ? 'bg-[#132347] text-white border-[#132347]'
+                          : done
+                            ? 'bg-[#EDF7F1] text-[#157347] border-[#B7E1C8]'
+                            : 'bg-[#FAF9F6] text-[#4B525E] border-[#E2E0D8] disabled:opacity-50'
+                      }`}
+                    >
+                      <div className="text-[12.5px] font-semibold">{s.title}</div>
+                      <div
+                        className={`text-[11px] ${
+                          current ? 'text-[#CBD5E1]' : done ? 'text-[#087661]' : 'text-[#6B7280]'
+                        }`}
+                      >
+                        {s.sub}
+                      </div>
+                    </button>
+                  </li>
                 );
               })}
-            </div>
+            </ol>
+          </div>
 
-            {/* Right column: Selected Task Restrictions Checklist */}
-            {selectedTask ? (
-              <div className="lg:col-span-8 space-y-4">
+          {/* ---------- WIZARD STEP 1: UPLOAD & START DATE ---------- */}
+          {wizardStep === 1 ? (
+            <div className="bg-white border border-[#E2E0D8] rounded-[10px] p-6 max-w-[780px] mx-auto space-y-5">
+              <div>
+                <h3 className="text-[17px] font-semibold text-[#132347]">
+                  Paso 1 · Sube la planificación semanal del edificio
+                </h3>
+                <p className="text-[13.5px] text-[#4B525E] mt-0.5">
+                  Indica la fecha de la semana de inicio para proyectar el calendario real y sube tu
+                  Excel o CSV de tareas (corto/mediano plazo).
+                </p>
+              </div>
+
+              <form onSubmit={handleUploadSubmit} className="space-y-4">
+                <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+                  <div>
+                    <label
+                      htmlFor="upload-start-date"
+                      className="block text-[12px] font-semibold text-[#132347] mb-1"
+                    >
+                      Fecha semana de inicio *
+                    </label>
+                    <input
+                      id="upload-start-date"
+                      type="date"
+                      required
+                      value={uploadStartDate}
+                      onChange={(e) => {
+                        const val = e.target.value;
+                        setUploadStartDate(val);
+                        if (val) setUploadEndDate(addDaysLocalIso(val, 20));
+                      }}
+                      className="w-full h-9 px-3 rounded-[6px] border border-[#C8C5BA] bg-white text-[13px] font-numeric"
+                    />
+                  </div>
+
+                  <div>
+                    <label
+                      htmlFor="upload-end-date"
+                      className="block text-[12px] font-semibold text-[#132347] mb-1"
+                    >
+                      Fecha estimada de cierre
+                    </label>
+                    <input
+                      id="upload-end-date"
+                      type="date"
+                      value={uploadEndDate}
+                      onChange={(e) => setUploadEndDate(e.target.value)}
+                      className="w-full h-9 px-3 rounded-[6px] border border-[#C8C5BA] bg-white text-[13px] font-numeric"
+                    />
+                  </div>
+
+                  <div>
+                    <label
+                      htmlFor="upload-plan-title"
+                      className="block text-[12px] font-semibold text-[#132347] mb-1"
+                    >
+                      Nombre referencial (opcional)
+                    </label>
+                    <input
+                      id="upload-plan-title"
+                      type="text"
+                      placeholder="Ej: Terminaciones Piso 3"
+                      value={uploadTitle}
+                      onChange={(e) => setUploadTitle(e.target.value)}
+                      className="w-full h-9 px-3 rounded-[6px] border border-[#C8C5BA] bg-white text-[13px]"
+                    />
+                  </div>
+                </div>
+
+                {/* Upload Drop Box */}
+                <div className="border-2 border-dashed border-[#C8C5BA] rounded-[8px] bg-[#FAF9F6] p-6 text-center space-y-3">
+                  <input
+                    ref={fileInputRef}
+                    type="file"
+                    accept=".xlsx,.xls,.csv"
+                    className="hidden"
+                    onChange={(e) => setPendingFile(e.target.files?.[0] || null)}
+                  />
+                  <div className="w-10 h-10 rounded-[8px] bg-[#EBF0FA] text-[#1C3D8C] flex items-center justify-center mx-auto">
+                    <FileSpreadsheet className="w-5 h-5" />
+                  </div>
+                  <div>
+                    <div className="text-[14px] font-semibold text-[#132347]">
+                      {pendingFile
+                        ? `Archivo seleccionado: ${pendingFile.name}`
+                        : 'Sube aquí tu Excel (.xlsx) o CSV de planificación'}
+                    </div>
+                    <p className="text-[12.5px] text-[#4B525E] mt-0.5">
+                      Cada fila se procesa como una tarea de su semana correspondiente, cruzando
+                      stock y OC en ERP automáticamente.
+                    </p>
+                  </div>
+
+                  <div className="flex flex-wrap items-center justify-center gap-2.5 pt-1">
+                    <button
+                      type="button"
+                      onClick={() => fileInputRef.current?.click()}
+                      disabled={busyKey !== null}
+                      className="h-9 px-4 rounded-[6px] border border-[#C8C5BA] bg-white hover:bg-[#EFEDE7] text-[#132347] text-[13px] font-medium inline-flex items-center gap-1.5"
+                    >
+                      <Upload className="w-4 h-4" />
+                      <span>{pendingFile ? 'Cambiar archivo' : 'Elegir archivo Excel / CSV'}</span>
+                    </button>
+
+                    <button
+                      type="button"
+                      onClick={() => void handleDownloadSample()}
+                      disabled={busyKey !== null}
+                      className="h-9 px-3.5 rounded-[6px] border border-[#E2E0D8] bg-white hover:bg-[#EFEDE7] text-[#4B525E] text-[12.5px] font-medium inline-flex items-center gap-1.5"
+                    >
+                      <Download className="w-3.5 h-3.5" />
+                      <span>Descargar plantilla de ejemplo (3 semanas)</span>
+                    </button>
+                  </div>
+                </div>
+
+                <div className="flex flex-wrap items-center justify-between gap-3 pt-2 border-t border-[#E2E0D8]">
+                  <button
+                    type="button"
+                    disabled={busyKey !== null}
+                    onClick={() => void handleLoadDemoExample()}
+                    className="h-9 px-3.5 rounded-[6px] border border-[#1C3D8C] bg-[#EBF0FA] hover:bg-[#DCE5F7] text-[#132347] text-[12.5px] font-semibold inline-flex items-center gap-1.5 disabled:opacity-50"
+                  >
+                    {busyKey === 'demo' ? (
+                      <Loader2 className="w-4 h-4 animate-spin" />
+                    ) : (
+                      <Sparkles className="w-4 h-4 text-[#1C3D8C]" />
+                    )}
+                    <span>Cargar planificación de ejemplo (3 semanas)</span>
+                  </button>
+
+                  <button
+                    type="submit"
+                    disabled={!pendingFile || busyKey !== null}
+                    className="h-10 px-5 rounded-[6px] bg-[#132347] hover:bg-[#1C3263] text-white text-[13.5px] font-semibold inline-flex items-center gap-2 disabled:opacity-50"
+                  >
+                    {busyKey === 'upload' ? (
+                      <>
+                        <Loader2 className="w-4 h-4 animate-spin" />
+                        <span>Procesando con IA y ERP…</span>
+                      </>
+                    ) : (
+                      <>
+                        <span>Procesar planificación</span>
+                        <ArrowRight className="w-4 h-4" />
+                      </>
+                    )}
+                  </button>
+                </div>
+              </form>
+            </div>
+          ) : null}
+
+          {/* ---------- WIZARD STEP 2: WEEKS OVERVIEW ---------- */}
+          {wizardStep === 2 && activePlan ? (
+            <div className="space-y-4">
+              <div className="bg-white border border-[#E2E0D8] rounded-[10px] p-5 flex flex-wrap items-center justify-between gap-4">
+                <div>
+                  <div className="text-[12px] font-semibold text-[#157347] flex items-center gap-1.5">
+                    <CheckCircle2 className="w-4 h-4" />
+                    <span>
+                      Archivo procesado · Detectadas {weeksSummary.length}{' '}
+                      {weeksSummary.length === 1 ? 'semana' : 'semanas'} ({activePlan.tasks.length}{' '}
+                      tareas)
+                    </span>
+                  </div>
+                  <h3 className="text-[17px] font-semibold text-[#132347] mt-1">
+                    Paso 2 · Selecciona una semana para revisar sus tareas y restricciones
+                  </h3>
+                </div>
+
+                <div className="px-3.5 py-2 rounded-[6px] bg-[#FAF9F6] border border-[#E2E0D8] text-[12px] text-[#4B525E] flex items-center gap-2">
+                  <Database className="w-4 h-4 text-[#087661]" />
+                  <span>
+                    <strong>{activePlan.erpSummary.systemName}</strong> ·{' '}
+                    <span className="font-numeric">{activePlan.erpSummary.skuCount}</span> SKUs ·{' '}
+                    <span className="font-numeric">{activePlan.erpSummary.openPoCount}</span> OC
+                    abiertas
+                  </span>
+                </div>
+              </div>
+
+              <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
+                {weeksSummary.map((w) => (
+                  <div
+                    key={w.weekNumber}
+                    className="bg-white border border-[#E2E0D8] rounded-[10px] p-5 flex flex-col justify-between space-y-4"
+                  >
+                    <div className="space-y-3">
+                      <div className="flex items-start justify-between gap-2">
+                        <div>
+                          <span className="px-2 py-0.5 rounded-[4px] bg-[#132347] text-white font-numeric text-[11.5px] font-semibold">
+                            Semana {w.weekNumber} · Sem. {w.calendarWeekNumber}
+                          </span>
+                          <div className="text-[12px] text-[#6B7280] mt-1">
+                            {formatDateEs(w.startDate)} al {formatDateEs(w.endDate)}
+                          </div>
+                        </div>
+                        {w.blocked === 0 ? (
+                          <span className="shrink-0 whitespace-nowrap px-2 py-0.5 rounded-[4px] bg-[#EDF7F1] text-[#157347] border border-[#B7E1C8] text-[11.5px] font-semibold">
+                            Liberada
+                          </span>
+                        ) : (
+                          <span className="shrink-0 whitespace-nowrap px-2 py-0.5 rounded-[4px] bg-[#FEF3F2] text-[#B42318] border border-[#FECDCA] font-numeric text-[11.5px] font-semibold">
+                            {w.blocked} {w.blocked === 1 ? 'restricción' : 'restricciones'}
+                          </span>
+                        )}
+                      </div>
+
+                      <div className="divide-y divide-[#EFEDE7] border-y border-[#EFEDE7]">
+                        {w.tasks.map((t) => (
+                          <div key={t.id} className="py-2 flex items-start justify-between gap-2">
+                            <div className="min-w-0">
+                              <div className="text-[13px] font-semibold text-[#17191C] truncate">
+                                {t.name}
+                              </div>
+                              <div className="text-[11.5px] text-[#6B7280]">
+                                {t.wbsCode} ·{' '}
+                                {t.executionMode === 'POR_LA_CASA' ? 'Por la casa' : 'Subcontrato'}
+                              </div>
+                            </div>
+                          </div>
+                        ))}
+                      </div>
+
+                      <div className="grid grid-cols-2 gap-2 text-[12px]">
+                        <div className="px-2.5 py-1.5 rounded-[6px] bg-[#FAF9F6] border border-[#E2E0D8]">
+                          <span className="text-[#6B7280] block">Verificaciones OK</span>
+                          <strong className="font-numeric text-[#157347]">
+                            {w.satisfied} / {w.constraintsTotal}
+                          </strong>
+                        </div>
+                        <div className="px-2.5 py-1.5 rounded-[6px] bg-[#FAF9F6] border border-[#E2E0D8]">
+                          <span className="text-[#6B7280] block">Automatizaciones</span>
+                          <strong className="font-numeric text-[#132347]">
+                            {w.activeAutos} propuesta(s)
+                          </strong>
+                        </div>
+                      </div>
+
+                      {w.riskClp > 0 ? (
+                        <div className="text-[12px] text-[#B42318] font-medium">
+                          Exposición en riesgo:{' '}
+                          <strong className="font-numeric">{formatClp(w.riskClp)}</strong>
+                        </div>
+                      ) : null}
+                    </div>
+
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setSelectedWeek(w.weekNumber);
+                        setSelectedTaskId(w.tasks[0]?.id || '');
+                        setWizardStep(3);
+                      }}
+                      className="w-full h-9 px-3.5 rounded-[6px] bg-[#132347] hover:bg-[#1C3263] text-white text-[13px] font-medium inline-flex items-center justify-center gap-1.5"
+                    >
+                      <span>Revisar Semana {w.weekNumber}</span>
+                      <ArrowRight className="w-4 h-4" />
+                    </button>
+                  </div>
+                ))}
+              </div>
+
+              <div className="flex justify-end">
+                <button
+                  type="button"
+                  onClick={() => setWizardStep(4)}
+                  className="h-9 px-4 rounded-[6px] border border-[#C8C5BA] bg-white hover:bg-[#EFEDE7] text-[#132347] text-[13px] font-medium inline-flex items-center gap-1.5"
+                >
+                  <span>Ir al resumen final (Paso 4)</span>
+                  <ArrowRight className="w-4 h-4" />
+                </button>
+              </div>
+            </div>
+          ) : null}
+
+          {/* ---------- WIZARD STEP 3: TASK RESTRICTIONS & EDITABLE AUTOMATIONS ---------- */}
+          {wizardStep === 3 && activePlan ? (
+            <div className="space-y-4">
+              {/* Week & Task Selector Bar */}
+              <div className="bg-white border border-[#E2E0D8] rounded-[10px] p-4 space-y-3">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <div className="flex flex-wrap items-center gap-1.5">
+                    {weeksSummary.map((w) => {
+                      const active = w.weekNumber === selectedWeek;
+                      return (
+                        <button
+                          key={w.weekNumber}
+                          type="button"
+                          onClick={() => {
+                            setSelectedWeek(w.weekNumber);
+                            setSelectedTaskId(w.tasks[0]?.id || '');
+                          }}
+                          className={`h-8 px-3 rounded-[6px] text-[12.5px] font-semibold transition-colors inline-flex items-center gap-1.5 ${
+                            active
+                              ? 'bg-[#132347] text-white'
+                              : 'bg-[#FAF9F6] border border-[#E2E0D8] text-[#4B525E] hover:text-[#132347]'
+                          }`}
+                        >
+                          <span>
+                            Semana {w.weekNumber} (Sem. {w.calendarWeekNumber})
+                          </span>
+                          {w.blocked > 0 ? (
+                            <span
+                              className={`px-1.5 py-0.2 rounded font-numeric text-[11px] ${
+                                active
+                                  ? 'bg-[#B42318] text-white'
+                                  : 'bg-[#FEF3F2] text-[#B42318]'
+                              }`}
+                            >
+                              {w.blocked}
+                            </span>
+                          ) : null}
+                        </button>
+                      );
+                    })}
+                  </div>
+
+                  <button
+                    type="button"
+                    onClick={() => setWizardStep(4)}
+                    className="h-8 px-3.5 rounded-[6px] bg-[#1C3D8C] hover:bg-[#153070] text-white text-[12.5px] font-medium inline-flex items-center gap-1.5"
+                  >
+                    <span>Continuar al resumen</span>
+                    <ArrowRight className="w-3.5 h-3.5" />
+                  </button>
+                </div>
+
+                {/* Tasks inside selected week */}
+                <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-2.5 pt-2 border-t border-[#EFEDE7]">
+                  {currentWeekTasks.map((t) => {
+                    const active = selectedTask?.id === t.id;
+                    const openBlocks = t.constraints.filter(
+                      (c) => c.approvalStatus !== 'REJECTED' && c.releaseStatus !== 'LIBERADA',
+                    ).length;
+                    return (
+                      <button
+                        key={t.id}
+                        type="button"
+                        onClick={() => setSelectedTaskId(t.id)}
+                        className={`text-left p-3 rounded-[6px] border transition-colors ${
+                          active
+                            ? 'bg-[#EBF0FA]/60 border-[#1C3D8C]'
+                            : 'bg-[#FAF9F6] border-[#E2E0D8] hover:bg-white'
+                        }`}
+                      >
+                        <div className="flex items-center justify-between gap-2 text-[11.5px]">
+                          <span className="font-mono font-semibold text-[#1C3D8C]">
+                            {t.wbsCode}
+                          </span>
+                          <span
+                            className={`px-1.5 py-0.5 rounded-[4px] border font-medium ${
+                              t.executionMode === 'POR_LA_CASA'
+                                ? 'bg-[#EDF7F1] text-[#157347] border-[#B7E1C8]'
+                                : 'bg-[#EBF0FA] text-[#1C3D8C] border-[#C5D4F2]'
+                            }`}
+                          >
+                            {t.executionMode === 'POR_LA_CASA' ? 'Por la casa' : 'Subcontratista'}
+                          </span>
+                        </div>
+                        <div className="text-[13.5px] font-semibold text-[#132347] mt-1 truncate">
+                          {t.name}
+                        </div>
+                        <div className="text-[11.5px] text-[#6B7280] mt-0.5 flex items-center justify-between">
+                          <span>{t.zone}</span>
+                          <span className="font-numeric font-semibold text-[#132347]">
+                            {openBlocks === 0 ? '0 trabas' : `${openBlocks} por subsanar`}
+                          </span>
+                        </div>
+                      </button>
+                    );
+                  })}
+                </div>
+              </div>
+
+              {/* Selected Task Verification Matrix & Task Automations */}
+              {selectedTask ? (
                 <div className="bg-white border border-[#E2E0D8] rounded-[10px] p-5 space-y-4">
-                  {/* Task header */}
-                  <div className="flex flex-wrap items-start justify-between gap-4 pb-4 border-b border-[#ECEAE2]">
+                  {/* Task Header */}
+                  <div className="flex flex-wrap items-start justify-between gap-4 pb-4 border-b border-[#E2E0D8]">
                     <div>
-                      <div className="flex items-center gap-2 text-[12px] text-[#6B7280]">
-                        <span className="px-2 py-0.5 rounded bg-[#132347] text-white font-semibold">
-                          Semana {selectedTask.weekNumber}
+                      <div className="flex flex-wrap items-center gap-2 text-[12px] text-[#4B525E]">
+                        <span className="px-2 py-0.5 rounded-[4px] bg-[#132347] text-white font-numeric font-semibold">
+                          Semana {selectedTask.weekNumber} · Sem. {selectedTask.calendarWeekNumber}
                         </span>
-                        <span>{selectedTask.wbsCode}</span>
+                        <span className="font-mono font-semibold text-[#1C3D8C]">
+                          {selectedTask.wbsCode}
+                        </span>
                         <span>·</span>
                         <span>{selectedTask.zone}</span>
                         <span>·</span>
                         <span>
-                          {selectedTask.plannedStart} al {selectedTask.plannedEnd}
+                          {formatDateEs(selectedTask.plannedStart)} al{' '}
+                          {formatDateEs(selectedTask.plannedEnd)}
                         </span>
                       </div>
-                      <h3 className="text-[19px] font-semibold text-[#132347] mt-1.5">
+                      <h3 className="text-[18px] font-semibold text-[#132347] mt-1">
                         {selectedTask.name}
                       </h3>
+                      {selectedTask.riskClp > 0 ? (
+                        <div className="text-[12.5px] text-[#B42318] font-medium mt-0.5">
+                          Riesgo si no se subsana antes de iniciar:{' '}
+                          <strong className="font-numeric">
+                            {selectedTask.riskDays} {selectedTask.riskDays === 1 ? 'día' : 'días'} ·{' '}
+                            {formatClp(selectedTask.riskClp)}
+                          </strong>
+                        </div>
+                      ) : null}
                     </div>
 
-                    {/* Execution mode toggle: Por la casa vs Subcontratista */}
-                    <div className="flex flex-col items-end gap-1">
-                      <span className="text-[11px] uppercase tracking-wider text-[#6B7280] font-semibold">
-                        Modalidad de ejecución
-                      </span>
-                      <div className="inline-flex rounded-[6px] border border-[#D4D2C9] p-0.5 bg-[#FAF9F6]">
+                    <div className="flex flex-wrap items-center gap-2">
+                      <div className="inline-flex rounded-[6px] border border-[#C8C5BA] p-0.5 bg-[#FAF9F6]">
                         <button
                           type="button"
                           disabled={busyKey !== null}
                           onClick={() => void handleModeChange('POR_LA_CASA')}
-                          className={`px-3 py-1 rounded-[5px] text-[12.5px] font-medium transition-colors ${
+                          className={`px-2.5 py-1 rounded-[4px] text-[12px] font-medium ${
                             selectedTask.executionMode === 'POR_LA_CASA'
                               ? 'bg-[#132347] text-white'
-                              : 'text-[#4B525E] hover:text-[#132347]'
+                              : 'text-[#4B525E]'
                           }`}
                         >
                           Por la casa
@@ -790,63 +1546,58 @@ export function LookaheadPlanningPanel({ projects }: LookaheadPlanningPanelProps
                           type="button"
                           disabled={busyKey !== null}
                           onClick={() => void handleModeChange('SUBCONTRATISTA')}
-                          className={`px-3 py-1 rounded-[5px] text-[12.5px] font-medium transition-colors ${
+                          className={`px-2.5 py-1 rounded-[4px] text-[12px] font-medium ${
                             selectedTask.executionMode === 'SUBCONTRATISTA'
                               ? 'bg-[#132347] text-white'
-                              : 'text-[#4B525E] hover:text-[#132347]'
+                              : 'text-[#4B525E]'
                           }`}
                         >
                           Subcontratista
                         </button>
                       </div>
-                    </div>
-                  </div>
 
-                  {/* Toolbar inside task */}
-                  <div className="flex flex-wrap items-center justify-between gap-2">
-                    <div className="text-[12.5px] text-[#4B525E] flex items-center gap-2">
-                      <ShieldCheck className="w-4 h-4 text-[#1C3D8C]" />
-                      <span>
-                        {selectedTask.templateMatched
-                          ? 'Checklist generado desde plantilla base + cruce ERP + recomendaciones IA'
-                          : 'Sin plantilla previa: checklist generado por IA + cruce ERP'}
-                      </span>
-                    </div>
-
-                    <div className="flex items-center gap-2">
                       <button
                         type="button"
                         disabled={busyKey !== null}
                         onClick={() => void handleMoreAiSuggestions()}
-                        className="h-8 px-3 rounded-[6px] border border-[#DDD6FE] bg-[#F5F3FF] hover:bg-[#EDE9FE] text-[#5B21B6] text-[12.5px] font-medium inline-flex items-center gap-1.5 disabled:opacity-50"
+                        className="h-8 px-3 rounded-[6px] border border-[#C5D4F2] bg-[#EBF0FA] hover:bg-[#DCE5F7] text-[#132347] text-[12px] font-medium inline-flex items-center gap-1.5"
                       >
-                        {busyKey === `suggest:${selectedTask.id}` ? (
+                        {busyKey === `ai-more:${selectedTask.id}` ? (
                           <Loader2 className="w-3.5 h-3.5 animate-spin" />
                         ) : (
-                          <Sparkles className="w-3.5 h-3.5" />
+                          <Sparkles className="w-3.5 h-3.5 text-[#1C3D8C]" />
                         )}
-                        <span>Sugerir más con IA</span>
+                        <span>Sugerir con IA</span>
                       </button>
 
                       <button
                         type="button"
-                        onClick={() => setShowAddForm((v) => !v)}
-                        className="h-8 px-3 rounded-[6px] border border-[#D4D2C9] bg-white hover:bg-[#FAF9F6] text-[#132347] text-[12.5px] font-medium inline-flex items-center gap-1.5"
+                        onClick={() => setShowAddConstraint((v) => !v)}
+                        className="h-8 px-3 rounded-[6px] border border-[#C8C5BA] bg-white hover:bg-[#FAF9F6] text-[#132347] text-[12px] font-medium inline-flex items-center gap-1"
                       >
                         <Plus className="w-3.5 h-3.5" />
                         <span>Agregar restricción</span>
                       </button>
+
+                      <button
+                        type="button"
+                        onClick={() => setShowCreateAutoModal((v) => !v)}
+                        className="h-8 px-3 rounded-[6px] bg-[#132347] hover:bg-[#1C3263] text-white text-[12px] font-medium inline-flex items-center gap-1"
+                      >
+                        <Workflow className="w-3.5 h-3.5" />
+                        <span>+ Automatización</span>
+                      </button>
                     </div>
                   </div>
 
-                  {/* Add Manual Constraint Form */}
-                  {showAddForm ? (
+                  {/* Inline Add Constraint Form */}
+                  {showAddConstraint ? (
                     <form
-                      onSubmit={handleAddConstraint}
-                      className="p-4 rounded-[8px] bg-[#FAF9F6] border border-[#D4D2C9] space-y-3"
+                      onSubmit={handleAddConstraintSubmit}
+                      className="p-4 rounded-[8px] bg-[#FAF9F6] border border-[#C8C5BA] space-y-3"
                     >
                       <div className="text-[13px] font-semibold text-[#132347]">
-                        Nueva restricción manual (se puede guardar en la plantilla base)
+                        Agregar restricción o verificación a esta tarea
                       </div>
                       <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5">
                         <select
@@ -854,280 +1605,656 @@ export function LookaheadPlanningPanel({ projects }: LookaheadPlanningPanelProps
                           onChange={(e) =>
                             setNewCategory(e.target.value as LookaheadConstraintCategory)
                           }
-                          className="h-9 px-2.5 rounded-[6px] border border-[#D4D2C9] bg-white text-[13px]"
+                          className="h-9 px-2.5 rounded-[6px] border border-[#C8C5BA] bg-white text-[13px]"
                         >
-                          <option value="MATERIALES">Materiales · ERP</option>
-                          <option value="MANO_DE_OBRA">Mano de obra</option>
+                          <option value="ARQUITECTURA">Definición Técnica / Arquitectura</option>
+                          <option value="MATERIALES">Materiales · Bodega ERP</option>
+                          <option value="MANO_DE_OBRA">Personal / Cuadrilla</option>
                           <option value="SEGURIDAD">Seguridad (HSE)</option>
-                          <option value="TERRENO">Condiciones terreno</option>
-                          <option value="ARQUITECTURA">Arquitectura / Método</option>
+                          <option value="TERRENO">Cancha / Terreno</option>
                         </select>
                         <input
                           type="text"
                           required
-                          placeholder="Ej: Confirmar color de fragüe con arquitecto"
+                          placeholder="Ej: Definir qué modelo de cerámica instalar en piso 3"
                           value={newTitle}
                           onChange={(e) => setNewTitle(e.target.value)}
-                          className="h-9 px-3 rounded-[6px] border border-[#D4D2C9] bg-white text-[13px] sm:col-span-2"
+                          className="h-9 px-3 rounded-[6px] border border-[#C8C5BA] bg-white text-[13px] sm:col-span-2"
                         />
                       </div>
                       <input
                         type="text"
-                        placeholder="Detalle o criterio de verificación (opcional)"
+                        placeholder="Detalle o instrucción adicional (opcional)"
                         value={newDetail}
                         onChange={(e) => setNewDetail(e.target.value)}
-                        className="w-full h-9 px-3 rounded-[6px] border border-[#D4D2C9] bg-white text-[13px]"
+                        className="w-full h-9 px-3 rounded-[6px] border border-[#C8C5BA] bg-white text-[13px]"
                       />
-                      <div className="flex flex-wrap items-center justify-between gap-2">
-                        <label className="inline-flex items-center gap-2 text-[12.5px] text-[#374151] cursor-pointer">
-                          <input
-                            type="checkbox"
-                            checked={newSaveToTemplate}
-                            onChange={(e) => setNewSaveToTemplate(e.target.checked)}
-                            className="rounded border-[#D4D2C9]"
-                          />
-                          <span>
-                            Guardar en plantilla base (aprendizaje para futuras planificaciones)
-                          </span>
-                        </label>
+                      <div className="flex flex-wrap items-center justify-between gap-3">
+                        <div className="flex flex-wrap items-center gap-4 text-[12px] text-[#374151]">
+                          <label className="inline-flex items-center gap-1.5 cursor-pointer">
+                            <input
+                              type="checkbox"
+                              checked={newAutoWithAi}
+                              onChange={(e) => setNewAutoWithAi(e.target.checked)}
+                            />
+                            <span>Generar propuesta de automatización con IA</span>
+                          </label>
+                          <label className="inline-flex items-center gap-1.5 cursor-pointer">
+                            <input
+                              type="checkbox"
+                              checked={newSaveToTemplate}
+                              onChange={(e) => setNewSaveToTemplate(e.target.checked)}
+                            />
+                            <span>Aprender para tareas similares futuras</span>
+                          </label>
+                        </div>
                         <div className="flex items-center gap-2">
                           <button
                             type="button"
-                            onClick={() => setShowAddForm(false)}
-                            className="h-8 px-3 rounded-[6px] text-[12.5px] text-[#4B525E] hover:bg-[#ECEAE2]"
+                            onClick={() => setShowAddConstraint(false)}
+                            className="h-8 px-3 rounded-[6px] text-[12px] text-[#4B525E] hover:bg-[#EFEDE7]"
                           >
                             Cancelar
                           </button>
                           <button
                             type="submit"
-                            disabled={busyKey === 'add-manual'}
-                            className="h-8 px-3.5 rounded-[6px] bg-[#132347] text-white text-[12.5px] font-medium"
+                            disabled={busyKey === 'add-constraint'}
+                            className="h-8 px-3.5 rounded-[6px] bg-[#132347] text-white text-[12px] font-medium"
                           >
-                            Guardar restricción
+                            Agregar y automatizar
                           </button>
                         </div>
                       </div>
                     </form>
                   ) : null}
 
-                  {/* Section 1: AI Suggestions awaiting Human Approval */}
-                  {pendingReviewItems.length > 0 ? (
-                    <div className="rounded-[8px] border border-[#DDD6FE] bg-[#FAF8FF] p-4 space-y-3">
-                      <div className="flex items-center justify-between gap-2">
-                        <div className="flex items-center gap-2 text-[13px] font-semibold text-[#5B21B6]">
-                          <Bot className="w-4 h-4" />
-                          <span>
-                            Recomendaciones IA por aprobar ({pendingReviewItems.length})
-                          </span>
+                  {/* Inline Add Standalone Task Automation Form */}
+                  {showCreateAutoModal ? (
+                    <form
+                      onSubmit={handleCreateStandaloneAutomation}
+                      className="p-4 rounded-[8px] bg-[#EBF0FA]/50 border border-[#C5D4F2] space-y-3"
+                    >
+                      <div className="text-[13px] font-semibold text-[#132347]">
+                        Nueva automatización específica para "{selectedTask.name}" (independiente de
+                        reglas globales)
+                      </div>
+                      <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+                        <input
+                          type="text"
+                          required
+                          placeholder="Ej: Consultar stock omnicanal y tono de cerámica"
+                          value={createAutoName}
+                          onChange={(e) => setCreateAutoName(e.target.value)}
+                          className="h-9 px-3 rounded-[6px] border border-[#C8C5BA] bg-white text-[13px]"
+                        />
+                        <input
+                          type="text"
+                          placeholder="Instrucción o pregunta para el agente (opcional si usas IA)"
+                          value={createAutoPrompt}
+                          onChange={(e) => setCreateAutoPrompt(e.target.value)}
+                          className="h-9 px-3 rounded-[6px] border border-[#C8C5BA] bg-white text-[13px]"
+                        />
+                      </div>
+                      <div className="flex flex-wrap items-center justify-between gap-2">
+                        <label className="inline-flex items-center gap-1.5 text-[12px] text-[#132347] cursor-pointer">
+                          <input
+                            type="checkbox"
+                            checked={createAutoUseAi}
+                            onChange={(e) => setCreateAutoUseAi(e.target.checked)}
+                          />
+                          <span>Completar canales, destinatario y campos esperados con IA</span>
+                        </label>
+                        <div className="flex items-center gap-2">
+                          <button
+                            type="button"
+                            onClick={() => setShowCreateAutoModal(false)}
+                            className="h-8 px-3 rounded-[6px] text-[12px] text-[#4B525E]"
+                          >
+                            Cancelar
+                          </button>
+                          <button
+                            type="submit"
+                            disabled={busyKey === 'create-auto'}
+                            className="h-8 px-3.5 rounded-[6px] bg-[#132347] text-white text-[12px] font-medium"
+                          >
+                            Crear automatización
+                          </button>
                         </div>
-                        <span className="text-[11.5px] text-[#6D28D9]">
-                          Al aprobar, se incorpora al checklist y se aprende en la plantilla
+                      </div>
+                    </form>
+                  ) : null}
+
+                  {/* 4-COLUMN RESTRICTION & AUTOMATION TABLE (Whiteboard Matrix) */}
+                  <div className="overflow-x-auto border border-[#E2E0D8] rounded-[8px]">
+                    <table className="w-full text-left border-collapse text-[13px]">
+                      <thead>
+                        <tr className="bg-[#FAF9F6] border-b border-[#E2E0D8] text-[11.5px] font-semibold uppercase tracking-wider text-[#4B525E] whitespace-nowrap">
+                          <th className="py-2.5 px-3.5 w-[32%]">Restricción / Verificación</th>
+                          <th className="py-2.5 px-3.5 w-[14%]">¿Se cumple?</th>
+                          <th className="py-2.5 px-3.5 w-[32%]">
+                            Propuesta · Automatización de Tarea
+                          </th>
+                          <th className="py-2.5 px-3.5 w-[22%] text-right">Acción</th>
+                        </tr>
+                      </thead>
+                      <tbody className="divide-y divide-[#E2E0D8]">
+                        {selectedTask.constraints
+                          .filter((c) => c.approvalStatus !== 'REJECTED')
+                          .map((cst) => {
+                            const cat = CATEGORY_META[cst.category];
+                            const CatIcon = cat.Icon;
+                            const isSatisfied = cst.releaseStatus === 'LIBERADA';
+                            const isRunning = cst.releaseStatus === 'EN_GESTION';
+                            const linkedAuto = selectedTask.automations.find(
+                              (a) => a.id === cst.automationId || a.constraintId === cst.id,
+                            );
+
+                            return (
+                              <tr key={cst.id} className="align-top hover:bg-[#FAF9F6]/60">
+                                {/* Col 1: Restriction */}
+                                <td className="py-3.5 px-3.5 space-y-1.5">
+                                  <div className="flex flex-wrap items-center gap-1.5">
+                                    <span
+                                      className={`inline-flex items-center gap-1 px-2 py-0.5 rounded-[4px] border text-[11px] font-semibold ${cat.badgeClass}`}
+                                    >
+                                      <CatIcon className="w-3 h-3" />
+                                      {cat.label}
+                                    </span>
+                                    <span className="px-1.5 py-0.5 rounded-[4px] bg-[#FAF9F6] border border-[#E2E0D8] text-[10.5px] font-medium text-[#4B525E]">
+                                      {cst.origin === 'AI_SUGGESTED'
+                                        ? 'IA'
+                                        : cst.origin === 'MANUAL'
+                                          ? 'Manual'
+                                          : cst.origin === 'LEARNED'
+                                            ? 'Aprendida'
+                                            : 'Plantilla'}
+                                    </span>
+                                  </div>
+                                  <div className="font-semibold text-[#132347]">{cst.title}</div>
+                                  <p className="text-[12px] text-[#4B525E] leading-snug">
+                                    {cst.detail}
+                                  </p>
+                                  {cst.erp ? (
+                                    <div
+                                      className={`text-[11.5px] px-2.5 py-1.5 rounded-[5px] border ${
+                                        isSatisfied
+                                          ? 'bg-[#EDF7F1] border-[#B7E1C8] text-[#157347]'
+                                          : 'bg-[#FDF3EC] border-[#F5CBB0] text-[#B84A0E]'
+                                      }`}
+                                    >
+                                      <strong>ERP:</strong> {cst.erp.summary}
+                                    </div>
+                                  ) : null}
+                                </td>
+
+                                {/* Col 2: ¿Se cumple? */}
+                                <td className="py-3.5 px-3.5">
+                                  {isSatisfied ? (
+                                    <div className="space-y-1.5">
+                                      <span className="inline-flex items-center gap-1 px-2.5 py-1 rounded-[5px] bg-[#EDF7F1] border border-[#B7E1C8] text-[#157347] text-[12px] font-semibold">
+                                        <CheckCircle2 className="w-3.5 h-3.5" />
+                                        <span>Satisfecha</span>
+                                      </span>
+                                      <div>
+                                        <button
+                                          type="button"
+                                          onClick={() =>
+                                            void handleToggleConstraintSatisfied(
+                                              selectedTask,
+                                              cst,
+                                              false,
+                                            )
+                                          }
+                                          className="text-[11px] text-[#6B7280] hover:underline"
+                                        >
+                                          Reabrir
+                                        </button>
+                                      </div>
+                                    </div>
+                                  ) : (
+                                    <div className="space-y-1.5">
+                                      <span
+                                        className={`inline-flex items-center gap-1 px-2.5 py-1 rounded-[5px] border text-[12px] font-semibold ${
+                                          isRunning
+                                            ? 'bg-[#EBF0FA] border-[#C5D4F2] text-[#1C3D8C]'
+                                            : 'bg-[#FEF3F2] border-[#FECDCA] text-[#B42318]'
+                                        }`}
+                                      >
+                                        {isRunning ? (
+                                          <span>En gestión</span>
+                                        ) : (
+                                          <>
+                                            <X className="w-3.5 h-3.5" />
+                                            <span>No cumple</span>
+                                          </>
+                                        )}
+                                      </span>
+                                      {cst.riskDays > 0 ? (
+                                        <div className="text-[11px] font-numeric text-[#B42318] font-medium">
+                                          +{cst.riskDays}d · {formatClp(cst.riskClp)}
+                                        </div>
+                                      ) : null}
+                                      <div>
+                                        <button
+                                          type="button"
+                                          onClick={() =>
+                                            void handleToggleConstraintSatisfied(
+                                              selectedTask,
+                                              cst,
+                                              true,
+                                            )
+                                          }
+                                          className="text-[11px] text-[#157347] font-medium hover:underline"
+                                        >
+                                          Marcar cumplida
+                                        </button>
+                                      </div>
+                                    </div>
+                                  )}
+                                </td>
+
+                                {/* Col 3: Proposal / Editable Task Automation */}
+                                <td className="py-3.5 px-3.5">
+                                  {isSatisfied ? (
+                                    <span className="text-[12px] text-[#157347]">
+                                      — Sin acción requerida (restricción satisfecha)
+                                    </span>
+                                  ) : linkedAuto ? (
+                                    <div className="space-y-1.5">
+                                      <div className="flex flex-wrap items-center gap-1.5">
+                                        <span className="font-semibold text-[#132347] text-[12.5px]">
+                                          {linkedAuto.name}
+                                        </span>
+                                        <span className="px-1.5 py-0.5 rounded-[4px] bg-[#EFEDE7] text-[#132347] text-[10.5px] font-medium">
+                                          {linkedAuto.origin === 'AI_GENERATED'
+                                            ? 'IA'
+                                            : linkedAuto.origin === 'MANUAL'
+                                              ? 'Manual'
+                                              : 'Plantilla'}
+                                        </span>
+                                      </div>
+
+                                      <div className="text-[12px] text-[#4B525E] line-clamp-2">
+                                        {linkedAuto.objectivePrompt}
+                                      </div>
+
+                                      <div className="flex flex-wrap items-center gap-1.5 pt-0.5 text-[11px]">
+                                        {linkedAuto.executionOwner === 'FIELD_CHIEF_REMINDER' ? (
+                                          <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-[4px] bg-[#FDF3EC] border border-[#F5CBB0] text-[#B84A0E] font-medium">
+                                            <Bell className="w-3 h-3" />
+                                            <span>Gestión propia · Recordatorio a Jefe de Obra</span>
+                                          </span>
+                                        ) : (
+                                          <>
+                                            <span className="px-2 py-0.5 rounded-[4px] bg-[#FAF9F6] border border-[#E2E0D8] text-[#132347] font-medium">
+                                              Para: {linkedAuto.targetName} (
+                                              {linkedAuto.targetRoleLabel})
+                                            </span>
+                                            {linkedAuto.channels.map((ch) => (
+                                              <span
+                                                key={ch}
+                                                className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded-[4px] bg-[#EBF0FA] text-[#1C3D8C] font-medium"
+                                              >
+                                                <ChannelBadgeIcon channel={ch} />
+                                                <span>{CHANNEL_LABELS[ch]}</span>
+                                              </span>
+                                            ))}
+                                          </>
+                                        )}
+                                      </div>
+
+                                      {linkedAuto.lastOutcome ? (
+                                        <div className="text-[11.5px] text-[#157347] bg-[#EDF7F1] border border-[#B7E1C8] rounded-[4px] px-2 py-1">
+                                          {linkedAuto.lastOutcome}
+                                        </div>
+                                      ) : null}
+                                    </div>
+                                  ) : (
+                                    <button
+                                      type="button"
+                                      onClick={() =>
+                                        void api
+                                          .createLookaheadTaskAutomation(
+                                            activePlan.id,
+                                            selectedTask.id,
+                                            {
+                                              constraintId: cst.id,
+                                              generateWithAi: true,
+                                            },
+                                          )
+                                          .then(syncUpdatedPlan)
+                                      }
+                                      className="h-8 px-3 rounded-[6px] border border-[#C8C5BA] bg-white text-[12px] font-medium text-[#132347] inline-flex items-center gap-1.5"
+                                    >
+                                      <Sparkles className="w-3.5 h-3.5 text-[#1C3D8C]" />
+                                      <span>Generar automatización IA</span>
+                                    </button>
+                                  )}
+                                </td>
+
+                                {/* Col 4: Action (View/Edit + Approve ✓ / Self / Reject ✗) */}
+                                <td className="py-3.5 px-3.5 text-right whitespace-nowrap">
+                                  {!isSatisfied && linkedAuto ? (
+                                    <div className="flex flex-col items-end gap-1.5">
+                                      <div className="inline-flex items-center gap-1.5 flex-nowrap">
+                                        <button
+                                          type="button"
+                                          onClick={() =>
+                                            openAutomationEditor(selectedTask, linkedAuto)
+                                          }
+                                          className="h-7 px-2.5 whitespace-nowrap shrink-0 rounded-[5px] border border-[#C8C5BA] bg-white hover:border-[#1C3D8C] hover:bg-[#EBF0FA]/40 text-[#132347] text-[11.5px] font-semibold inline-flex items-center gap-1"
+                                          title="Abrir editor visual de flujo"
+                                        >
+                                          <Pencil className="w-3 h-3 shrink-0" />
+                                          <span>Editar flujo</span>
+                                        </button>
+
+                                        <button
+                                          type="button"
+                                          disabled={busyKey !== null}
+                                          onClick={() =>
+                                            void handleQuickAutomationDecision(
+                                              selectedTask,
+                                              linkedAuto,
+                                              'APPROVE_AGENT',
+                                            )
+                                          }
+                                          aria-label="Aprobar automatización del agente"
+                                          className={`h-7 px-2.5 whitespace-nowrap shrink-0 rounded-[5px] text-[11.5px] font-semibold inline-flex items-center gap-1 border ${
+                                            linkedAuto.enabled &&
+                                            linkedAuto.executionOwner === 'AGENT'
+                                              ? 'bg-[#157347] text-white border-[#157347]'
+                                              : 'bg-white text-[#4B525E] border-[#C8C5BA] hover:bg-[#EDF7F1]'
+                                          }`}
+                                        >
+                                          <Check className="w-3.5 h-3.5 shrink-0" />
+                                          <span>Sí</span>
+                                        </button>
+
+                                        <button
+                                          type="button"
+                                          disabled={busyKey !== null}
+                                          onClick={() =>
+                                            void handleQuickAutomationDecision(
+                                              selectedTask,
+                                              linkedAuto,
+                                              'DISABLE',
+                                            )
+                                          }
+                                          aria-label="Rechazar automatización"
+                                          className={`h-7 px-2 whitespace-nowrap shrink-0 rounded-[5px] text-[11.5px] font-semibold inline-flex items-center border ${
+                                            !linkedAuto.enabled
+                                              ? 'bg-[#B42318] text-white border-[#B42318]'
+                                              : 'bg-white text-[#4B525E] border-[#C8C5BA] hover:bg-[#FEF3F2]'
+                                          }`}
+                                        >
+                                          <X className="w-3.5 h-3.5 shrink-0" />
+                                        </button>
+                                      </div>
+
+                                      <button
+                                        type="button"
+                                        disabled={busyKey !== null}
+                                        onClick={() =>
+                                          void handleQuickAutomationDecision(
+                                            selectedTask,
+                                            linkedAuto,
+                                            'SELF_REMINDER',
+                                          )
+                                        }
+                                        className={`text-[11px] hover:underline ${
+                                          linkedAuto.enabled &&
+                                          linkedAuto.executionOwner === 'FIELD_CHIEF_REMINDER'
+                                            ? 'text-[#B84A0E] font-semibold'
+                                            : 'text-[#6B7280]'
+                                        }`}
+                                      >
+                                        Lo gestiono yo (recordarme)
+                                      </button>
+                                    </div>
+                                  ) : null}
+                                </td>
+                              </tr>
+                            );
+                          })}
+                      </tbody>
+                    </table>
+                  </div>
+
+                  {/* Additional Standalone Automations of this Task */}
+                  {standaloneAutomations.length > 0 ? (
+                    <div className="space-y-2 pt-2">
+                      <div className="text-[12.5px] font-semibold text-[#132347] flex items-center gap-1.5">
+                        <Workflow className="w-4 h-4 text-[#1C3D8C]" />
+                        <span>
+                          Otras automatizaciones configuradas en esta tarea (
+                          {standaloneAutomations.length})
                         </span>
                       </div>
-
-                      <div className="space-y-2.5">
-                        {pendingReviewItems.map((item) => {
-                          const cat = CATEGORY_META[item.category];
-                          const CatIcon = cat.Icon;
-                          return (
-                            <div
-                              key={item.id}
-                              className="bg-white border border-[#E9D5FF] rounded-[8px] p-3.5 flex flex-wrap items-start justify-between gap-3"
-                            >
-                              <div className="min-w-0 flex-1">
-                                <div className="flex flex-wrap items-center gap-1.5">
-                                  <span
-                                    className={`inline-flex items-center gap-1 px-2 py-0.5 rounded border text-[11px] font-medium ${cat.pillClass}`}
-                                  >
-                                    <CatIcon className="w-3 h-3" />
-                                    {cat.label}
-                                  </span>
-                                  <span className="px-2 py-0.5 rounded bg-[#F5F3FF] text-[#6D28D9] text-[11px] font-medium">
-                                    Sugerencia IA
-                                  </span>
-                                </div>
-                                <div className="text-[14px] font-semibold text-[#17191C] mt-1.5">
-                                  {item.title}
-                                </div>
-                                <p className="text-[12.5px] text-[#4B525E] mt-0.5">
-                                  {item.detail}
-                                </p>
+                      <div className="grid grid-cols-1 md:grid-cols-2 gap-2.5">
+                        {standaloneAutomations.map((auto) => (
+                          <div
+                            key={auto.id}
+                            className="p-3 rounded-[6px] border border-[#E2E0D8] bg-[#FAF9F6] flex items-start justify-between gap-3"
+                          >
+                            <div className="min-w-0 space-y-1">
+                              <div className="text-[13px] font-semibold text-[#132347]">
+                                {auto.name}
                               </div>
-
-                              <div className="flex items-center gap-2 shrink-0">
-                                <button
-                                  type="button"
-                                  disabled={busyKey !== null}
-                                  onClick={() => void handleReview(item.id, 'APPROVE')}
-                                  className="h-8 px-3 rounded-[6px] bg-[#065F46] hover:bg-[#047857] text-white text-[12px] font-medium inline-flex items-center gap-1.5 disabled:opacity-50"
-                                >
-                                  <Check className="w-3.5 h-3.5" />
-                                  <span>Aprobar y aprender</span>
-                                </button>
-                                <button
-                                  type="button"
-                                  disabled={busyKey !== null}
-                                  onClick={() => void handleReview(item.id, 'REJECT')}
-                                  className="h-8 px-2.5 rounded-[6px] border border-[#D4D2C9] bg-white hover:bg-[#FEF2F2] hover:text-[#991B1B] text-[#4B525E] text-[12px] inline-flex items-center gap-1 disabled:opacity-50"
-                                >
-                                  <X className="w-3.5 h-3.5" />
-                                  <span>Descartar</span>
-                                </button>
+                              <div className="text-[12px] text-[#4B525E] line-clamp-2">
+                                {auto.objectivePrompt}
+                              </div>
+                              <div className="text-[11px] text-[#6B7280]">
+                                {auto.targetName} · {auto.channels.join(' → ')}
                               </div>
                             </div>
-                          );
-                        })}
+                            <div className="flex items-center gap-1 shrink-0">
+                              <button
+                                type="button"
+                                onClick={() => openAutomationEditor(selectedTask, auto)}
+                                className="h-7 px-2.5 rounded-[5px] border border-[#C8C5BA] bg-white text-[11.5px] font-medium"
+                              >
+                                Editar
+                              </button>
+                              <button
+                                type="button"
+                                onClick={() =>
+                                  void handleQuickAutomationDecision(
+                                    selectedTask,
+                                    auto,
+                                    auto.enabled ? 'DISABLE' : 'APPROVE_AGENT',
+                                  )
+                                }
+                                className={`h-7 px-2.5 rounded-[5px] text-[11.5px] font-semibold ${
+                                  auto.enabled
+                                    ? 'bg-[#157347] text-white'
+                                    : 'bg-[#EFEDE7] text-[#4B525E]'
+                                }`}
+                              >
+                                {auto.enabled ? 'Activa' : 'Inactiva'}
+                              </button>
+                            </div>
+                          </div>
+                        ))}
                       </div>
                     </div>
                   ) : null}
+                </div>
+              ) : null}
+            </div>
+          ) : null}
 
-                  {/* Section 2: Active Approved Checklist */}
-                  <div className="space-y-3">
-                    <div className="text-[13px] font-semibold text-[#132347]">
-                      Checklist de restricciones activas ({activeChecklistItems.length})
-                    </div>
+          {/* ---------- WIZARD STEP 4: SUMMARY & AGENT ACTIVATION ---------- */}
+          {wizardStep === 4 && activePlan ? (
+            <div className="bg-white border border-[#E2E0D8] rounded-[10px] p-6 space-y-5">
+              <div className="flex flex-wrap items-start justify-between gap-4 pb-4 border-b border-[#E2E0D8]">
+                <div>
+                  <div className="text-[12px] font-semibold uppercase tracking-wider text-[#1C3D8C]">
+                    Paso 4 · Confirmación Final
+                  </div>
+                  <h3 className="text-[19px] font-semibold text-[#132347] mt-0.5">
+                    Resumen de Planificación y Automatizaciones a Ejecutar
+                  </h3>
+                  <p className="text-[13.5px] text-[#4B525E] mt-0.5">
+                    {activePlan.projectName}
+                    {activePlan.buildingName ? ` · ${activePlan.buildingName}` : ''} — Semana{' '}
+                    {activePlan.startWeekNumber} a Semana {activePlan.endWeekNumber} (
+                    {formatDateEs(activePlan.startDate)} al {formatDateEs(activePlan.endDate)})
+                  </p>
+                </div>
 
-                    {activeChecklistItems.map((item) => {
-                      const cat = CATEGORY_META[item.category];
-                      const CatIcon = cat.Icon;
-                      const st = STATUS_META[item.releaseStatus];
-                      const actions = getQuickActions(item, selectedTask.executionMode);
+                <div className="flex flex-wrap items-center gap-2.5">
+                  {activePlan.status === 'ACTIVE' && onOpenControl ? (
+                    <button
+                      type="button"
+                      onClick={() =>
+                        onOpenControl({
+                          projectId: activePlan.projectId,
+                          buildingId: activePlan.buildingId,
+                          planId: activePlan.id,
+                        })
+                      }
+                      className="h-10 px-5 rounded-[6px] bg-[#157347] hover:bg-[#087661] text-white text-[13.5px] font-semibold inline-flex items-center gap-2"
+                    >
+                      <span>Ir a Seguimiento y Control en vivo</span>
+                      <ArrowRight className="w-4 h-4" />
+                    </button>
+                  ) : null}
 
-                      return (
-                        <div
-                          key={item.id}
-                          className="border border-[#E2E0D8] rounded-[8px] p-4 space-y-3 bg-white"
-                        >
-                          <div className="flex flex-wrap items-start justify-between gap-2">
-                            <div className="min-w-0 flex-1">
-                              <div className="flex flex-wrap items-center gap-1.5">
-                                <span
-                                  className={`inline-flex items-center gap-1 px-2 py-0.5 rounded border text-[11px] font-medium ${cat.pillClass}`}
-                                >
-                                  <CatIcon className="w-3 h-3" />
-                                  {cat.label}
-                                </span>
-                                <span
-                                  className={`inline-flex items-center gap-1.5 px-2 py-0.5 rounded border text-[11px] font-semibold ${st.badgeClass}`}
-                                >
-                                  <span className={`w-1.5 h-1.5 rounded-full ${st.dotClass}`} />
-                                  {st.label}
-                                </span>
-                                {item.learnedIntoTemplate ? (
-                                  <span className="px-2 py-0.5 rounded bg-[#ECFDF5] text-[#065F46] text-[10.5px] font-medium">
-                                    Aprendido en plantilla
-                                  </span>
-                                ) : null}
-                              </div>
+                  <button
+                    type="button"
+                    disabled={busyKey !== null}
+                    onClick={() => void handleActivatePlan()}
+                    className="h-10 px-5 rounded-[6px] bg-[#132347] hover:bg-[#1C3263] text-white text-[13.5px] font-semibold inline-flex items-center gap-2 disabled:opacity-50"
+                  >
+                    {busyKey === 'activate' ? (
+                      <>
+                        <Loader2 className="w-4 h-4 animate-spin" />
+                        <span>Activando agentes…</span>
+                      </>
+                    ) : (
+                      <>
+                        <Play className="w-4 h-4" />
+                        <span>
+                          {activePlan.status === 'ACTIVE'
+                            ? 'Despachar automatizaciones nuevas'
+                            : 'Finalizar y activar agentes'}
+                        </span>
+                      </>
+                    )}
+                  </button>
+                </div>
+              </div>
 
-                              <div className="text-[14.5px] font-semibold text-[#132347] mt-1.5">
-                                {item.title}
-                              </div>
-                              <p className="text-[12.5px] text-[#4B525E] mt-0.5">{item.detail}</p>
-                            </div>
-                          </div>
+              {/* KPI Strip */}
+              <div className="grid grid-cols-2 lg:grid-cols-4 gap-3">
+                <div className="p-3.5 rounded-[8px] bg-[#FAF9F6] border border-[#E2E0D8]">
+                  <div className="text-[12px] text-[#6B7280]">Tareas planificadas</div>
+                  <div className="text-[22px] font-bold font-numeric text-[#132347] mt-0.5">
+                    {planTotals.tasksCount}
+                  </div>
+                  <div className="text-[11.5px] text-[#4B525E]">
+                    {planTotals.inHouseCount} por la casa · {planTotals.subCount} subcontrato
+                  </div>
+                </div>
 
-                          {/* ERP Snapshot Box */}
-                          {item.erp ? (
-                            <div
-                              className={`rounded-[6px] px-3 py-2 text-[12px] border flex flex-wrap items-center justify-between gap-2 ${
-                                item.erp.matched && (item.erp.shortageQty ?? 0) <= 0
-                                  ? 'bg-[#ECFDF5]/70 border-[#A7F3D0] text-[#065F46]'
-                                  : 'bg-[#FFF7ED] border-[#FED7AA] text-[#9A3412]'
-                              }`}
-                            >
-                              <div className="flex items-center gap-2 min-w-0">
-                                <Database className="w-3.5 h-3.5 shrink-0" />
-                                <span>{item.erp.summary}</span>
-                              </div>
-                              {item.erp.sku ? (
-                                <span className="font-mono text-[11px] font-semibold shrink-0">
-                                  SKU {item.erp.sku}
-                                  {item.erp.poNumber ? ` · ${item.erp.poNumber}` : ''}
-                                </span>
-                              ) : null}
-                            </div>
-                          ) : null}
+                <div className="p-3.5 rounded-[8px] bg-[#EDF7F1] border border-[#B7E1C8]">
+                  <div className="text-[12px] text-[#157347]">Restricciones satisfechas</div>
+                  <div className="text-[22px] font-bold font-numeric text-[#157347] mt-0.5">
+                    {planTotals.satisfiedCount}
+                  </div>
+                  <div className="text-[11.5px] text-[#087661]">Verificadas sin bloqueo</div>
+                </div>
 
-                          {/* Unblock Automation Actions */}
-                          {item.releaseStatus !== 'LIBERADA' ? (
-                            <div className="flex flex-wrap items-center gap-2 pt-1">
-                              {actions.map((act) => {
-                                const isPrimary = act === item.recommendedAction;
-                                const isBusy = busyKey === `unblock:${item.id}:${act}`;
-                                const Icon =
-                                  act === 'VERIFY_ERP'
-                                    ? RefreshCw
-                                    : act === 'MARK_RELEASED'
-                                      ? CheckCircle2
-                                      : act.startsWith('WHATSAPP')
-                                        ? MessageSquare
-                                        : PhoneCall;
+                <div className="p-3.5 rounded-[8px] bg-[#FEF3F2] border border-[#FECDCA]">
+                  <div className="text-[12px] text-[#B42318]">Restricciones por destrabar</div>
+                  <div className="text-[22px] font-bold font-numeric text-[#B42318] mt-0.5">
+                    {planTotals.unsatisfiedCount}
+                  </div>
+                  <div className="text-[11.5px] font-numeric text-[#B42318]">
+                    Riesgo: {formatClp(planTotals.totalRiskClp)}
+                  </div>
+                </div>
 
-                                return (
-                                  <button
-                                    key={act}
-                                    type="button"
-                                    disabled={busyKey !== null}
-                                    onClick={() => void handleUnblock(item.id, act)}
-                                    className={`h-8 px-3 rounded-[6px] text-[12px] font-medium inline-flex items-center gap-1.5 disabled:opacity-50 transition-colors ${
-                                      act === 'MARK_RELEASED'
-                                        ? 'border border-[#A7F3D0] bg-[#ECFDF5] hover:bg-[#D1FAE5] text-[#065F46]'
-                                        : isPrimary
-                                          ? 'bg-[#132347] hover:bg-[#1C3263] text-white'
-                                          : 'border border-[#D4D2C9] bg-white hover:bg-[#FAF9F6] text-[#17191C]'
-                                    }`}
-                                  >
-                                    {isBusy ? (
-                                      <Loader2 className="w-3.5 h-3.5 animate-spin" />
-                                    ) : (
-                                      <Icon className="w-3.5 h-3.5" />
-                                    )}
-                                    <span>{ACTION_LABELS[act]}</span>
-                                  </button>
-                                );
-                              })}
-                            </div>
-                          ) : null}
-
-                          {/* Automation execution trace */}
-                          {item.automationLogs.length > 0 ? (
-                            <div className="pt-2 border-t border-[#ECEAE2] space-y-1.5">
-                              {item.automationLogs.slice(0, 3).map((log) => (
-                                <div
-                                  key={log.id}
-                                  className="text-[12px] bg-[#F8FAFC] border border-[#E2E8F0] rounded-[6px] px-3 py-2 flex flex-wrap items-start justify-between gap-2"
-                                >
-                                  <div className="min-w-0">
-                                    <span className="font-semibold text-[#132347]">
-                                      [{log.channel}] {log.targetName}
-                                    </span>{' '}
-                                    <span className="text-[#475569]">— {log.detail}</span>
-                                    {log.replyText ? (
-                                      <div className="mt-1 text-[#065F46] font-medium">
-                                        Respuesta: {log.replyText}
-                                      </div>
-                                    ) : null}
-                                  </div>
-                                  <span className="text-[11px] text-[#64748B] shrink-0">
-                                    {new Date(log.timestamp).toLocaleTimeString('es-CL', {
-                                      hour: '2-digit',
-                                      minute: '2-digit',
-                                    })}
-                                  </span>
-                                </div>
-                              ))}
-                            </div>
-                          ) : null}
-                        </div>
-                      );
-                    })}
+                <div className="p-3.5 rounded-[8px] bg-[#EBF0FA] border border-[#C5D4F2]">
+                  <div className="text-[12px] text-[#1C3D8C]">
+                    Automatizaciones de esta planificación
+                  </div>
+                  <div className="text-[22px] font-bold font-numeric text-[#132347] mt-0.5">
+                    {planTotals.enabledAutos}
+                  </div>
+                  <div className="text-[11.5px] text-[#1C3D8C]">
+                    Aisladas de las reglas globales
                   </div>
                 </div>
               </div>
-            ) : null}
-          </div>
-        </>
+
+              {/* List of Task Automations to launch */}
+              <div className="space-y-2.5">
+                <h4 className="text-[14px] font-semibold text-[#132347] flex items-center gap-2">
+                  <ShieldCheck className="w-4 h-4 text-[#1C3D8C]" />
+                  <span>
+                    Detalle de automatizaciones aprobadas por tarea ({planTotals.enabledAutos})
+                  </span>
+                </h4>
+
+                <div className="border border-[#E2E0D8] rounded-[8px] divide-y divide-[#E2E0D8]">
+                  {activePlan.tasks.flatMap((t) =>
+                    t.automations
+                      .filter((a) => a.enabled)
+                      .map((auto) => (
+                        <div
+                          key={auto.id}
+                          className="px-4 py-3 flex flex-wrap items-center justify-between gap-3 hover:bg-[#FAF9F6]"
+                        >
+                          <div className="min-w-0 flex-1">
+                            <div className="flex flex-wrap items-center gap-2 text-[12px]">
+                              <span className="font-numeric font-semibold text-[#132347]">
+                                Sem. {t.calendarWeekNumber} (S{t.weekNumber})
+                              </span>
+                              <span>·</span>
+                              <span className="font-medium text-[#1C3D8C]">{t.name}</span>
+                              <span>·</span>
+                              <span className="px-1.5 py-0.5 rounded-[4px] bg-[#EFEDE7] text-[11px] font-medium text-[#132347]">
+                                {auto.executionOwner === 'FIELD_CHIEF_REMINDER'
+                                  ? 'Recordatorio a Jefe de Obra'
+                                  : `Agente → ${auto.targetName}`}
+                              </span>
+                            </div>
+                            <div className="text-[13.5px] font-semibold text-[#17191C] mt-0.5">
+                              {auto.name}
+                            </div>
+                            <div className="text-[12px] text-[#4B525E] truncate">
+                              {auto.objectivePrompt}
+                            </div>
+                          </div>
+
+                          <div className="flex items-center gap-2 shrink-0">
+                            <span className="text-[11.5px] font-medium text-[#1C3D8C]">
+                              {auto.channels.map((c) => CHANNEL_LABELS[c]).join(' → ')}
+                            </span>
+                            <button
+                              type="button"
+                              onClick={() => openAutomationEditor(t, auto)}
+                              className="h-7 px-2.5 rounded-[5px] border border-[#C8C5BA] bg-white text-[11.5px] font-medium text-[#132347]"
+                            >
+                              Editar
+                            </button>
+                          </div>
+                        </div>
+                      )),
+                  )}
+                  {planTotals.enabledAutos === 0 ? (
+                    <div className="p-6 text-center text-[13px] text-[#6B7280]">
+                      No hay automatizaciones activas en esta planificación (todas las restricciones
+                      están satisfechas o fueron desactivadas).
+                    </div>
+                  ) : null}
+                </div>
+              </div>
+            </div>
+          ) : null}
+        </div>
       )}
     </div>
   );

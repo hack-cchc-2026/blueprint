@@ -15,6 +15,7 @@ import { z } from 'zod';
 import { PrismaService } from '../prisma/prisma.service';
 import { TransportModes } from '../omnichannel/transport-mode';
 import { RoleSimulatorService } from '../omnichannel/role-simulator.service';
+import { VectorStoreService } from '../vector/vector-store.service';
 import { authorizeProjectAccess } from '../common/guards/project.guard';
 import type { AuthUserContext } from '../common/tenant-context';
 
@@ -80,6 +81,7 @@ export class VoiceService {
   constructor(
     private readonly prisma: PrismaService,
     @Optional() private readonly roleSimulator?: RoleSimulatorService,
+    @Optional() private readonly vectorStore?: VectorStoreService,
   ) {
     this.storagePath =
       process.env.VOICE_LOG_PATH ||
@@ -267,6 +269,32 @@ export class VoiceService {
     ctx.status = status;
     if (status === 'completed' || status === 'failed') {
       ctx.endedAt = ctx.endedAt || new Date().toISOString();
+      if (this.vectorStore && ctx.tenantId) {
+        const transcriptLines = ctx.transcript
+          .map((t) => `${t.role === 'assistant' ? 'Agente IA' : 'Contacto'}: ${t.text}`)
+          .join('\n');
+        this.vectorStore.indexSafe({
+          tenantId: ctx.tenantId,
+          projectId: ctx.projectId ?? null,
+          sourceType: 'VOICE_CALL',
+          sourceId: ctx.callSid || ctx.id,
+          title: `Llamada IA (${ctx.direction}) ${ctx.to || ctx.from} · ${ctx.objective || 'Seguimiento'}`,
+          content: [
+            `Estado: ${ctx.status}. Propósito: ${ctx.objective || 'N/A'}.`,
+            ctx.summary ? `Resumen: ${ctx.summary}` : '',
+            transcriptLines ? `Transcripción:\n${transcriptLines}` : '',
+          ]
+            .filter(Boolean)
+            .join('\n'),
+          metadata: {
+            direction: ctx.direction,
+            status: ctx.status,
+            to: ctx.to,
+            from: ctx.from,
+            endedReason: ctx.endedReason,
+          },
+        });
+      }
     }
     this.persistToDisk();
   }

@@ -1,5 +1,5 @@
 import { GovernanceService } from '../governance/governance.service';
-import { BadRequestException, ForbiddenException, Injectable, Logger, ServiceUnavailableException } from '@nestjs/common';
+import { BadRequestException, ForbiddenException, Injectable, Logger, Optional, ServiceUnavailableException } from '@nestjs/common';
 import { createOpenAI } from '@ai-sdk/openai';
 import { generateObject, generateText } from 'ai';
 import { z } from 'zod';
@@ -11,12 +11,13 @@ import {
 import { snapshot } from '@destraba/database';
 import { projectScenario } from '../planning/projection';
 import { PrismaService } from '../prisma/prisma.service';
+import { VectorStoreService } from '../vector/vector-store.service';
 import type { AuthUserContext } from '../common/tenant-context';
 
 export interface AnswerCitation {
   label: string;
   path: string;
-  section: 'planning' | 'decisions';
+  section: 'planning' | 'decisions' | 'control';
   detail: string;
 }
 
@@ -54,7 +55,11 @@ const ClassificationOutputSchema = z.object({
 export class AiService {
   private readonly logger = new Logger(AiService.name);
 
-  constructor(private readonly prisma: PrismaService, private readonly governance: GovernanceService) {}
+  constructor(
+    private readonly prisma: PrismaService,
+    private readonly governance: GovernanceService,
+    @Optional() private readonly vectorStore?: VectorStoreService,
+  ) {}
 
   private getModel() {
     const apiKey = process.env.OPENAI_API_KEY?.trim();
@@ -132,15 +137,55 @@ export class AiService {
       throw new BadRequestException('Obra no encontrada en tu constructora.');
     }
 
-    const events = await this.prisma.siteEvent.findMany({
-      where: { tenantId: ctx.tenantId, projectId: projectFilter },
-      orderBy: { createdAt: 'desc' },
-      take: 30,
-    });
+    const [events, lookaheadRows, activeMissions] = await Promise.all([
+      this.prisma.siteEvent.findMany({
+        where: { tenantId: ctx.tenantId, projectId: projectFilter },
+        orderBy: { createdAt: 'desc' },
+        take: 30,
+      }),
+      this.prisma.lookaheadPlan
+        ? this.prisma.lookaheadPlan.findMany({
+            where: { tenantId: ctx.tenantId, ...(projectFilter ? { projectId: projectFilter } : {}) },
+            orderBy: { createdAt: 'desc' },
+            take: 10,
+          })
+        : Promise.resolve([]),
+      this.prisma.agentMission
+        ? this.prisma.agentMission.findMany({
+            where: { tenantId: ctx.tenantId, ...(projectFilter ? { projectId: projectFilter } : {}) },
+            orderBy: { createdAt: 'desc' },
+            take: 15,
+          })
+        : Promise.resolve([]),
+    ]);
     const recentEvents = events.filter(e => !e.externalId?.startsWith('sim_') &&
       !(e.extractedJson as { simulated?: boolean } | null)?.simulated).slice(0, 10);
 
     const citations: AnswerCitation[] = [];
+
+    for (const lp of lookaheadRows.slice(0, 3)) {
+      const tasks = Array.isArray(lp.tasksJson) ? (lp.tasksJson as Array<{
+        name?: string;
+        weekNumber?: number;
+        completionStatus?: string;
+        riskClp?: number;
+        constraints?: Array<{ releaseStatus?: string; approvalStatus?: string }>;
+      }>) : [];
+      const openBlocks = tasks.reduce(
+        (acc, t) =>
+          acc +
+          (t.constraints || []).filter(
+            (c) => c.approvalStatus !== 'REJECTED' && c.releaseStatus !== 'LIBERADA',
+          ).length,
+        0,
+      );
+      citations.push({
+        label: `${lp.title}${lp.buildingName ? ` · ${lp.buildingName}` : ''}`,
+        path: lp.status === 'ACTIVE' ? `/seguimiento?planId=${lp.id}` : `/planificacion?planId=${lp.id}`,
+        section: lp.status === 'ACTIVE' ? 'control' : 'planning',
+        detail: `Sem. ${lp.startWeekNumber}–${lp.endWeekNumber} · ${tasks.length} tareas · ${openBlocks} restricciones abiertas`,
+      });
+    }
 
     const obrasContext = projects.map((p) => {
       let motorCpm: Record<string, unknown> | null = null;
@@ -256,6 +301,65 @@ export class AiService {
       constructora: ctx.tenantName,
       usuario: `${ctx.fullName} (${ctx.tenantRole})`,
       obras: obrasContext,
+      planificacionesCortoPlazoLookahead: lookaheadRows.map((lp) => {
+        const tasks = Array.isArray(lp.tasksJson)
+          ? (lp.tasksJson as Array<{
+              wbsCode?: string;
+              weekNumber?: number;
+              calendarWeekNumber?: number;
+              name?: string;
+              executionMode?: string;
+              completionStatus?: string;
+              delayReason?: string;
+              riskDays?: number;
+              riskClp?: number;
+              constraints?: Array<{
+                title?: string;
+                category?: string;
+                releaseStatus?: string;
+                approvalStatus?: string;
+              }>;
+              automations?: Array<{
+                name?: string;
+                enabled?: boolean;
+                executionOwner?: string;
+                status?: string;
+                targetName?: string;
+              }>;
+            }>)
+          : [];
+        return {
+          id: lp.id,
+          titulo: lp.title,
+          edificio: lp.buildingName || 'General Obra',
+          estadoPlan: lp.status,
+          rangoSemanas: `Semana ${lp.startWeekNumber} a Semana ${lp.endWeekNumber}`,
+          rangoFechas: `${lp.startDate} al ${lp.endDate}`,
+          tareas: tasks.map((t) => ({
+            semana: t.calendarWeekNumber ? `Semana ${t.calendarWeekNumber} (S${t.weekNumber})` : `S${t.weekNumber}`,
+            partida: `${t.wbsCode || ''} ${t.name || ''}`.trim(),
+            modalidad: t.executionMode,
+            estadoEjecucion: t.completionStatus || 'PENDING',
+            motivoAtraso: t.delayReason || null,
+            riesgoDias: t.riskDays || 0,
+            riesgoClp: t.riskClp || 0,
+            restriccionesPendientes: (t.constraints || [])
+              .filter((c) => c.approvalStatus !== 'REJECTED' && c.releaseStatus !== 'LIBERADA')
+              .map((c) => `${c.title} (${c.releaseStatus})`),
+            automatizacionesTarea: (t.automations || [])
+              .filter((a) => a.enabled)
+              .map((a) => `${a.name} -> ${a.targetName} [${a.status}]`),
+          })),
+        };
+      }),
+      gestionesAgenteOmnicanal: activeMissions.map((m) => ({
+        objetivo: m.entityTitle,
+        destinatario: `${m.targetName} (${m.targetRoleOrType})`,
+        canalActual: m.currentChannel,
+        estado: m.status,
+        resultado: m.outcomeSummary || null,
+        vinculadaAPlanificacion: Boolean(m.lookaheadPlanId),
+      })),
       ultimosMensajesObra: recentEvents.map((e) => {
         const extracted = e.extractedJson as { media?: { kind?: string; filename?: string } } | null;
         return {
@@ -267,14 +371,40 @@ export class AiService {
           fecha: e.capturedAt.toISOString(),
         };
       }),
+      memoriaVectorialRag: [] as Array<{
+        tipo: string;
+        titulo: string;
+        contenido: string;
+        similitud: number;
+      }>,
     };
+
+    const vectorHits = this.vectorStore
+      ? await this.vectorStore
+          .search({
+            tenantId: ctx.tenantId,
+            query: parsed.data.question,
+            projectId: parsed.data.projectId,
+            allowedProjectIds: isPortfolioRole ? null : allowedProjectIds,
+            limit: 8,
+          })
+          .catch(() => [])
+      : [];
+
+    contextSummary.memoriaVectorialRag = vectorHits.map((h) => ({
+      tipo: h.sourceType,
+      titulo: h.title,
+      contenido: h.content.slice(0, 600),
+      similitud: h.similarity,
+    }));
 
     const result = await generateText({
       model,
       system: [
         'Eres Destraba, asistente ejecutivo y operativo para constructoras en Chile.',
         'Habla en español claro de obra en Chile, directo y sin jerga informática.',
-        'Usa EXCLUSIVAMENTE las cifras entregadas por el motorPlanificacionCpm, presupuesto7CuentasClp, bodegaCompartida, ordenesCompra y decisionesBitacora.',
+        'Usa EXCLUSIVAMENTE las cifras y antecedentes entregados por motorPlanificacionCpm, presupuesto7CuentasClp, bodegaCompartida, ordenesCompra, decisionesBitacora, planificacionesCortoPlazoLookahead, gestionesAgenteOmnicanal y memoriaVectorialRag (base vectorial con historial de llamadas, WhatsApp, bitácora y onboarding).',
+        'Puedes responder sobre tareas pendientes en terreno por semana/edificio, restricciones no subsanadas, gestiones que está ejecutando el agente autónomo, transcripciones de llamadas, historial de WhatsApp e impacto en días y pesos (CLP).',
         'Cuando menciones decisiones o eventos auditables, cita su folio exacto (ej. DEC-001, PLN-001, HSE-001). Nunca inventes cifras.',
       ].join(' '),
       prompt: `Contexto verificado de la constructora:\n${JSON.stringify(contextSummary, null, 2)}\n\nPregunta del usuario:\n${parsed.data.question}`,
@@ -287,7 +417,7 @@ export class AiService {
       actorEmail: ctx.email,
       action: 'AI_ASK',
       folioPrefix: 'AI',
-      payload: { model: modelName },
+      payload: { model: modelName, vectorHits: vectorHits.length },
     });
 
     return {
@@ -296,6 +426,12 @@ export class AiService {
       usage: result.usage,
       contextProjectCount: projects.length,
       citations: citations.slice(0, 6),
+      vectorMatches: vectorHits.slice(0, 5).map((h) => ({
+        sourceType: h.sourceType,
+        title: h.title,
+        similarity: h.similarity,
+        excerpt: h.content.slice(0, 180),
+      })),
     };
   }
 
@@ -543,6 +679,73 @@ export class AiService {
     } catch (err) {
       this.logger.warn(
         `Fallback en suggestChecklistConstraints: ${err instanceof Error ? err.message : 'desconocido'}`,
+      );
+      return null;
+    }
+  }
+
+  async generateTaskAutomationProposal(input: {
+    taskName: string;
+    executionMode: 'POR_LA_CASA' | 'SUBCONTRATISTA';
+    constraintTitle: string;
+    constraintCategory: string;
+    constraintDetail?: string;
+    erpSummary?: string;
+  }): Promise<{
+    name: string;
+    description: string;
+    objectivePrompt: string;
+    channels: Array<'WHATSAPP' | 'CALL' | 'EMAIL'>;
+    targetType: 'ROLE' | 'CONTACT';
+    targetRole?: string;
+    expectedFields: string[];
+  } | null> {
+    if (!process.env.OPENAI_API_KEY?.trim()) {
+      return null;
+    }
+
+    try {
+      const { model } = this.getModel();
+      const Schema = z.object({
+        name: z.string().min(4).max(100),
+        description: z.string().min(6).max(200),
+        objectivePrompt: z.string().min(12).max(400),
+        channels: z.array(z.enum(['WHATSAPP', 'CALL', 'EMAIL'])).min(1).max(3),
+        targetType: z.enum(['ROLE', 'CONTACT']),
+        targetRole: z
+          .enum([
+            'WAREHOUSE_KEEPER',
+            'PROCUREMENT',
+            'FIELD_CHIEF',
+            'SITE_CHIEF',
+            'HSE_OFFICER',
+            'BIM_COORDINATOR',
+          ])
+          .optional(),
+        expectedFields: z.array(z.string().min(2).max(40)).min(1).max(4),
+      });
+
+      const { object } = await generateObject({
+        model,
+        schema: Schema,
+        abortSignal: AbortSignal.timeout(15_000),
+        system: [
+          'Eres Destraba, copiloto agéntico de planificación de obra en Chile.',
+          'Diseña una automatización omnicanal concreta y editable para destrabar una restricción de una tarea de obra antes de iniciar la semana.',
+          'Usa español claro de terreno en Chile. Define qué consultar, por qué canales escalar y qué campos concretos confirmar.',
+        ].join(' '),
+        prompt: [
+          `Tarea: ${input.taskName} (${input.executionMode === 'SUBCONTRATISTA' ? 'Subcontrato' : 'Por la casa'})`,
+          `Restricción a destrabar [${input.constraintCategory}]: ${input.constraintTitle}`,
+          `Detalle: ${input.constraintDetail || 'Sin detalle adicional'}`,
+          `Estado ERP: ${input.erpSummary || 'No aplica'}`,
+        ].join('\n'),
+      });
+
+      return object;
+    } catch (err) {
+      this.logger.warn(
+        `Fallback en generateTaskAutomationProposal: ${err instanceof Error ? err.message : 'desconocido'}`,
       );
       return null;
     }

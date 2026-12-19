@@ -3,9 +3,9 @@ import { ArrowUpRight, CheckCircle2, AlertTriangle, Send, ClipboardList } from '
 import { api } from '../lib/api';
 
 const QUICK_PROMPTS = [
-  '¿Qué obra tiene mayor exposición hoy en días, CLP y UF?',
-  '¿Qué trabas activas tenemos y qué decisiones con folio aprobó jefatura?',
-  '¿Cuál es el saldo de las 7 cuentas presupuestarias de Edificio Oficinas Cordillera?',
+  '¿Cuáles son las tareas pendientes hoy en terreno y qué restricciones siguen abiertas?',
+  '¿Qué gestiones está ejecutando el agente autónomo hoy y cuál es el impacto en CLP en riesgo?',
+  '¿Qué obra tiene mayor exposición en días, CLP y UF y qué órdenes faltan por despachar?',
 ];
 
 const CATEGORY_LABELS: Record<string, string> = {
@@ -17,7 +17,7 @@ const CATEGORY_LABELS: Record<string, string> = {
 
 interface AssistantPanelProps {
   defaultProjectName?: string;
-  onNavigate?: (path: string, section: 'planning' | 'decisions') => void;
+  onNavigate?: (path: string, section: 'planning' | 'decisions' | 'control') => void;
 }
 
 const BOLD_TOKEN_RE = /(\*\*[^*]+\*\*)/g;
@@ -50,7 +50,20 @@ export function AssistantPanel({ defaultProjectName, onNavigate }: AssistantPane
   );
   const [answer, setAnswer] = useState<string | null>(null);
   const [citations, setCitations] = useState<
-    Array<{ label: string; path: string; section: 'planning' | 'decisions'; detail: string }>
+    Array<{
+      label: string;
+      path: string;
+      section: 'planning' | 'decisions' | 'control';
+      detail: string;
+    }>
+  >([]);
+  const [vectorMatches, setVectorMatches] = useState<
+    Array<{
+      sourceType: string;
+      title: string;
+      similarity: number;
+      excerpt: string;
+    }>
   >([]);
   const [asking, setAsking] = useState(false);
   const [askError, setAskError] = useState<string | null>(null);
@@ -79,10 +92,12 @@ export function AssistantPanel({ defaultProjectName, onNavigate }: AssistantPane
     setAskError(null);
     setAnswer(null);
     setCitations([]);
+    setVectorMatches([]);
     try {
       const res = await api.aiAsk(q);
       setAnswer(res.answer);
       setCitations(res.citations || []);
+      setVectorMatches(res.vectorMatches || []);
     } catch (err) {
       setAskError(err instanceof Error ? err.message : 'No pudimos obtener respuesta.');
     } finally {
@@ -206,6 +221,29 @@ export function AssistantPanel({ defaultProjectName, onNavigate }: AssistantPane
                         </div>
                         <ArrowUpRight className="w-3.5 h-3.5 text-[#1C3D8C] shrink-0" />
                       </button>
+                    ))}
+                  </div>
+                </div>
+              )}
+              {vectorMatches.length > 0 && (
+                <div className="space-y-1.5 pt-1">
+                  <div className="text-[11px] font-semibold uppercase tracking-wide text-[#157347]">
+                    Memoria Vectorial consultada (pgvector RAG)
+                  </div>
+                  <div className="space-y-1.5">
+                    {vectorMatches.map((m, idx) => (
+                      <div
+                        key={idx}
+                        className="px-3 py-2 rounded-[6px] bg-white border border-[#E2E0D8] text-[12px]"
+                      >
+                        <div className="flex items-center justify-between gap-2">
+                          <span className="font-medium text-[#132347] truncate">{m.title}</span>
+                          <span className="text-[11px] font-numeric text-[#157347] shrink-0">
+                            {(m.similarity * 100).toFixed(0)}% · {m.sourceType}
+                          </span>
+                        </div>
+                        <p className="text-[11.5px] text-[#4B525E] line-clamp-2 mt-0.5">{m.excerpt}</p>
+                      </div>
                     ))}
                   </div>
                 </div>

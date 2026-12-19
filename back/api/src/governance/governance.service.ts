@@ -1,7 +1,8 @@
 import { createHash } from 'crypto';
-import { Injectable } from '@nestjs/common';
+import { Injectable, Optional } from '@nestjs/common';
 import type { Prisma, ScopedTransaction } from '@destraba/database';
 import { PrismaService } from '../prisma/prisma.service';
+import { VectorStoreService } from '../vector/vector-store.service';
 
 export interface AppendAuditInput {
   tenantId: string;
@@ -15,7 +16,10 @@ export interface AppendAuditInput {
 
 @Injectable()
 export class GovernanceService {
-  constructor(private readonly prisma: PrismaService) {}
+  constructor(
+    private readonly prisma: PrismaService,
+    @Optional() private readonly vectorStore?: VectorStoreService,
+  ) {}
 
   async appendAuditEntry(
     tx: Prisma.TransactionClient | ScopedTransaction,
@@ -59,7 +63,7 @@ export class GovernanceService {
     });
     const entryHash = createHash('sha256').update(canonical).digest('hex');
 
-    return tx.auditLog.create({
+    const created = await tx.auditLog.create({
       data: {
         tenantId: input.tenantId,
         projectId: input.projectId ?? null,
@@ -73,5 +77,19 @@ export class GovernanceService {
         createdAt,
       },
     });
+
+    if (this.vectorStore && input.action !== 'AI_ASK') {
+      this.vectorStore.indexSafe({
+        tenantId: created.tenantId,
+        projectId: created.projectId,
+        sourceType: 'AUDIT_LOG',
+        sourceId: created.id,
+        title: `Bitácora ${created.folio || created.action} (${created.actorEmail || 'sistema'})`,
+        content: `[${created.createdAt.toISOString()}] Folio ${created.folio || 'N/A'}, acción ${created.action} por ${created.actorEmail || 'sistema'}. Detalle: ${payload ? JSON.stringify(payload).slice(0, 800) : ''}`,
+        metadata: { action: created.action, folio: created.folio },
+      });
+    }
+
+    return created;
   }
 }

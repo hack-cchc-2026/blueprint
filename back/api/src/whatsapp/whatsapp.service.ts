@@ -33,6 +33,7 @@ import {
 } from '@destraba/shared';
 import { EventChannel, type Prisma } from '@destraba/database';
 import { AiService } from '../ai/ai.service';
+import { VectorStoreService } from '../vector/vector-store.service';
 import { TransportModes } from '../omnichannel/transport-mode';
 import { RoleSimulatorService } from '../omnichannel/role-simulator.service';
 import { NotificationDispatcherService } from '../omnichannel/notification-dispatcher.service';
@@ -105,6 +106,7 @@ export class WhatsappService implements OnModuleInit, OnModuleDestroy {
     @Optional()
     @Inject(forwardRef(() => AutomationsService))
     private readonly automationsService?: AutomationsService,
+    @Optional() private readonly vectorStore?: VectorStoreService,
   ) {}
 
   private async evaluateOperationalSignal(params: {
@@ -527,6 +529,20 @@ export class WhatsappService implements OnModuleInit, OnModuleDestroy {
         capturedAt: new Date(msg.timestampIso),
       },
     });
+
+    if (this.vectorStore) {
+      this.vectorStore.indexSafe({
+        tenantId,
+        projectId,
+        sourceType: 'WHATSAPP',
+        sourceId: savedEvent.id,
+        title: `WhatsApp · ${resolvedSenderName}`,
+        content: `[${msg.timestampIso}] ${resolvedSenderName} (${channel}): ${rawText}${
+          Object.keys(extracted).length > 0 ? `\nAnálisis/adjunto: ${JSON.stringify(extracted).slice(0, 600)}` : ''
+        }`,
+        metadata: { channel, isHseCritical: isHse, senderRef },
+      });
+    }
 
     if (digits && projectId && !msg.isGroup) {
       await this.automationsService

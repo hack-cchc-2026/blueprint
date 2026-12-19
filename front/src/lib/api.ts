@@ -500,8 +500,14 @@ export const api = {
       citations?: Array<{
         label: string;
         path: string;
-        section: 'planning' | 'decisions';
+        section: 'planning' | 'decisions' | 'control';
         detail: string;
+      }>;
+      vectorMatches?: Array<{
+        sourceType: string;
+        title: string;
+        similarity: number;
+        excerpt: string;
       }>;
     }>('/ai/ask', {
       method: 'POST',
@@ -599,18 +605,52 @@ export const api = {
     ),
   listLookaheadTemplates: () =>
     request<LookaheadChecklistTemplate[]>('/planning/lookahead/templates'),
-  listLookaheadPlans: (projectId?: string) =>
-    request<LookaheadPlanRecord[]>(
-      `/planning/lookahead/plans${projectId ? `?projectId=${encodeURIComponent(projectId)}` : ''}`,
+  getLookaheadSampleCsv: (startDate?: string) =>
+    request<{ filename: string; csv: string }>(
+      `/planning/lookahead/sample-csv${startDate ? `?startDate=${encodeURIComponent(startDate)}` : ''}`,
     ),
-  createBathroomDemoPlan: (projectId: string) =>
+  getLookaheadDirectory: (projectId: string) =>
+    request<LookaheadDirectoryResponse>(
+      `/planning/lookahead/directory?projectId=${encodeURIComponent(projectId)}`,
+    ),
+  listLookaheadPlans: (projectId?: string, buildingId?: string) => {
+    const qs = new URLSearchParams();
+    if (projectId) qs.set('projectId', projectId);
+    if (buildingId) qs.set('buildingId', buildingId);
+    const suffix = qs.toString() ? `?${qs.toString()}` : '';
+    return request<LookaheadPlanRecord[]>(`/planning/lookahead/plans${suffix}`);
+  },
+  getLookaheadPlan: (planId: string) =>
+    request<LookaheadPlanRecord>(`/planning/lookahead/plans/${encodeURIComponent(planId)}`),
+  getLookaheadControlSummary: (params: {
+    projectId: string;
+    buildingId?: string;
+    planId?: string;
+  }) => {
+    const qs = new URLSearchParams({ projectId: params.projectId });
+    if (params.buildingId) qs.set('buildingId', params.buildingId);
+    if (params.planId) qs.set('planId', params.planId);
+    return request<LookaheadControlSummary>(`/planning/lookahead/control?${qs.toString()}`);
+  },
+  createBathroomDemoPlan: (
+    projectId: string,
+    options?: { buildingId?: string; startDate?: string; endDate?: string; title?: string },
+  ) =>
     request<LookaheadPlanRecord>('/planning/lookahead/demo-bathroom', {
       method: 'POST',
-      body: JSON.stringify({ projectId }),
+      body: JSON.stringify({ projectId, ...options }),
     }),
-  uploadLookaheadPlan: async (projectId: string, file: File) => {
+  uploadLookaheadPlan: async (
+    projectId: string,
+    file: File,
+    options?: { buildingId?: string; startDate?: string; endDate?: string; title?: string },
+  ) => {
     const form = new FormData();
     form.append('projectId', projectId);
+    if (options?.buildingId) form.append('buildingId', options.buildingId);
+    if (options?.startDate) form.append('startDate', options.startDate);
+    if (options?.endDate) form.append('endDate', options.endDate);
+    if (options?.title) form.append('title', options.title);
     form.append('file', file);
     const { res, signal } = await fetchAuthorized('/planning/lookahead/upload', {
       method: 'POST',
@@ -631,6 +671,19 @@ export const api = {
     void signal;
     return (await res.json()) as LookaheadPlanRecord;
   },
+  activateLookaheadPlan: (planId: string) =>
+    request<{ plan: LookaheadPlanRecord; launchedCount: number }>(
+      `/planning/lookahead/plans/${encodeURIComponent(planId)}/activate`,
+      { method: 'POST' },
+    ),
+  triggerLookaheadWeeklyCheckin: (planId: string, weekNumber?: number) =>
+    request<{ plan: LookaheadPlanRecord; messageSent: string; targetName: string }>(
+      `/planning/lookahead/plans/${encodeURIComponent(planId)}/weekly-checkin`,
+      {
+        method: 'POST',
+        body: JSON.stringify({ weekNumber }),
+      },
+    ),
   updateLookaheadTaskMode: (
     planId: string,
     taskId: string,
@@ -641,6 +694,112 @@ export const api = {
       {
         method: 'PATCH',
         body: JSON.stringify({ executionMode }),
+      },
+    ),
+  updateLookaheadTaskCompletion: (
+    planId: string,
+    taskId: string,
+    body: {
+      completionStatus: LookaheadTaskCompletionStatus;
+      delayReason?: string;
+      moveToNextWeek?: boolean;
+    },
+  ) =>
+    request<LookaheadPlanRecord>(
+      `/planning/lookahead/plans/${encodeURIComponent(planId)}/tasks/${encodeURIComponent(taskId)}/completion`,
+      {
+        method: 'PATCH',
+        body: JSON.stringify(body),
+      },
+    ),
+  createLookaheadTaskAutomation: (
+    planId: string,
+    taskId: string,
+    body: {
+      constraintId?: string;
+      name?: string;
+      objectivePrompt?: string;
+      channels?: LookaheadTaskAutomationChannel[];
+      targetType?: 'ROLE' | 'CONTACT';
+      targetRole?: string;
+      targetContactId?: string;
+      targetName?: string;
+      targetRoleLabel?: string;
+      targetPhone?: string;
+      targetEmail?: string;
+      expectedFields?: string[];
+      executionOwner?: LookaheadTaskAutomationOwner;
+      generateWithAi?: boolean;
+    },
+  ) =>
+    request<LookaheadPlanRecord>(
+      `/planning/lookahead/plans/${encodeURIComponent(planId)}/tasks/${encodeURIComponent(taskId)}/automations`,
+      {
+        method: 'POST',
+        body: JSON.stringify(body),
+      },
+    ),
+  updateLookaheadTaskAutomation: (
+    planId: string,
+    taskId: string,
+    autoId: string,
+    body: {
+      name?: string;
+      description?: string;
+      enabled?: boolean;
+      executionOwner?: LookaheadTaskAutomationOwner;
+      channels?: LookaheadTaskAutomationChannel[];
+      targetType?: 'ROLE' | 'CONTACT';
+      targetRole?: string;
+      targetContactId?: string;
+      targetName?: string;
+      targetRoleLabel?: string;
+      targetPhone?: string;
+      targetEmail?: string;
+      objectivePrompt?: string;
+      expectedFields?: string[];
+      schedulePolicy?: LookaheadTaskAutomationSchedule;
+    },
+  ) =>
+    request<LookaheadPlanRecord>(
+      `/planning/lookahead/plans/${encodeURIComponent(planId)}/tasks/${encodeURIComponent(taskId)}/automations/${encodeURIComponent(autoId)}`,
+      {
+        method: 'PATCH',
+        body: JSON.stringify(body),
+      },
+    ),
+  runLookaheadTaskAutomation: (planId: string, taskId: string, autoId: string) =>
+    request<LookaheadPlanRecord>(
+      `/planning/lookahead/plans/${encodeURIComponent(planId)}/tasks/${encodeURIComponent(taskId)}/automations/${encodeURIComponent(autoId)}/run`,
+      { method: 'POST' },
+    ),
+  advanceLookaheadTaskAutomation: (
+    planId: string,
+    taskId: string,
+    autoId: string,
+    body: {
+      action: 'SIMULATE_CONTACT_REPLY' | 'NO_ANSWER_NEXT_CHANNEL';
+      replyText?: string;
+    },
+  ) =>
+    request<LookaheadPlanRecord>(
+      `/planning/lookahead/plans/${encodeURIComponent(planId)}/tasks/${encodeURIComponent(taskId)}/automations/${encodeURIComponent(autoId)}/advance`,
+      {
+        method: 'POST',
+        body: JSON.stringify(body),
+      },
+    ),
+  resolveLookaheadConstraint: (
+    planId: string,
+    taskId: string,
+    constraintId: string,
+    released = true,
+  ) =>
+    request<LookaheadPlanRecord>(
+      `/planning/lookahead/plans/${encodeURIComponent(planId)}/tasks/${encodeURIComponent(taskId)}/constraints/${encodeURIComponent(constraintId)}/resolve`,
+      {
+        method: 'POST',
+        body: JSON.stringify({ released }),
       },
     ),
   suggestLookaheadConstraints: (planId: string, taskId: string) =>
@@ -659,6 +818,8 @@ export const api = {
       requiredQty?: number;
       unit?: string;
       saveToTemplate?: boolean;
+      createAutomation?: boolean;
+      generateAutomationWithAi?: boolean;
     },
   ) =>
     request<LookaheadPlanRecord>(
@@ -845,7 +1006,258 @@ export const api = {
       method: 'POST',
       body: JSON.stringify(payload),
     }),
+
+  // ---- Vector Knowledge Base (pgvector RAG) ----
+  vectorStats: (projectId?: string) => {
+    const qs = projectId ? `?projectId=${encodeURIComponent(projectId)}` : '';
+    return request<VectorStatsResponse>(`/vector/stats${qs}`);
+  },
+  vectorDocuments: (params?: { projectId?: string; sourceType?: string; limit?: number }) => {
+    const qs = new URLSearchParams();
+    if (params?.projectId) qs.set('projectId', params.projectId);
+    if (params?.sourceType) qs.set('sourceType', params.sourceType);
+    if (params?.limit) qs.set('limit', String(params.limit));
+    const suffix = qs.toString() ? `?${qs.toString()}` : '';
+    return request<VectorDocumentItem[]>(`/vector/documents${suffix}`);
+  },
+  vectorSearch: (
+    query: string,
+    opts?: { projectId?: string; sourceTypes?: string[]; limit?: number },
+  ) =>
+    request<VectorSearchHitItem[]>('/vector/search', {
+      method: 'POST',
+      body: JSON.stringify({ query, ...opts }),
+    }),
+  vectorSync: (projectId?: string) =>
+    request<VectorSyncResponse>('/vector/sync', {
+      method: 'POST',
+      body: JSON.stringify({ projectId }),
+    }),
+
+  // ---- Internal Backoffice Onboarding SaaS ----
+  backofficeListTenants: (backofficeKey?: string) =>
+    backofficeRequest<{ actorMode: 'BACKOFFICE_KEY' | 'TENANT_ADMIN'; tenants: BackofficeTenantSummary[] }>(
+      '/backoffice/tenants',
+      { method: 'GET' },
+      backofficeKey,
+    ),
+  backofficeTestErp: (erpConfig: BackofficeErpConfig, backofficeKey?: string) =>
+    backofficeRequest<{
+      ok: boolean;
+      itemsCount: number;
+      ordersCount: number;
+      sampleItems: Array<{ sku: string; name: string; availableQty: number }>;
+      error?: string;
+    }>(
+      '/backoffice/erp/test',
+      { method: 'POST', body: JSON.stringify(erpConfig) },
+      backofficeKey,
+    ),
+  backofficeOnboardCompany: (
+    payload: BackofficeOnboardingPayload,
+    ganttFile?: File | null,
+    backofficeKey?: string,
+  ) => {
+    const form = new FormData();
+    form.append('payload', JSON.stringify(payload));
+    if (ganttFile) form.append('ganttFile', ganttFile);
+    return backofficeRequest<BackofficeOnboardingResult>(
+      '/backoffice/onboarding',
+      { method: 'POST', body: form },
+      backofficeKey,
+    );
+  },
+  backofficeConfigureProjectErp: (
+    tenantId: string,
+    projectId: string,
+    erpConfig: BackofficeErpConfig | null,
+    backofficeKey?: string,
+  ) =>
+    backofficeRequest<{ ok: boolean; erpProvider: string | null; vectorSync: VectorSyncResponse }>(
+      `/backoffice/tenants/${encodeURIComponent(tenantId)}/projects/${encodeURIComponent(projectId)}/erp`,
+      { method: 'PUT', body: JSON.stringify({ erpConfig }) },
+      backofficeKey,
+    ),
+  backofficeUploadProjectGantt: (
+    tenantId: string,
+    projectId: string,
+    file: File,
+    backofficeKey?: string,
+  ) => {
+    const form = new FormData();
+    form.append('file', file);
+    return backofficeRequest<{
+      ok: boolean;
+      tasksCount: number;
+      versionNumber: number;
+      vectorSync: VectorSyncResponse;
+    }>(
+      `/backoffice/tenants/${encodeURIComponent(tenantId)}/projects/${encodeURIComponent(projectId)}/gantt`,
+      { method: 'POST', body: form },
+      backofficeKey,
+    );
+  },
+  backofficeSyncVector: (tenantId: string, projectId?: string, backofficeKey?: string) =>
+    backofficeRequest<VectorSyncResponse>(
+      `/backoffice/tenants/${encodeURIComponent(tenantId)}/vector/sync`,
+      { method: 'POST', body: JSON.stringify({ projectId }) },
+      backofficeKey,
+    ),
 };
+
+async function backofficeRequest<T>(
+  path: string,
+  init: RequestInit,
+  backofficeKey?: string,
+): Promise<T> {
+  const headers = new Headers(init.headers);
+  if (!(init.body instanceof FormData) && !headers.has('Content-Type')) {
+    headers.set('Content-Type', 'application/json');
+  }
+  if (backofficeKey?.trim()) {
+    headers.set('x-backoffice-key', backofficeKey.trim());
+  } else {
+    const token = getAccessToken();
+    if (token) headers.set('Authorization', `Bearer ${token}`);
+  }
+  const res = await fetch(`${API_BASE}${path}`, { ...init, headers });
+  if (!res.ok) {
+    const text = await res.text().catch(() => '');
+    let msg = `Error ${res.status}`;
+    try {
+      const parsed = JSON.parse(text) as { message?: string | string[] };
+      if (Array.isArray(parsed.message)) msg = parsed.message.join('. ');
+      else if (parsed.message) msg = parsed.message;
+    } catch {
+      if (text) msg = text;
+    }
+    throw new ApiError(msg, res.status);
+  }
+  return (await res.json()) as T;
+}
+
+export interface VectorStatsResponse {
+  totalDocuments: number;
+  bySourceType: Record<string, number>;
+  embeddingModel: string;
+  openAiConfigured: boolean;
+  engine: string;
+  lastIndexedAt: string | null;
+}
+
+export interface VectorDocumentItem {
+  id: string;
+  projectId: string | null;
+  sourceType: string;
+  sourceId: string;
+  title: string;
+  content: string;
+  metadata: Record<string, unknown> | null;
+  embeddingModel: string;
+  updatedAt: string;
+}
+
+export interface VectorSearchHitItem {
+  id: string;
+  tenantId: string;
+  projectId: string | null;
+  sourceType: string;
+  sourceId: string;
+  title: string;
+  content: string;
+  metadata: Record<string, unknown> | null;
+  similarity: number;
+  updatedAt: string;
+}
+
+export interface VectorSyncResponse {
+  tenantId: string;
+  indexed: number;
+  bySourceType: Record<string, number>;
+  embeddingModel: string;
+  durationMs: number;
+}
+
+export interface BackofficeErpConfig {
+  provider: 'defontana' | 'cordillera';
+  displayName?: string;
+  baseUrl: string;
+  client: string;
+  user: string;
+  password: string;
+  companyId: string;
+  businessCenterId: string;
+  storageId: string;
+  includeUnits?: boolean;
+}
+
+export interface BackofficeOnboardingPayload {
+  companyName: string;
+  companySlug?: string;
+  rut?: string;
+  corporateFixedHrMonthlyClp: number;
+  adminFullName: string;
+  adminEmail: string;
+  adminPhone?: string;
+  adminPassword: string;
+  projectCode: string;
+  projectName: string;
+  projectLocation?: string;
+  siteFixedDailyClp: number;
+  workingDays: string[];
+  workingStart: string;
+  workingEnd: string;
+  buildings: Array<{ code: string; name: string; floors: number }>;
+  contacts: Array<{
+    name: string;
+    company?: string;
+    contactType: 'SUPPLIER' | 'SUBCONTRACTOR' | 'INSPECTOR' | 'INTERNAL' | 'OTHER';
+    specialty?: string;
+    phone?: string;
+    email?: string;
+    preferredChannel: 'CALL' | 'WHATSAPP' | 'EMAIL';
+  }>;
+  erpConfig?: BackofficeErpConfig | null;
+}
+
+export interface BackofficeOnboardingResult {
+  tenant: { id: string; slug: string; name: string };
+  adminUser: { id: string; email: string; fullName: string };
+  project: { id: string; code: string; name: string };
+  buildingsCount: number;
+  ganttTasksCount: number;
+  contactsCount: number;
+  erpConnected: boolean;
+  vectorSync: VectorSyncResponse;
+}
+
+export interface BackofficeTenantSummary {
+  id: string;
+  slug: string;
+  name: string;
+  rut: string | null;
+  corporateFixedHrMonthlyClp: number;
+  createdAt: string;
+  counts: {
+    users: number;
+    projects: number;
+    externalContacts: number;
+    vectorDocuments: number;
+  };
+  projects: Array<{
+    id: string;
+    code: string;
+    name: string;
+    location: string | null;
+    siteFixedDailyClp: number;
+    erpProvider: string | null;
+    erpDisplayName: string | null;
+    erpBaseUrl: string | null;
+    buildingsCount: number;
+    ganttTasksCount: number;
+    lookaheadPlansCount: number;
+  }>;
+}
 
 export interface LiveHseEvent {
   id: string;
@@ -1343,16 +1755,64 @@ export interface LookaheadErpSnapshot {
   summary: string;
 }
 
+export type LookaheadTaskAutomationChannel = 'WHATSAPP' | 'CALL' | 'EMAIL';
+
+export type LookaheadTaskAutomationOwner = 'AGENT' | 'FIELD_CHIEF_REMINDER';
+
+export type LookaheadTaskAutomationSchedule =
+  | 'ON_PLAN_ACTIVATE'
+  | 'DAILY_FOLLOWUP'
+  | 'WEEKLY_THU_FRI_CHECKIN';
+
+export type LookaheadTaskAutomationStatus =
+  | 'DRAFT'
+  | 'READY'
+  | 'IN_PROGRESS'
+  | 'WAITING_REPLY'
+  | 'ACHIEVED'
+  | 'ESCALATED'
+  | 'SKIPPED';
+
+export type LookaheadTaskCompletionStatus = 'PENDING' | 'COMPLETED' | 'DELAYED';
+
+export type LookaheadPlanStatus = 'DRAFT' | 'ACTIVE' | 'COMPLETED';
+
 export interface LookaheadAutomationLog {
   id: string;
-  action: LookaheadUnblockAction;
-  channel: 'ERP' | 'WHATSAPP' | 'CALL' | 'MANUAL';
+  action: LookaheadUnblockAction | string;
+  channel: 'ERP' | 'WHATSAPP' | 'CALL' | 'EMAIL' | 'MANUAL';
   targetName: string;
   targetPhone?: string;
   status: 'OK' | 'FALLBACK' | 'ERROR';
   detail: string;
   replyText?: string;
   timestamp: string;
+}
+
+export interface LookaheadTaskAutomation {
+  id: string;
+  constraintId?: string;
+  origin: 'TEMPLATE' | 'AI_GENERATED' | 'MANUAL';
+  name: string;
+  description: string;
+  enabled: boolean;
+  executionOwner: LookaheadTaskAutomationOwner;
+  channels: LookaheadTaskAutomationChannel[];
+  targetType: 'ROLE' | 'CONTACT';
+  targetRole?: string;
+  targetContactId?: string;
+  targetName: string;
+  targetRoleLabel: string;
+  targetPhone?: string;
+  targetEmail?: string;
+  objectivePrompt: string;
+  expectedFields: string[];
+  schedulePolicy: LookaheadTaskAutomationSchedule;
+  status: LookaheadTaskAutomationStatus;
+  linkedMissionId?: string;
+  lastOutcome?: string;
+  lastReplyText?: string;
+  updatedAt: string;
 }
 
 export interface LookaheadConstraintItem {
@@ -1367,6 +1827,9 @@ export interface LookaheadConstraintItem {
   materialQuery?: string;
   requiredQty?: number;
   unit?: string;
+  riskDays: number;
+  riskClp: number;
+  automationId?: string;
   recommendedAction: LookaheadUnblockAction;
   erp?: LookaheadErpSnapshot;
   automationLogs: LookaheadAutomationLog[];
@@ -1376,17 +1839,24 @@ export interface LookaheadConstraintItem {
 export interface LookaheadTask {
   id: string;
   wbsCode: string;
-  weekNumber: 1 | 2 | 3;
+  weekNumber: number;
+  calendarWeekNumber: number;
   name: string;
   zone: string;
   plannedStart: string;
   plannedEnd: string;
   executionMode: LookaheadExecutionMode;
+  completionStatus: LookaheadTaskCompletionStatus;
+  completedAt?: string;
+  delayReason?: string;
+  riskDays: number;
+  riskClp: number;
   subcontractorName?: string;
   subcontractorPhone?: string;
   templateKey?: string;
   templateMatched: boolean;
   constraints: LookaheadConstraintItem[];
+  automations: LookaheadTaskAutomation[];
 }
 
 export interface LookaheadErpProjectSummary {
@@ -1406,13 +1876,143 @@ export interface LookaheadPlanRecord {
   projectId: string;
   projectName: string;
   projectCode: string;
+  buildingId: string | null;
+  buildingName: string | null;
   title: string;
   sourceFilename: string;
+  startDate: string;
+  endDate: string;
+  startWeekNumber: number;
+  endWeekNumber: number;
   horizonWeeks: number;
+  status: LookaheadPlanStatus;
   uploadedBy: string;
   uploadedAt: string;
   erpSummary: LookaheadErpProjectSummary;
   tasks: LookaheadTask[];
+}
+
+export interface LookaheadDirectoryResponse {
+  roles: Array<{
+    role: string;
+    roleLabel: string;
+    userId?: string;
+    userName: string;
+    phone?: string;
+    email?: string;
+  }>;
+  contacts: Array<{
+    id: string;
+    name: string;
+    company: string | null;
+    contactType: string;
+    roleLabel: string;
+    phone: string | null;
+    email: string | null;
+    preferredChannel: LookaheadTaskAutomationChannel;
+  }>;
+}
+
+export interface LookaheadControlRestrictionRow {
+  planId: string;
+  planTitle: string;
+  taskId: string;
+  taskWbs: string;
+  taskName: string;
+  weekNumber: number;
+  calendarWeekNumber: number;
+  executionMode: LookaheadExecutionMode;
+  constraint: LookaheadConstraintItem;
+  automation?: LookaheadTaskAutomation;
+  mission?: {
+    id: string;
+    status: string;
+    currentChannel: string;
+    targetName: string;
+    targetRoleOrType: string;
+    outcomeSummary: string | null;
+    updatedAt: string;
+    attempts: Array<{
+      id: string;
+      channel: string;
+      recipient: string;
+      outboundPayload: string;
+      status: string;
+      responseSummary: string | null;
+      createdAt: string;
+    }>;
+  };
+}
+
+export interface LookaheadControlSummary {
+  projectId: string;
+  projectName: string;
+  buildingId: string | null;
+  buildingName: string | null;
+  siteFixedDailyClp: number;
+  activePlan: LookaheadPlanRecord | null;
+  plansHistory: Array<{
+    id: string;
+    title: string;
+    status: LookaheadPlanStatus;
+    startDate: string;
+    endDate: string;
+    startWeekNumber: number;
+    endWeekNumber: number;
+    horizonWeeks: number;
+    uploadedAt: string;
+    tasksCount: number;
+  }>;
+  openRestrictions: {
+    agentManaged: LookaheadControlRestrictionRow[];
+    humanManaged: LookaheadControlRestrictionRow[];
+    unassigned: LookaheadControlRestrictionRow[];
+    releasedCount: number;
+    totalCount: number;
+  };
+  financialImpact: {
+    siteFixedDailyClp: number;
+    preventiveRiskDays: number;
+    preventiveRiskClp: number;
+    actualDelayDays: number;
+    actualDelayClp: number;
+    protectedClp: number;
+    delayedTasksCount: number;
+    blockedRestrictionsCount: number;
+    cpmDecisions: Array<{
+      id: string;
+      folio: string;
+      wbsCode: string;
+      title: string;
+      costClp: string;
+      recoverDays: number;
+      projectedBenefitClp: string;
+      status: string;
+      createdAt: string;
+    }>;
+  };
+  weeklyProgress: Array<{
+    weekNumber: number;
+    calendarWeekNumber: number;
+    calendarWeekLabel: string;
+    startDate: string;
+    endDate: string;
+    plannedTasks: number;
+    completedTasks: number;
+    delayedTasks: number;
+    pendingTasks: number;
+    restrictionsTotal: number;
+    restrictionsReleased: number;
+  }>;
+  weeklyCheckins: Array<{
+    missionId: string;
+    title: string;
+    targetName: string;
+    channel: string;
+    status: string;
+    outcomeSummary: string | null;
+    createdAt: string;
+  }>;
 }
 
 export interface LookaheadChecklistTemplate {

@@ -8,18 +8,23 @@ import {
   useNavigate,
 } from 'react-router';
 import {
+  Activity,
   Warehouse,
   BookUser,
   Building2,
   ChartGantt,
-  TriangleAlert,
+  ChevronDown,
+  ChevronRight,
+  Database,
   MessageSquare,
   PhoneCall,
   Users,
   Search,
+  Settings2,
   LogOut,
   ShieldAlert,
   Workflow,
+  Wrench,
   X,
 } from 'lucide-react';
 import {
@@ -62,6 +67,18 @@ const loadLookaheadPlanningPanel = () =>
   import('./planning/LookaheadPlanningPanel').then((m) => ({
     default: m.LookaheadPlanningPanel,
   }));
+const loadControlFollowupPanel = () =>
+  import('./planning/ControlFollowupPanel').then((m) => ({
+    default: m.ControlFollowupPanel,
+  }));
+const loadVectorMemoryPanel = () =>
+  import('./components/VectorMemoryPanel').then((m) => ({
+    default: m.VectorMemoryPanel,
+  }));
+const loadBackofficeOnboardingPage = () =>
+  import('./components/BackofficeOnboardingPage').then((m) => ({
+    default: m.BackofficeOnboardingPage,
+  }));
 
 const LoginPage = lazy(loadLoginPage);
 const ProjectsPanel = lazy(loadProjectsPanel);
@@ -74,47 +91,64 @@ const ContactsPanel = lazy(loadContactsPanel);
 const AutomationsPanel = lazy(loadAutomationsPanel);
 const RealPlanningView = lazy(loadRealPlanningView);
 const LookaheadPlanningPanel = lazy(loadLookaheadPlanningPanel);
+const ControlFollowupPanel = lazy(loadControlFollowupPanel);
+const VectorMemoryPanel = lazy(loadVectorMemoryPanel);
+const BackofficeOnboardingPage = lazy(loadBackofficeOnboardingPage);
 
 export type NavTab =
+  | 'planning'
+  | 'control'
+  | 'assistant'
   | 'projects'
   | 'erp'
-  | 'planning'
   | 'decisions'
   | 'automations'
   | 'contacts'
   | 'whatsapp'
   | 'calls'
   | 'users'
-  | 'assistant';
+  | 'vector';
 
 interface NavItemConfig {
   id: NavTab;
   to: string;
   label: string;
   icon: typeof Building2;
+  group: 'primary' | 'config';
   preload: () => Promise<unknown>;
 }
 
 const NAV_ITEMS: NavItemConfig[] = [
-  { id: 'projects', to: '/', label: 'Obras y Edificios', icon: Building2, preload: loadProjectsPanel },
-  { id: 'erp', to: '/erp', label: 'Abastecimiento ERP', icon: Warehouse, preload: loadErpPanel },
-  { id: 'planning', to: '/portafolio', label: 'Planificación', icon: ChartGantt, preload: loadLookaheadPlanningPanel },
-  { id: 'decisions', to: '/trabas', label: 'Trabas y Decisiones', icon: TriangleAlert, preload: loadRealPlanningView },
-  { id: 'automations', to: '/automatizaciones', label: 'Automatizaciones', icon: Workflow, preload: loadAutomationsPanel },
-  { id: 'contacts', to: '/contactos', label: 'Contactos', icon: BookUser, preload: loadContactsPanel },
-  { id: 'whatsapp', to: '/whatsapp', label: 'WhatsApp', icon: MessageSquare, preload: loadWhatsappWebPanel },
-  { id: 'calls', to: '/llamadas', label: 'Llamadas', icon: PhoneCall, preload: loadCallsInboxPanel },
-  { id: 'users', to: '/equipo', label: 'Equipo y permisos', icon: Users, preload: loadUsersPanel },
-  { id: 'assistant', to: '/consultas', label: 'Consultas rápidas', icon: Search, preload: loadAssistantPanel },
+  { id: 'planning', to: '/planificacion', label: 'Planificación', icon: ChartGantt, group: 'primary', preload: loadLookaheadPlanningPanel },
+  { id: 'control', to: '/seguimiento', label: 'Seguimiento y Control', icon: Activity, group: 'primary', preload: loadControlFollowupPanel },
+  { id: 'assistant', to: '/consultas', label: 'Consultas rápidas', icon: Search, group: 'primary', preload: loadAssistantPanel },
+  { id: 'projects', to: '/', label: 'Obras y Edificios', icon: Building2, group: 'config', preload: loadProjectsPanel },
+  { id: 'erp', to: '/erp', label: 'Abastecimiento ERP', icon: Warehouse, group: 'config', preload: loadErpPanel },
+  { id: 'automations', to: '/automatizaciones', label: 'Automatizaciones', icon: Workflow, group: 'config', preload: loadAutomationsPanel },
+  { id: 'contacts', to: '/contactos', label: 'Contactos', icon: BookUser, group: 'config', preload: loadContactsPanel },
+  { id: 'whatsapp', to: '/whatsapp', label: 'WhatsApp', icon: MessageSquare, group: 'config', preload: loadWhatsappWebPanel },
+  { id: 'calls', to: '/llamadas', label: 'Llamadas', icon: PhoneCall, group: 'config', preload: loadCallsInboxPanel },
+  { id: 'users', to: '/equipo', label: 'Equipo y permisos', icon: Users, group: 'config', preload: loadUsersPanel },
+  { id: 'vector', to: '/memoria-vectorial', label: 'Memoria Vectorial', icon: Database, group: 'config', preload: loadVectorMemoryPanel },
 ];
 
+const PRIMARY_NAV_ITEMS = NAV_ITEMS.filter((i) => i.group === 'primary');
+const CONFIG_NAV_ITEMS = NAV_ITEMS.filter((i) => i.group === 'config');
+
 // js-index-maps: O(1) lookup for header title and section -> path mapping
-const NAV_LABEL_BY_ID = new Map<NavTab, string>(NAV_ITEMS.map((item) => [item.id, item.label]));
-const NAV_PATH_BY_ID = new Map<NavTab, string>(NAV_ITEMS.map((item) => [item.id, item.to]));
+const NAV_LABEL_BY_ID = new Map<NavTab, string>([
+  ...NAV_ITEMS.map((item): [NavTab, string] => [item.id, item.label]),
+  ['decisions', 'Carta Gantt CPM y Decisiones'],
+]);
+const NAV_PATH_BY_ID = new Map<NavTab, string>([
+  ...NAV_ITEMS.map((item): [NavTab, string] => [item.id, item.to]),
+  ['decisions', '/trabas'],
+]);
 
 // js-hoist-regexp: module-level regexes for route classification
-const DECISIONS_ROUTE_RE = /^\/(trabas|obras\/[^/]+\/decisiones)(\/|$)/;
-const PLANNING_ROUTE_RE = /^\/(portafolio|obras)(\/|$)/;
+const DECISIONS_ROUTE_RE = /^\/(trabas|obras\/[^/]+(\/decisiones\/[^/]+)?)(\/|$)/;
+const PLANNING_ROUTE_RE = /^\/(planificacion|portafolio)(\/|$)/;
+const CONTROL_ROUTE_RE = /^\/seguimiento(\/|$)/;
 const DEV_TEST_ROUTE_RE = /^\/dev-test(\/|$)/;
 
 // rendering-hoist-jsx: static loading fallbacks hoisted out of render
@@ -132,15 +166,18 @@ const PANEL_LOADING_FALLBACK = (
 
 function resolveActiveTab(pathname: string): NavTab {
   if (pathname === '/erp') return 'erp';
-  if (DECISIONS_ROUTE_RE.test(pathname)) return 'decisions';
+  if (CONTROL_ROUTE_RE.test(pathname)) return 'control';
   if (PLANNING_ROUTE_RE.test(pathname)) return 'planning';
+  if (DECISIONS_ROUTE_RE.test(pathname)) return 'decisions';
+  if (pathname === '/' || pathname.startsWith('/obras-config')) return 'projects';
   if (pathname.startsWith('/automatizaciones')) return 'automations';
   if (pathname.startsWith('/contactos')) return 'contacts';
   if (pathname.startsWith('/whatsapp')) return 'whatsapp';
   if (pathname.startsWith('/llamadas')) return 'calls';
   if (pathname.startsWith('/equipo')) return 'users';
+  if (pathname.startsWith('/memoria-vectorial')) return 'vector';
   if (pathname.startsWith('/consultas')) return 'assistant';
-  return 'projects';
+  return 'planning';
 }
 
 export function App() {
@@ -160,6 +197,14 @@ export function App() {
 
   const path = location.pathname;
   const activeTab = resolveActiveTab(path);
+  const isConfigRoute = CONFIG_NAV_ITEMS.some((i) => i.id === activeTab) || activeTab === 'decisions';
+  const [configExpanded, setConfigExpanded] = useState(false);
+
+  useEffect(() => {
+    if (isConfigRoute) {
+      setConfigExpanded(true);
+    }
+  }, [isConfigRoute]);
   const userId = user?.id ?? null;
   const previousTab = useRef(activeTab);
   const workspaceVersion = useRef(0);
@@ -304,6 +349,17 @@ export function App() {
     return AUTH_LOADING_FALLBACK;
   }
 
+  if (path.startsWith('/backoffice/onboarding')) {
+    return (
+      <Suspense fallback={AUTH_LOADING_FALLBACK}>
+        <BackofficeOnboardingPage
+          currentUser={user}
+          onRefreshWorkspace={user ? () => loadWorkspaceData(false) : undefined}
+        />
+      </Suspense>
+    );
+  }
+
   if (!user) {
     return (
       <Suspense fallback={AUTH_LOADING_FALLBACK}>
@@ -331,7 +387,25 @@ export function App() {
     workspace === 'loading' ? (
       <p role="status">Cargando planificación…</p>
     ) : workspace === 'ready' ? (
-      <LookaheadPlanningPanel projects={projects} />
+      <LookaheadPlanningPanel
+        projects={projects}
+        onOpenControl={({ projectId, buildingId, planId }) => {
+          const qs = new URLSearchParams({ projectId, planId });
+          if (buildingId) qs.set('buildingId', buildingId);
+          routerNavigate(`/seguimiento?${qs.toString()}`);
+        }}
+      />
+    ) : null;
+  const controlRouteElement =
+    workspace === 'loading' ? (
+      <p role="status">Cargando seguimiento y control…</p>
+    ) : workspace === 'ready' ? (
+      <ControlFollowupPanel
+        projects={projects}
+        onOpenPlan={(planId) => routerNavigate(`/planificacion?planId=${encodeURIComponent(planId)}`)}
+        onOpenCopilot={() => routerNavigate('/consultas')}
+        onOpenCpmSimulator={(projectId) => routerNavigate(`/obras/${encodeURIComponent(projectId)}`)}
+      />
     ) : null;
   const planningRouteElement =
     workspace === 'loading' ? (
@@ -362,30 +436,91 @@ export function App() {
           </div>
         </div>
 
-        <nav className="grid grid-cols-2 gap-1 px-2 py-2 lg:block lg:flex-1 lg:px-3 lg:py-4 lg:space-y-1">
-          {NAV_ITEMS.map((item) => {
-            if (item.id === 'erp' && !erpProjects.length) return null;
-            const Icon = item.icon;
-            const active = activeTab === item.id;
-            return (
-              <NavLink
-                key={item.id}
-                to={item.to}
-                end={item.to === '/'}
-                onMouseEnter={() => void item.preload()}
-                onFocus={() => void item.preload()}
-                aria-current={active ? 'page' : undefined}
-                className={`w-full min-h-10 px-1.5 lg:px-3 rounded-[6px] flex items-center gap-1.5 lg:gap-2.5 text-[13px] lg:text-[14px] font-medium transition-colors ${
-                  active
-                    ? 'bg-[#24407D] text-white'
-                    : 'text-[#9FB0CE] hover:bg-[#1C3263] hover:text-white'
-                }`}
-              >
-                <Icon className="w-4 h-4 shrink-0" strokeWidth={1.75} />
-                <span>{item.label}</span>
-              </NavLink>
-            );
-          })}
+        <nav className="px-2 py-2 lg:flex-1 lg:px-3 lg:py-4 lg:overflow-y-auto space-y-3">
+          <div className="space-y-1">
+            <div className="hidden lg:block px-3 pb-1 text-[10.5px] font-semibold uppercase tracking-wider text-[#9FB0CE]">
+              Operación de Obra
+            </div>
+            <div className="grid grid-cols-3 gap-1 lg:block lg:space-y-1">
+              {PRIMARY_NAV_ITEMS.map((item) => {
+                const Icon = item.icon;
+                const active = activeTab === item.id;
+                return (
+                  <NavLink
+                    key={item.id}
+                    to={item.to}
+                    onMouseEnter={() => void item.preload()}
+                    onFocus={() => void item.preload()}
+                    aria-current={active ? 'page' : undefined}
+                    className={`w-full min-h-10 px-2 lg:px-3 rounded-[6px] flex items-center gap-1.5 lg:gap-2.5 text-[12.5px] lg:text-[14px] font-medium transition-colors ${
+                      active
+                        ? 'bg-[#24407D] text-white'
+                        : 'text-[#C8D5EC] hover:bg-[#1C3263] hover:text-white'
+                    }`}
+                  >
+                    <Icon className="w-4 h-4 shrink-0" strokeWidth={1.75} />
+                    <span className="truncate">{item.label}</span>
+                  </NavLink>
+                );
+              })}
+            </div>
+          </div>
+
+          <div className="pt-2 border-t border-[#24407D]">
+            <button
+              type="button"
+              onClick={() => setConfigExpanded((v) => !v)}
+              aria-expanded={configExpanded}
+              className="w-full px-3 py-1.5 rounded-[6px] text-[11.5px] font-semibold uppercase tracking-wider text-[#9FB0CE] hover:text-white hover:bg-[#1C3263] flex items-center justify-between transition-colors"
+            >
+              <span className="inline-flex items-center gap-1.5">
+                <Settings2 className="w-3.5 h-3.5" />
+                <span>Configuración y Canales</span>
+              </span>
+              {configExpanded ? (
+                <ChevronDown className="w-3.5 h-3.5" />
+              ) : (
+                <ChevronRight className="w-3.5 h-3.5" />
+              )}
+            </button>
+
+            {configExpanded ? (
+              <div className="mt-1 grid grid-cols-2 gap-1 lg:block lg:space-y-1">
+                {CONFIG_NAV_ITEMS.map((item) => {
+                  if (item.id === 'erp' && !erpProjects.length) return null;
+                  const Icon = item.icon;
+                  const active = activeTab === item.id;
+                  return (
+                    <NavLink
+                      key={item.id}
+                      to={item.to}
+                      onMouseEnter={() => void item.preload()}
+                      onFocus={() => void item.preload()}
+                      aria-current={active ? 'page' : undefined}
+                      className={`w-full min-h-9 px-2 lg:px-3 rounded-[6px] flex items-center gap-1.5 lg:gap-2.5 text-[12.5px] lg:text-[13.5px] font-medium transition-colors ${
+                        active
+                          ? 'bg-[#24407D] text-white'
+                          : 'text-[#9FB0CE] hover:bg-[#1C3263] hover:text-white'
+                      }`}
+                    >
+                      <Icon className="w-4 h-4 shrink-0" strokeWidth={1.75} />
+                      <span className="truncate">{item.label}</span>
+                    </NavLink>
+                  );
+                })}
+                {user.tenantRole === 'TENANT_ADMIN' ? (
+                  <NavLink
+                    to="/backoffice/onboarding"
+                    onMouseEnter={() => void loadBackofficeOnboardingPage()}
+                    className="w-full min-h-9 px-2 lg:px-3 rounded-[6px] flex items-center gap-1.5 lg:gap-2.5 text-[12px] lg:text-[12.5px] font-medium text-[#7C93BC] hover:bg-[#1C3263] hover:text-white transition-colors"
+                  >
+                    <Wrench className="w-3.5 h-3.5 shrink-0" strokeWidth={1.75} />
+                    <span className="truncate">Backoffice Onboarding</span>
+                  </NavLink>
+                ) : null}
+              </div>
+            ) : null}
+          </div>
         </nav>
 
         <div className="absolute top-2 right-1 lg:static lg:p-4 lg:border-t border-[#24407D]">
@@ -482,11 +617,11 @@ export function App() {
                   type="button"
                   onClick={() => {
                     setLiveToast(null);
-                    routerNavigate('/automatizaciones');
+                    routerNavigate('/seguimiento');
                   }}
                   className="underline text-[#93C5FD]"
                 >
-                  Ver en Automatizaciones
+                  Ver en Seguimiento y Control
                 </button>
               ) : (
                 <button
@@ -531,8 +666,16 @@ export function App() {
                   <ProjectsPanel user={user} projects={projects} onRefresh={loadWorkspaceData} />
                 }
               />
-              <Route path="/erp" element={<ErpPanel projects={erpProjects} />} />
+              <Route path="/planificacion" element={lookaheadRouteElement} />
               <Route path="/portafolio" element={lookaheadRouteElement} />
+              <Route path="/seguimiento" element={controlRouteElement} />
+              <Route
+                path="/obras-config"
+                element={
+                  <ProjectsPanel user={user} projects={projects} onRefresh={loadWorkspaceData} />
+                }
+              />
+              <Route path="/erp" element={<ErpPanel projects={erpProjects} />} />
               <Route path="/trabas" element={planningRouteElement} />
               <Route path="/obras/:projectId" element={planningRouteElement} />
               <Route
@@ -569,6 +712,18 @@ export function App() {
                     users={users}
                     projects={projects}
                     onRefresh={loadWorkspaceData}
+                  />
+                }
+              />
+              <Route
+                path="/memoria-vectorial"
+                element={
+                  <VectorMemoryPanel
+                    projects={projects}
+                    canSync={
+                      user.tenantRole === 'TENANT_ADMIN' ||
+                      user.tenantRole === 'OPERATIONS_MANAGER'
+                    }
                   />
                 }
               />

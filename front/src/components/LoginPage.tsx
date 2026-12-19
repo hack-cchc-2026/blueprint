@@ -1,5 +1,6 @@
 import { useEffect, useState } from 'react';
-import { Building2, ShieldCheck } from 'lucide-react';
+import { Link } from 'react-router';
+import { Building2, ShieldCheck, Wrench } from 'lucide-react';
 import { api, setTokens, type AuthUser } from '../lib/api';
 
 interface LoginPageProps {
@@ -25,35 +26,29 @@ const DEMO_ACCOUNTS = [
 ];
 
 export function LoginPage({ onSuccess }: LoginPageProps) {
-  const [mode, setMode] = useState<'login' | 'register'>('login');
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
   const [demo, setDemo] = useState<boolean>();
+
   useEffect(() => {
     let active = true;
-    api.health().then(info => {
-      if (!active) return;
-      if (info.demo) {
-        setEmail(DEMO_ACCOUNTS[0].email);
-        setPassword('Destraba2026!');
-      }
-      setDemo(!!info.demo);
-    }).catch(() => { if (active) setDemo(false); });
-    return () => { active = false; };
+    api
+      .health()
+      .then((info) => {
+        if (!active) return;
+        if (info.demo) {
+          setEmail(DEMO_ACCOUNTS[0].email);
+          setPassword('Destraba2026!');
+        }
+        setDemo(!!info.demo);
+      })
+      .catch(() => {
+        if (active) setDemo(false);
+      });
+    return () => {
+      active = false;
+    };
   }, []);
-
-  // Registro nueva constructora
-  const [companyName, setCompanyName] = useState('');
-  const [customSlug, setCustomSlug] = useState<string | null>(null);
-  const companySlug = customSlug ?? companyName
-    .normalize('NFD')
-    .replace(/[\u0300-\u036f]/g, '')
-    .toLowerCase()
-    .replace(/[^a-z0-9]+/g, '-')
-    .slice(0, 40)
-    .replace(/^-|-$/g, '');
-  const [fullName, setFullName] = useState('');
-  const [initialProjectName, setInitialProjectName] = useState('');
 
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -63,22 +58,9 @@ export function LoginPage({ onSuccess }: LoginPageProps) {
     setError(null);
     setLoading(true);
     try {
-      if (mode === 'login') {
-        const res = await api.login(email, password);
-        setTokens(res.accessToken, res.refreshToken);
-        onSuccess(res.user);
-      } else {
-        const res = await api.registerTenant({
-          companyName,
-          companySlug: companySlug.trim().toLowerCase(),
-          fullName,
-          email,
-          password,
-          initialProjectName: initialProjectName || undefined,
-        });
-        setTokens(res.accessToken, res.refreshToken);
-        onSuccess(res.user);
-      }
+      const res = await api.login(email, password);
+      setTokens(res.accessToken, res.refreshToken);
+      onSuccess(res.user);
     } catch (err) {
       setError(err instanceof Error ? err.message : 'No pudimos iniciar sesión.');
     } finally {
@@ -105,108 +87,25 @@ export function LoginPage({ onSuccess }: LoginPageProps) {
         </div>
 
         <div className="bg-white border border-[#E2E0D8] rounded-[8px] p-6">
-          <div className="flex border-b border-[#E2E0D8] mb-5">
-            <button
-              type="button"
-              onClick={() => {
-                setMode('login');
-                setError(null);
-              }}
-              className={`flex-1 pb-2.5 text-[14px] font-medium border-b-2 transition-colors ${
-                mode === 'login'
-                  ? 'border-[#1C3D8C] text-[#1C3D8C]'
-                  : 'border-transparent text-[#4B525E] hover:text-[#17191C]'
-              }`}
-            >
-              Ingresar
-            </button>
-            <button
-              type="button"
-              onClick={() => {
-                setMode('register');
-                setEmail('');
-                setPassword('');
-                setError(null);
-              }}
-              className={`flex-1 pb-2.5 text-[14px] font-medium border-b-2 transition-colors ${
-                mode === 'register'
-                  ? 'border-[#1C3D8C] text-[#1C3D8C]'
-                  : 'border-transparent text-[#4B525E] hover:text-[#17191C]'
-              }`}
-            >
-              Crear constructora
-            </button>
+          <div className="mb-5 pb-3 border-b border-[#E2E0D8]">
+            <h2 className="text-[16px] font-semibold text-[#17191C]">
+              Ingresar a tu constructora
+            </h2>
+            <p className="text-[12.5px] text-[#4B525E] mt-0.5">
+              Usa las credenciales habilitadas por el equipo de implementación de Destraba.
+            </p>
           </div>
 
           {error && (
-            <div role="alert" className="mb-4 px-3.5 py-2.5 rounded-[6px] bg-[#FEF3F2] border border-[#FECDCA] text-[#B42318] text-[13px]">
+            <div
+              role="alert"
+              className="mb-4 px-3.5 py-2.5 rounded-[6px] bg-[#FEF3F2] border border-[#FECDCA] text-[#B42318] text-[13px]"
+            >
               {error}
             </div>
           )}
 
           <form onSubmit={handleSubmit} className="space-y-4">
-            {mode === 'register' && (
-              <>
-                <div>
-                  <label className="block text-[13px] font-medium text-[#17191C] mb-1">
-                    Nombre de la constructora
-                  </label>
-                  <input
-                    type="text"
-                    required
-                    value={companyName}
-                    onChange={(e) => setCompanyName(e.target.value)}
-                    placeholder="Ej. Constructora Pacífico SpA"
-                    className="w-full h-10 px-3 rounded-[6px] border border-[#C8C5BA] bg-white text-[15px]"
-                  />
-                </div>
-
-                <div>
-                  <label className="block text-[13px] font-medium text-[#17191C] mb-1">
-                    Identificador corto
-                  </label>
-                  <input
-                    type="text"
-                    required
-                    value={companySlug}
-                    onChange={(e) => setCustomSlug(e.target.value)}
-                    placeholder="ej. pacifico"
-                    className="w-full h-10 px-3 rounded-[6px] border border-[#C8C5BA] bg-white text-[15px] font-numeric"
-                  />
-                  <p className="text-[11px] text-[#6B7280] mt-1">
-                    Código interno único de tu empresa (solo minúsculas, números y guiones).
-                  </p>
-                </div>
-
-                <div>
-                  <label className="block text-[13px] font-medium text-[#17191C] mb-1">
-                    Tu nombre completo
-                  </label>
-                  <input
-                    type="text"
-                    required
-                    value={fullName}
-                    onChange={(e) => setFullName(e.target.value)}
-                    placeholder="Ej. Ana Morales"
-                    className="w-full h-10 px-3 rounded-[6px] border border-[#C8C5BA] bg-white text-[15px]"
-                  />
-                </div>
-
-                <div>
-                  <label className="block text-[13px] font-medium text-[#17191C] mb-1">
-                    Primera obra (opcional)
-                  </label>
-                  <input
-                    type="text"
-                    value={initialProjectName}
-                    onChange={(e) => setInitialProjectName(e.target.value)}
-                    placeholder="Ej. Edificio Costanera"
-                    className="w-full h-10 px-3 rounded-[6px] border border-[#C8C5BA] bg-white text-[15px]"
-                  />
-                </div>
-              </>
-            )}
-
             <div>
               <label className="block text-[13px] font-medium text-[#17191C] mb-1">
                 Correo electrónico
@@ -228,10 +127,10 @@ export function LoginPage({ onSuccess }: LoginPageProps) {
               <input
                 type="password"
                 required
-                minLength={mode === 'register' ? 8 : 6}
+                minLength={6}
                 value={password}
                 onChange={(e) => setPassword(e.target.value)}
-                placeholder="Mínimo 8 caracteres"
+                placeholder="Tu contraseña"
                 className="w-full h-10 px-3 rounded-[6px] border border-[#C8C5BA] bg-white text-[15px]"
               />
             </div>
@@ -241,15 +140,11 @@ export function LoginPage({ onSuccess }: LoginPageProps) {
               disabled={loading}
               className="w-full h-10 rounded-[6px] bg-[#1C3D8C] hover:bg-[#153070] text-white font-medium text-[15px] transition-colors disabled:opacity-60"
             >
-              {loading
-                ? 'Validando...'
-                : mode === 'login'
-                  ? 'Entrar a mi constructora'
-                  : 'Crear constructora y entrar'}
+              {loading ? 'Validando...' : 'Entrar a mi constructora'}
             </button>
           </form>
 
-          {demo && mode === 'login' && (
+          {demo && (
             <div className="mt-6 pt-5 border-t border-[#E2E0D8]">
               <div className="flex items-center gap-1.5 text-[12px] font-medium text-[#4B525E] mb-2.5">
                 <ShieldCheck className="w-4 h-4 text-[#1C3D8C]" strokeWidth={1.75} />
@@ -276,6 +171,16 @@ export function LoginPage({ onSuccess }: LoginPageProps) {
               </div>
             </div>
           )}
+        </div>
+
+        <div className="mt-5 text-center">
+          <Link
+            to="/backoffice/onboarding"
+            className="inline-flex items-center gap-1.5 text-[12px] text-[#6B7280] hover:text-[#132347] transition-colors"
+          >
+            <Wrench className="w-3.5 h-3.5" strokeWidth={1.75} />
+            <span>Backoffice interno · Onboarding SaaS</span>
+          </Link>
         </div>
       </div>
     </div>
