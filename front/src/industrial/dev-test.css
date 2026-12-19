@@ -1,0 +1,304 @@
+/* Standalone test console. Keep the workspace tokens without reserving its rail or dock. */
+.industrial.dx-dev {
+  --dx-dock: 0px;
+  display: flex;
+  flex-direction: column;
+}
+.dx-dev .dx-header {
+  margin: 0;
+  padding-inline: var(--dx-gutter);
+}
+.dx-dev main {
+  margin: 0 auto;
+  width: 100%;
+  max-width: 1290px;
+  padding: var(--dx-gap) var(--dx-gutter) calc(32px + env(safe-area-inset-bottom));
+}
+.dx-dev main,
+.dx-dev-stack,
+.dx-dev-columns,
+.dx-dev-panel,
+.dx-dev-form {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: var(--dx-gap);
+  align-content: start;
+}
+.dx-dev
+  :is(.dx-back, .dx-refresh, .dx-channels button, .dx-transport button, .dx-transport > span, h2, code) {
+  display: inline-flex;
+  gap: 7px;
+  align-items: center;
+}
+.dx-dev svg {
+  flex: none;
+}
+.dx-dev :is(.dx-back, .dx-refresh, .dx-channels button, .dx-transport button) {
+  min-height: 44px;
+  font-size: 13px;
+  font-weight: 650;
+  border-radius: 7px;
+  padding: 0 12px;
+  justify-content: center;
+}
+.dx-back {
+  margin-left: auto;
+  background: white;
+  border: 1px solid var(--dx-line);
+  flex-shrink: 0;
+}
+.dx-dev :is(.dx-back, .dx-refresh, .dx-channels button, .dx-transport button):enabled:hover {
+  background-color: #e1ecf3;
+}
+.dx-dev-banner {
+  overflow: hidden;
+}
+.dx-dev-banner .dx-blueprint {
+  padding: var(--dx-pad);
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 8px;
+  border-bottom: 1px solid #c0d3e0;
+}
+.dx-dev-banner code {
+  font-size: 12px;
+  color: #3f6077;
+  font-weight: 600;
+}
+.dx-dev-banner .dx-title {
+  margin: 3px 0 4px;
+  white-space: nowrap;
+}
+.dx-dev-banner p {
+  font-size: 13px;
+  color: var(--dx-muted);
+}
+.dx-dev-banner .dx-signal {
+  flex: 0 1 340px;
+  width: 100%;
+  min-width: 0;
+  max-width: 42%;
+  max-height: 100px;
+}
+.dx-transports {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  padding: 10px;
+}
+.dx-transport {
+  display: grid;
+  grid-template-rows: auto 1fr;
+  gap: 6px;
+  min-width: 0;
+  padding-right: 9px;
+}
+.dx-transport + .dx-transport {
+  padding: 0 0 0 9px;
+  border-left: 1px solid var(--dx-line);
+}
+.dx-transport > span {
+  font-size: 12px;
+  font-weight: 650;
+  color: var(--dx-muted);
+}
+.dx-transport button {
+  background: var(--dx-soft);
+  border: 1px solid var(--dx-line);
+  justify-content: space-between;
+}
+.dx-transport button[data-mode='real'] {
+  background: #fff6ed;
+  border-color: #efc29c;
+  color: #903c00;
+}
+.dx-transport button[data-mode='sim'] {
+  background: #edf5fa;
+  border-color: #bdd4e3;
+  color: #225777;
+}
+.dx-transport button:disabled {
+  opacity: 1;
+}
+.dx-dev .dx-transport button {
+  padding: 5px 8px;
+  line-height: 1.2;
+  text-align: left;
+  justify-content: space-between;
+}
+.dx-channels {
+  display: flex;
+  gap: 5px;
+}
+.dx-channels button {
+  border: 1px solid transparent;
+  color: var(--dx-muted);
+  line-height: 1.2;
+}
+.dx-channels button[aria-pressed='true'] {
+  background: white;
+  color: var(--dx-ink);
+  border-color: #becdd7;
+  box-shadow: inset 0 -3px var(--dx-accent);
+}
+.dx-dev-panel {
+  padding: var(--dx-pad);
+  gap: 14px;
+  min-width: 0;
+}
+.dx-panel-heading {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  min-height: 55px;
+  padding: 9px var(--dx-pad);
+  margin: calc(-1 * var(--dx-pad)) calc(-1 * var(--dx-pad)) 0;
+  border-bottom: 1px solid var(--dx-line);
+}
+.dx-panel-heading h2 svg {
+  color: #405e71;
+}
+.dx-panel-heading p {
+  margin: 3px 0;
+}
+.dx-dev .dx-refresh {
+  padding: 0 5px;
+  color: #2b516c;
+  flex: none;
+}
+.dx-dev .dx-dev-panel :is(select, input, textarea) {
+  min-height: 44px;
+  max-width: 100%;
+  padding: 9px 11px;
+  border: 1px solid #b9cbd7;
+  color: var(--dx-ink);
+  border-radius: 7px;
+  font-size: 16px;
+  background: white;
+}
+.dx-dev-panel :is(form label, [role='status']) {
+  font-size: 13px;
+}
+.dx-dev-panel :is(.dx-action, button[type='submit']) {
+  min-height: 44px;
+}
+.dx-voice-status [role='status'] {
+  line-height: 1.5;
+}
+.dx-dev .dx-voice-status .rounded-full,
+.dx-dev .dx-call .rounded-full {
+  border-radius: 5px;
+}
+.dx-dev [role='alert'] {
+  font-size: 13px;
+  color: #922917;
+  background: #fff3ef;
+  padding: 10px;
+  border: 1px solid #f3c5b6;
+  border-radius: 7px;
+}
+.dx-dev .dx-call {
+  background: var(--dx-soft);
+  border: 1px solid var(--dx-line);
+  padding: 10px;
+  border-radius: 7px;
+}
+.dx-call summary {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+  font-size: 13px;
+  min-height: 44px;
+}
+.dx-call summary::-webkit-details-marker {
+  display: none;
+}
+.dx-call summary > div:first-of-type {
+  flex: 1 1 190px;
+}
+.dx-call summary > div:last-child {
+  margin-left: auto;
+}
+.dx-call[open] summary > svg {
+  transform: rotate(90deg);
+}
+.dx-dev-messages {
+  max-height: 560px;
+  overflow: auto;
+}
+.dx-dev-messages > div {
+  padding: 14px 0;
+  border-bottom: 1px solid var(--dx-line);
+}
+.dx-dev-messages > div:first-child {
+  padding-top: 0;
+}
+.dx-dev-messages > div:last-child {
+  border: none;
+}
+.dx-dev-messages .font-numeric {
+  font-size: 11px;
+}
+@media (max-width: 560px) {
+  .dx-dev :is(.dx-channels button, .dx-back, .dx-transport button, .dx-refresh) {
+    font-size: 12px;
+    padding-inline: 7px;
+    gap: 4px;
+  }
+  .dx-channels button {
+    flex: 1 0 0;
+  }
+  .dx-dev .dx-dev-form .dx-action {
+    width: 100%;
+  }
+  .dx-dev .dx-history h2 {
+    font-size: 20px;
+  }
+}
+@media (min-width: 761px) {
+  .dx-dev main {
+    padding-top: 24px;
+  }
+  .dx-dev-banner {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) minmax(355px, 37%);
+  }
+  .dx-dev-banner .dx-blueprint {
+    border-bottom: none;
+    border-right: 1px solid #c0d3e0;
+    padding: 20px;
+  }
+  .dx-transports {
+    padding: 16px;
+    align-items: center;
+  }
+  .dx-dev .dx-transport button {
+    font-size: 12px;
+  }
+  .dx-dev .dx-dev-panel :is(select, input, textarea) {
+    font-size: 14px;
+  }
+  .dx-dev-panel {
+    padding: 20px;
+    --dx-pad: 20px;
+  }
+}
+@media (min-width: 900px) {
+  .dx-dev-columns {
+    grid-template-columns: minmax(0, 1.65fr) minmax(330px, 1fr);
+  }
+  .dx-wa-columns {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+  .dx-dev .dx-transport button {
+    font-size: 13px;
+  }
+  .dx-dev-banner .dx-signal {
+    max-width: 53%;
+  }
+  .dx-dev .dx-dev-form > .dx-action {
+    justify-self: start;
+  }
+}

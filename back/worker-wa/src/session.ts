@@ -199,7 +199,7 @@ export class WhatsappSession {
     if (!sent?.id?._serialized || sent.ack === MessageAck.ACK_ERROR) {
       throw new Error('WhatsApp no confirmó el envío.');
     }
-    console.log(`[worker-wa] Enviado a ${chatId}${job.media ? ` (${job.media.kind})` : ''}`);
+    return { delivered: [MessageAck.ACK_DEVICE, MessageAck.ACK_READ, MessageAck.ACK_PLAYED].includes(sent.ack) };
   }
 
   async stop() {

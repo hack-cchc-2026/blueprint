@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import {
   AlertTriangle,
-  Bot,
+  Paperclip,
   CalendarDays,
   Check,
   CheckCircle2,
@@ -131,7 +131,7 @@ function WeeklyProject({ projects, projectId, selectProject, decisionProjects, o
         className="bg-white border border-[#E2E0D8] rounded-[8px] px-4 py-3 flex flex-wrap items-center gap-3"
       >
         <div className="flex items-center gap-2 text-[13px] font-semibold text-[#132347] mr-1">
-          <Bot className="w-4 h-4 text-[#1C3D8C]" />
+          <CalendarDays className="w-4 h-4 text-[#1C3D8C]" />
           <span>Plan semanal</span>
         </div>
 
@@ -140,7 +140,7 @@ function WeeklyProject({ projects, projectId, selectProject, decisionProjects, o
           value={projectId}
           disabled={busy}
           onChange={(e) => selectProject(e.target.value)}
-          className="h-9 px-2.5 rounded-[6px] border border-[#D4D2C9] bg-white text-[13px] min-w-0 max-w-full"
+          className="min-h-11 px-2.5 rounded-[6px] border border-[#D4D2C9] bg-white text-[13px] min-w-0 max-w-full"
         >
           {projects.map((p) => (
             <option key={p.id} value={p.id}>
@@ -149,21 +149,34 @@ function WeeklyProject({ projects, projectId, selectProject, decisionProjects, o
           ))}
         </select>
 
-        <input
-          ref={fileInputRef}
-          type="file"
-          disabled={busy}
-          accept=".xlsx,.xls,.csv"
-          required
-          aria-label="Archivo de planificación semanal"
-          onChange={(e) => setFile(e.target.files?.[0] || null)}
-          className="h-9 flex-1 min-w-[200px] px-2 py-1 rounded-[6px] border border-[#D4D2C9] bg-[#FAF9F6] text-[12.5px]"
-        />
+        <div className="flex min-w-0 flex-1 basis-[224px] items-center gap-1">
+          <label className="relative flex items-center gap-2 min-w-0 flex-1 min-h-11 rounded-md border border-dashed border-slate-400 px-3 text-sm focus-within:outline-2 focus-within:outline-sky-700">
+            <Paperclip size={16} className="shrink-0" />
+            <span className="truncate">{file?.name ?? 'Adjuntar Excel o CSV'}</span>
+            <input
+              ref={fileInputRef}
+              type="file"
+              disabled={busy}
+              accept=".xlsx,.xls,.csv"
+              required
+              aria-label="Archivo de planificación semanal"
+              onChange={(e) => setFile(e.target.files?.[0] || null)}
+              className="absolute inset-0 w-full h-full opacity-0 cursor-pointer"
+            />
+          </label>
+          {file && <button type="button" className="dx-icon" aria-label="Quitar archivo" disabled={busy}
+            onClick={() => {
+              setFile(null);
+              if (fileInputRef.current) fileInputRef.current.value = '';
+            }}>
+            <X size={17} />
+          </button>}
+        </div>
 
         <button
           type="submit"
           disabled={busy || !file}
-          className="h-9 px-4 rounded-[6px] bg-[#132347] hover:bg-[#1C3263] disabled:opacity-50 text-white text-[13px] font-medium inline-flex items-center gap-1.5 transition-colors"
+          className="min-h-11 px-4 rounded-[6px] bg-[#132347] hover:bg-[#1C3263] disabled:opacity-50 text-white text-[13px] font-medium inline-flex items-center gap-1.5 transition-colors"
         >
           <Upload className="w-3.5 h-3.5" />
           <span>{uploading ? 'Procesando…' : 'Subir plan'}</span>
@@ -361,7 +374,7 @@ function WeeklyProject({ projects, projectId, selectProject, decisionProjects, o
                               type="button"
                               disabled={busy}
                               onClick={() => void handleDecision(alert.id, 'dismiss')}
-                              className="h-9 px-3 rounded-[6px] border border-[#D4D2C9] hover:bg-[#F3F4F6] text-[#4B525E] text-[12.5px] font-medium inline-flex items-center gap-1"
+                              className="min-h-11 px-3 rounded-[6px] border border-[#D4D2C9] hover:bg-[#F3F4F6] text-[#4B525E] text-[12.5px] font-medium inline-flex items-center gap-1"
                             >
                               <X className="w-3.5 h-3.5" />
                               <span>Descartar</span>
@@ -370,7 +383,7 @@ function WeeklyProject({ projects, projectId, selectProject, decisionProjects, o
                               type="button"
                               disabled={busy}
                               onClick={() => void handleDecision(alert.id, 'approve')}
-                              className="h-9 px-3.5 rounded-[6px] bg-[#132347] hover:bg-[#1C3263] text-white text-[12.5px] font-medium inline-flex items-center gap-1.5"
+                              className="min-h-11 px-3.5 rounded-[6px] bg-[#132347] hover:bg-[#1C3263] text-white text-[12.5px] font-medium inline-flex items-center gap-1.5"
                             >
                               <Check className="w-3.5 h-3.5" />
                               <span>Autorizar despacho</span>
@@ -388,12 +401,22 @@ function WeeklyProject({ projects, projectId, selectProject, decisionProjects, o
                         {visibleActions.map((act) => {
                           const isCall =
                             act.action === 'call_warehouse' || act.action === 'call_manager';
+                          const state = act.deliveryState;
+                          const failed = act.status === 'error' || state === 'FAILED';
+                          const badge = failed ? 'Error' : state === 'SIMULATED' ? 'Simulación'
+                            : state === 'UNKNOWN' ? 'Sin confirmar' : state === 'PENDING' ? 'En cola'
+                            : state === 'DELIVERED' ? 'Entregado' : state === 'SENT' ? 'Enviado'
+                            : isCall ? (act.summary ? 'Completada' : 'Iniciada')
+                            : act.replyText ? 'Respondido' : 'Sin confirmar';
+                          const tone = failed ? 'bg-red-50 border-red-200 text-red-800'
+                            : state === 'DELIVERED' ? 'bg-green-50 border-green-200 text-green-800'
+                            : 'bg-slate-50 border-slate-200 text-slate-800';
                           return isCall ? (
                             <div
                               key={act.id}
-                              className="bg-[#F8FAFC] border border-[#E2E8F0] rounded-[6px] px-3 py-2 space-y-1"
+                              className={tone + " border min-w-0 rounded-[6px] px-3 py-2 space-y-1"}
                             >
-                              <div className="flex items-center justify-between gap-2">
+                              <div className="flex flex-wrap items-center justify-between gap-2">
                                 <span className="font-semibold text-[#132347] inline-flex items-center gap-1.5">
                                   <PhoneCall className="w-3.5 h-3.5 text-[#1C3D8C] shrink-0" />
                                   Llamada · {act.targetName}
@@ -403,8 +426,8 @@ function WeeklyProject({ projects, projectId, selectProject, decisionProjects, o
                                     </span>
                                   )}
                                 </span>
-                                <span className="text-[11px] text-[#157347] font-medium whitespace-nowrap">
-                                  {act.status === 'ok' ? (act.summary ? 'Completada' : 'Iniciada') : 'Error'}
+                                <span className="text-[11px] font-semibold whitespace-nowrap">
+                                  {badge}
                                 </span>
                               </div>
                               <p className="text-[#374151] line-clamp-2">
@@ -431,18 +454,18 @@ function WeeklyProject({ projects, projectId, selectProject, decisionProjects, o
                           ) : (
                             <div
                               key={act.id}
-                              className="bg-[#F0FDF4] border border-[#BBF7D0] rounded-[6px] px-3 py-2 space-y-1"
+                              className={tone + " border min-w-0 rounded-[6px] px-3 py-2 space-y-1"}
                             >
-                              <div className="flex items-center justify-between gap-2">
-                                <span className="font-semibold text-[#166534] inline-flex items-center gap-1.5">
+                              <div className="flex flex-wrap items-center justify-between gap-2">
+                                <span className="font-semibold inline-flex items-center gap-1.5">
                                   <MessageSquare className="w-3.5 h-3.5 shrink-0" />
                                   WhatsApp · {act.targetName}
                                 </span>
-                                <span className="text-[11px] text-[#157347] font-medium whitespace-nowrap">
-                                  {act.status === 'ok' ? (act.replyText ? 'Respondido' : 'En cola') : 'Error'}
+                                <span className="text-[11px] font-semibold whitespace-nowrap">
+                                  {badge}
                                 </span>
                               </div>
-                              <p className="text-[#14532D] line-clamp-2">
+                              <p className="line-clamp-2">
                                 {act.replyText ? `“${act.replyText}”` : act.detail}
                               </p>
                             </div>

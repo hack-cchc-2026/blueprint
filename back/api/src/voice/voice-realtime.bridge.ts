@@ -1,24 +1,14 @@
 import type { IncomingMessage } from 'http';
 import type { INestApplication } from '@nestjs/common';
 import WebSocket, { WebSocketServer } from 'ws';
+import { z } from 'zod';
+import { trialDurationSeconds, trialObjective } from '@destraba/shared';
 import { VoiceService, type VoiceCallContext } from './voice.service';
-
-const LOG_EVENT_TYPES = new Set([
-  'error',
-  'response.content.done',
-  'rate_limits.updated',
-  'response.done',
-  'input_audio_buffer.committed',
-  'input_audio_buffer.speech_stopped',
-  'input_audio_buffer.speech_started',
-  'session.created',
-  'session.updated',
-  'response.function_call_arguments.done',
-]);
 
 const END_CALL_TOOL = {
   type: 'function',
   name: 'end_call',
+  strict: true,
   description:
     'Finaliza y corta la llamada telefónica cuando el interlocutor se despide (por ejemplo: chao, adiós, hasta luego, eso sería todo, listo gracias) o pide terminar la llamada.',
   parameters: {
@@ -34,19 +24,48 @@ const END_CALL_TOOL = {
           'Resumen breve en español de lo conversado, acuerdos, avances o bloqueos reportados.',
       },
     },
+    additionalProperties: false,
     required: ['reason', 'summary'],
   },
 };
+
+const endCallArgs = z.object({ reason: z.string().trim().min(1), summary: z.string().trim().min(1) });
+
+const trialClosingRule =
+  'Solo cierra si la persona se despide claramente o pide cortar. El silencio, confirmar que escucha, decir «listo» o dar las gracias por sí solos no son una despedida.';
+
+// A sound check or an acknowledgement alone must never end the demo.
+const acknowledgements = new Set([
+  'sí', 'si', 'ok', 'ya', 'listo', 'gracias', 'muchas', 'perfecto', 'dale', 'bien',
+  'te', 'se', 'oye', 'oigo', 'escucho', 'escucha', 'fuerte', 'y', 'claro', 'hola',
+]);
+
+function isAcknowledgement(reply: string) {
+  const words = reply.toLowerCase().match(/\p{L}+/gu) ?? [];
+  return words.every(word => acknowledgements.has(word));
+}
 
 function buildSystemInstructions(ctx?: VoiceCallContext): string {
   const base = [
     'Eres el asistente de voz de Destraba, una plataforma chilena de gestión de obras y destrabe de proyectos de construcción.',
     'Habla siempre en español natural de Chile, con tono profesional, claro, cordial y conciso (respuestas breves de 1 o 2 frases, ideales para teléfono).',
     'Ayuda a recopilar estado de avance, bloqueos, permisos o coordinaciones en obra.',
-    'REGLA IMPORTANTE DE CIERRE: Cuando la persona se despida (por ejemplo diga "chao", "adiós", "muchas gracias", "eso sería todo", "listo") o indique que terminó: confirma brevemente lo conversado, despídete de forma corta y cordial, y SIEMPRE llama a la herramienta end_call para cortar la llamada.',
+    'Cuando la persona se despida o pida terminar, delega el cierre al asistente de apoyo.',
+    ctx?.trial
+      ? 'Tras confirmar el cierre di solo «Gracias por tu tiempo, ¡chao!». No repitas el resumen.'
+      : 'Tras su confirmación, resume lo acordado y despídete en una sola frase breve.',
+    'No delegues otras tareas ni anuncies el proceso de cierre.',
   ];
 
-  if (ctx?.tenantName) {
+  if (ctx?.trial) {
+    base.push(
+      'Es un ensayo con datos ficticios. No solicites datos privados ni hagas gestiones reales.',
+      'Haz una sola pregunta por turno y espera la respuesta. Escucha, responde sus preguntas y adapta la siguiente pregunta a lo que te cuente.',
+      'Explora qué avanzó, qué le falta y cómo podría resolverlo. Si no hay bloqueos, pregunta por el siguiente hito.',
+      'Resume la propuesta y pide que la corrija o confirme. Espera su respuesta antes de ofrecer hablar de otro tema.',
+      trialClosingRule,
+    );
+  } else if (ctx?.tenantName) {
     base.push(`Constructora / organización: ${ctx.tenantName}.`);
   }
   if (ctx?.projectName) {
@@ -60,6 +79,12 @@ function buildSystemInstructions(ctx?: VoiceCallContext): string {
 }
 
 function buildGreetingPrompt(ctx?: VoiceCallContext): string {
+  if (ctx?.trial) {
+    const opening = !ctx.objective || ctx.objective === trialObjective
+      ? 'Pregunta «¿Cómo les fue hoy en la obra?»'
+      : 'Haz una pregunta abierta sobre el objetivo de la llamada sin leer las instrucciones.';
+    return `Preséntate como asistente de IA de Destraba e invita a simular una obra ficticia. ${opening}`;
+  }
   if (ctx?.objective) {
     const projectPart = ctx.projectName ? ` por la obra ${ctx.projectName}` : '';
     return `Saluda en una frase corta presentándote como el asistente de voz de Destraba${projectPart} e introduce el motivo de la llamada: ${ctx.objective}`;
@@ -104,7 +129,7 @@ export function attachVoiceMediaStreamServer(app: INestApplication): void {
         voiceService.setCallMetadata(call, { streamSid: start.streamSid });
         voiceService.markStatus(call, 'in-progress');
         voiceService.appendLog(call, 'twilio', 'stream.start');
-        startRealtimeBridge(connection, call);
+        startLiveBridge(connection, call);
       } catch {
         connection.close(1008, 'Invalid start');
       }
@@ -112,7 +137,7 @@ export function attachVoiceMediaStreamServer(app: INestApplication): void {
     connection.on('message', bindCall);
   });
 
-  function startRealtimeBridge(connection: WebSocket, callContext: VoiceCallContext) {
+  function startLiveBridge(connection: WebSocket, callContext: VoiceCallContext) {
     const apiKey = (process.env.OPENAI_API_KEY || '').trim();
     if (!apiKey) {
       voiceService.markStatus(callContext, 'failed');
@@ -120,418 +145,276 @@ export function attachVoiceMediaStreamServer(app: INestApplication): void {
       return;
     }
 
-    const model = process.env.OPENAI_REALTIME_MODEL || 'gpt-realtime';
-    const temperature = Number(process.env.OPENAI_REALTIME_TEMPERATURE || '0.7');
-
+    const model = voiceService.liveModel;
+    const backendModel = process.env.OPENAI_LIVE_BACKEND_MODEL?.trim() || 'gpt-6-luna';
     const streamSid = callContext.streamSid;
-    let latestMediaTimestamp = 0;
-    let lastAssistantItem: string | null = null;
-    let markQueue: string[] = [];
-    let responseStartTimestampTwilio: number | null = null;
+    const live = new WebSocket('wss://api.openai.com/v1/live/sessions', {
+      handshakeTimeout: 10_000,
+      headers: { Authorization: `Bearer ${apiKey}` },
+    });
+    const send = (event: object) => live.send(JSON.stringify(event));
+    const log = (event: string, detail?: string) =>
+      voiceService.appendLog(callContext, 'openai', event, detail);
+
+    let phase: 'starting' | 'active' | 'closing' | 'closed' = 'starting';
+    let startupTimer: NodeJS.Timeout | undefined;
+    let closeTimer: NodeJS.Timeout | undefined;
+    let hangupTimer: NodeJS.Timeout | undefined;
+    let quietTimer: NodeJS.Timeout | undefined;
+    let wrapUpTimer: NodeJS.Timeout | undefined;
+    let pendingMark: string | undefined;
     let markNumber = 0;
+    let ending = false;
+    let hangingUp = false;
+    let sentAudio = false;
+    let receivedAudio = false;
+    const earlyAudio: string[] = [];
 
-    // Graceful hangup state
-    let currentResponseHadAudio = false;
-    let pendingHangup = false;
-    let pendingEndCallId: string | null = null;
-    let needFarewellAfterResponseDone = false;
-    let awaitingFarewellResponse = false;
-    let farewellMarkSent = false;
-    let hangupExecuted = false;
-    let hangupReason = 'Llamada finalizada por el asistente';
-    let hangupFallbackTimer: NodeJS.Timeout | null = null;
+    function clearTimers() {
+      clearTimeout(startupTimer);
+      clearTimeout(closeTimer);
+      clearTimeout(hangupTimer);
+      clearTimeout(quietTimer);
+      clearTimeout(wrapUpTimer);
+    }
 
-    const openAiWs = new WebSocket(
-      `wss://api.openai.com/v1/realtime?model=${encodeURIComponent(model)}&temperature=${temperature}`,
-      {
-        handshakeTimeout: 10_000,
-        headers: {
-          Authorization: `Bearer ${apiKey}`,
-        },
-      },
-    );
-
-    const clearHangupTimer = () => {
-      if (hangupFallbackTimer) {
-        clearTimeout(hangupFallbackTimer);
-        hangupFallbackTimer = null;
+    function finishSession() {
+      if (phase === 'closed') return;
+      phase = 'closed';
+      clearTimers();
+      if (live.readyState === WebSocket.OPEN || live.readyState === WebSocket.CONNECTING) {
+        live.close();
       }
-    };
-
-    const executeHangup = async (trigger: string) => {
-      if (hangupExecuted) return;
-      hangupExecuted = true;
-      clearHangupTimer();
-
-      const sid = callContext.callSid;
-      voiceService.appendLog(
-        callContext,
-        'system',
-        'call.auto_hangup',
-        `trigger=${trigger} callSid=${sid || '-'} reason=${hangupReason}`,
-      );
-      console.log(`[Voice] Executing auto-hangup (${trigger}) for callSid=${sid || '-'}`);
-
-      if (sid) {
-        await voiceService.hangupCall(sid, callContext, hangupReason);
-      } else {
-        voiceService.markStatus(callContext, 'completed');
+      if (connection.readyState === WebSocket.OPEN && !hangingUp) {
+        voiceService.markStatus(callContext, 'failed');
+        connection.close(1011, 'Voice connection lost');
       }
+    }
 
-      if (connection.readyState === WebSocket.OPEN) {
-        connection.close();
+    connection.on('close', () => {
+      clearTimers();
+      voiceService.appendLog(callContext, 'twilio', 'ws.close');
+      if (callContext.status === 'in-progress') voiceService.markStatus(callContext, 'completed');
+      if (phase !== 'active' || live.readyState !== WebSocket.OPEN) {
+        finishSession();
+        return;
       }
-      if (openAiWs.readyState === WebSocket.OPEN) {
-        openAiWs.close();
-      }
-    };
-
-    const sendFarewellDrainMark = () => {
-      if (farewellMarkSent || hangupExecuted) return;
-      farewellMarkSent = true;
-      if (streamSid && connection.readyState === WebSocket.OPEN) {
-        connection.send(
-          JSON.stringify({
-            event: 'mark',
-            streamSid,
-            mark: { name: 'endCallFarewell' },
-          }),
-        );
-        voiceService.appendLog(callContext, 'twilio', 'mark.endCallFarewell_sent');
-      } else {
-        void executeHangup('no_stream');
-      }
-    };
-
-    const sendInitialConversationItem = () => {
-      if (openAiWs.readyState !== WebSocket.OPEN) return;
-      const initialConversationItem = {
-        type: 'conversation.item.create',
-        item: {
-          type: 'message',
-          role: 'user',
-          content: [
-            {
-              type: 'input_text',
-              text: buildGreetingPrompt(callContext),
-            },
-          ],
-        },
-      };
-      openAiWs.send(JSON.stringify(initialConversationItem));
-      openAiWs.send(JSON.stringify({ type: 'response.create' }));
-    };
-
-    const tryInitializeSession = () => {
-      if (openAiWs.readyState !== WebSocket.OPEN) return;
-
-      const voice = callContext?.voice || process.env.OPENAI_REALTIME_VOICE || 'coral';
-      const sessionUpdate = {
-        type: 'session.update',
-        session: {
-          type: 'realtime',
-          model,
-          output_modalities: ['audio'],
-          audio: {
-            input: {
-              format: { type: 'audio/pcmu' },
-              noise_reduction: { type: 'near_field' },
-              transcription: { model: 'gpt-4o-mini-transcribe', language: 'es' },
-              turn_detection: {
-                type: 'server_vad',
-                threshold: 0.65,
-                prefix_padding_ms: 300,
-                silence_duration_ms: 650,
-              },
-            },
-            output: {
-              format: { type: 'audio/pcmu' },
-              voice,
-            },
-          },
-          instructions: buildSystemInstructions(callContext),
-          tools: [END_CALL_TOOL],
-          tool_choice: 'auto',
-        },
-      };
-
-      console.log('[Voice] Sending OpenAI Realtime session.update');
-      voiceService.appendLog(
-        callContext,
-        'openai',
-        'session.update',
-        `model=${model} voice=${voice} tools=[end_call]`,
-      );
-      openAiWs.send(JSON.stringify(sessionUpdate));
-
-      // Small settle delay so the phone audio path is open before greeting
-      setTimeout(sendInitialConversationItem, 450);
-    };
-
-    const handleSpeechStartedEvent = () => {
-      if (pendingHangup) return; // Do not interrupt final goodbye
-      if (markQueue.length > 0 && responseStartTimestampTwilio != null) {
-        const elapsedTime = latestMediaTimestamp - responseStartTimestampTwilio;
-
-        if (lastAssistantItem && elapsedTime > 0 && openAiWs.readyState === WebSocket.OPEN) {
-          openAiWs.send(
-            JSON.stringify({
-              type: 'conversation.item.truncate',
-              item_id: lastAssistantItem,
-              content_index: 0,
-              audio_end_ms: elapsedTime,
-            }),
-          );
-        }
-
-        if (streamSid && connection.readyState === WebSocket.OPEN) {
-          connection.send(
-            JSON.stringify({
-              event: 'clear',
-              streamSid,
-            }),
-          );
-        }
-
-        markQueue = [];
-        lastAssistantItem = null;
-        responseStartTimestampTwilio = null;
-      }
-    };
-
-    const sendMark = () => {
-      if (streamSid && connection.readyState === WebSocket.OPEN) {
-        const name = `responsePart-${++markNumber}`;
-        connection.send(JSON.stringify({ event: 'mark', streamSid, mark: { name } }));
-        markQueue.push(name);
-      }
-    };
-
-    openAiWs.on('open', () => {
-      console.log('[Voice] Connected to OpenAI Realtime API');
-      voiceService.appendLog(callContext, 'openai', 'ws.open');
-      tryInitializeSession();
+      // Keep receiving late transcript fragments and final usage until session.closed.
+      phase = 'closing';
+      closeTimer = setTimeout(() => {
+        log('session.close_timeout');
+        finishSession();
+      }, 15_000);
+      send({ type: 'session.close' });
     });
 
-    openAiWs.on('message', (data: WebSocket.RawData) => {
+    live.on('open', () => {
+      log('ws.open');
+      startupTimer = setTimeout(() => {
+        log('session.start_timeout');
+        finishSession();
+      }, 10_000);
+      log('session.start', `model=${model} voice=${callContext.voice} backend=${backendModel}`);
+      send({
+        type: 'session.start',
+        session: {
+          model,
+          instructions: buildSystemInstructions(callContext),
+          input: [{
+            type: 'message',
+            role: 'developer',
+            content: [{
+              type: 'input_text',
+              text: `Comienza ahora en español de Chile. ${buildGreetingPrompt(callContext)} Luego escucha.`,
+            }],
+          }],
+          audio: {
+            format: { type: 'audio/pcmu', rate: 8000 },
+            output: { voice: callContext.voice },
+          },
+          delegation: {
+            type: 'responses',
+            responses: {
+              model: backendModel,
+              instructions: [
+                'Solo gestiona el cierre de llamadas. Si el interlocutor se despide o pide terminar, usa end_call una sola vez.',
+                'Resume en español solo lo conversado, incluidos acuerdos, avances y bloqueos.',
+                'Cuando end_call devuelva hanging_up, confirma el cierre e indica al asistente de voz que se despida brevemente.',
+                ...(callContext.trial ? [
+                  trialClosingRule,
+                  'Guarda el resumen solo en la herramienta. No lo repitas en voz alta.',
+                  'Si recibes continue, deja que siga la conversación sin volver a intentar el cierre.',
+                ] : []),
+                'Si la persona quiere seguir hablando, no cierres la llamada.',
+              ].join(' '),
+              tools: [callContext.trial ? { ...END_CALL_TOOL, description: trialClosingRule } : END_CALL_TOOL],
+              tool_choice: 'auto',
+              parallel_tool_calls: false,
+            },
+          },
+        },
+      });
+    });
+
+    async function hangup(trigger: string) {
+      if (hangingUp || connection.readyState !== WebSocket.OPEN) return;
+      hangingUp = true;
+      clearTimeout(hangupTimer);
+      clearTimeout(quietTimer);
+      voiceService.appendLog(callContext, 'system', 'call.auto_hangup', trigger);
+      if (callContext.callSid) {
+        await voiceService.hangupCall(callContext.callSid, callContext, callContext.endedReason);
+      }
+      if (connection.readyState === WebSocket.OPEN) connection.close();
+    }
+
+    function replyToEndCall(callId: string, status: 'continue' | 'hanging_up') {
+      send({
+        type: 'response.item.create',
+        item: { type: 'function_call_output', call_id: callId, output: JSON.stringify({ status }) },
+      });
+      send({ type: 'response.create' });
+    }
+
+    function handleEndCall(callId: string, args: string) {
+      if (ending || !callId) return;
+      if (callContext.trial) {
+        const lastReply = [...callContext.transcript].reverse().find(t => t.role === 'user')?.text;
+        if (!lastReply || isAcknowledgement(lastReply)) {
+          replyToEndCall(callId, 'continue');
+          return;
+        }
+      }
+      const result = endCallArgs.safeParse(JSON.parse(args));
+      if (!result.success) {
+        log('tool.invalid_end_call');
+        return;
+      }
+      ending = true;
+      voiceService.setCallMetadata(callContext, {
+        summary: result.data.summary,
+        endedReason: result.data.reason,
+      });
+      log('tool.end_call');
+      replyToEndCall(callId, 'hanging_up');
+      hangupTimer = setTimeout(() => void hangup('safety_timeout'), callContext.trial ? 18_000 : 9000);
+    }
+
+    function forwardAudio(payload: string) {
+      if (hangingUp || connection.readyState !== WebSocket.OPEN) return;
+      connection.send(JSON.stringify({ event: 'media', streamSid, media: { payload } }));
+      if (!sentAudio) {
+        sentAudio = true;
+        voiceService.appendLog(callContext, 'twilio', 'audio.sent');
+      }
+      // Live has no speech-done event and can keep streaming silence. In μ-law
+      // the lower seven bits approach 127 as the amplitude approaches zero.
+      if (!ending || !Buffer.from(payload, 'base64').some(byte => (byte & 0x7f) < 112)) return;
+      pendingMark = undefined;
+      clearTimeout(quietTimer);
+      quietTimer = setTimeout(() => {
+        if (connection.readyState !== WebSocket.OPEN || hangingUp) return;
+        pendingMark = `endCallFarewell-${++markNumber}`;
+        connection.send(JSON.stringify({ event: 'mark', streamSid, mark: { name: pendingMark } }));
+        voiceService.appendLog(callContext, 'twilio', 'mark.endCallFarewell_sent');
+      }, 800);
+    }
+
+    function appendAudio(audio: string) {
+      send({ type: 'session.input_audio.append', audio });
+      if (!receivedAudio) {
+        receivedAudio = true;
+        voiceService.appendLog(callContext, 'twilio', 'audio.received');
+      }
+    }
+
+    live.on('message', (data: WebSocket.RawData) => {
+      if (phase === 'closed') return;
       try {
-        const response = JSON.parse(data.toString());
-
-        if (LOG_EVENT_TYPES.has(response.type)) {
-          console.log(`[Voice] OpenAI event: ${response.type}`);
-          if (response.type === 'error') {
-            const errMsg = response.error?.message || JSON.stringify(response);
-            console.error('[Voice] OpenAI error payload:', response);
-            voiceService.appendLog(callContext, 'openai', 'error', errMsg);
-          } else if (response.type !== 'response.function_call_arguments.done') {
-            voiceService.appendLog(callContext, 'openai', response.type);
-          }
-        }
-
-        if (
-          response.type === 'conversation.item.input_audio_transcription.completed' &&
-          response.transcript
-        ) {
-          voiceService.appendTranscript(callContext, 'user', response.transcript);
-        }
-
-        if (
-          response.type === 'response.output_audio_transcript.done' &&
-          response.transcript
-        ) {
-          voiceService.appendTranscript(callContext, 'assistant', response.transcript);
-        }
-
-        if (
-          response.type === 'response.function_call_arguments.done' &&
-          response.name === 'end_call'
-        ) {
-          let parsedArgs: { reason?: string; summary?: string } = {};
-          try {
-            parsedArgs = JSON.parse(response.arguments || '{}');
-          } catch {
-            parsedArgs = {};
-          }
-
-          hangupReason = parsedArgs.reason || 'Contacto finalizó la llamada';
-          voiceService.setCallMetadata(callContext, {
-            summary: parsedArgs.summary,
-            endedReason: hangupReason,
-          });
-          voiceService.appendLog(
-            callContext,
-            'openai',
-            'tool.end_call',
-            `reason=${hangupReason} | summary=${parsedArgs.summary || '-'}`,
-          );
-
-          pendingHangup = true;
-          pendingEndCallId = response.call_id || null;
-          needFarewellAfterResponseDone = !currentResponseHadAudio;
-
-          // Safety fallback: ensure call always hangs up even if audio mark is missed
-          clearHangupTimer();
-          hangupFallbackTimer = setTimeout(() => {
-            void executeHangup('safety_timeout');
-          }, 9000);
-        }
-
-        if (response.type === 'response.output_audio.delta' && response.delta) {
-          currentResponseHadAudio = true;
-
-          if (streamSid && connection.readyState === WebSocket.OPEN) {
-            connection.send(
-              JSON.stringify({
-                event: 'media',
-                streamSid,
-                media: { payload: response.delta },
-              }),
-            );
-          }
-
-          if (responseStartTimestampTwilio == null) {
-            responseStartTimestampTwilio = latestMediaTimestamp;
-          }
-
-          if (response.item_id) {
-            lastAssistantItem = response.item_id;
-          }
-
-          sendMark();
-        }
-
-        if (response.type === 'response.done') {
-          currentResponseHadAudio = false;
-          // Completion of generation does not mean the caller has heard the buffered audio.
-          if (!markQueue.length) {
-            lastAssistantItem = null;
-            responseStartTimestampTwilio = null;
-          }
-
-          if (pendingHangup) {
-            if (pendingEndCallId) {
-              const callIdToReply = pendingEndCallId;
-              pendingEndCallId = null;
-
-              if (openAiWs.readyState === WebSocket.OPEN) {
-                openAiWs.send(
-                  JSON.stringify({
-                    type: 'conversation.item.create',
-                    item: {
-                      type: 'function_call_output',
-                      call_id: callIdToReply,
-                      output: JSON.stringify({ ok: true, status: 'hanging_up' }),
-                    },
-                  }),
-                );
-
-                if (needFarewellAfterResponseDone) {
-                  needFarewellAfterResponseDone = false;
-                  awaitingFarewellResponse = true;
-                  openAiWs.send(
-                    JSON.stringify({
-                      type: 'response.create',
-                      response: {
-                        tool_choice: 'none',
-                        instructions:
-                          'Confirma brevemente el cierre y despídete en una sola frase cordial en español de Chile (por ejemplo: "Perfecto, gracias por tu tiempo. ¡Que estés muy bien, chao!").',
-                      },
-                    }),
-                  );
-                } else {
-                  sendFarewellDrainMark();
-                }
-              } else {
-                void executeHangup('openai_closed');
-              }
-            } else if (awaitingFarewellResponse) {
-              awaitingFarewellResponse = false;
-              sendFarewellDrainMark();
+        const event = JSON.parse(data.toString());
+        switch (event.type) {
+          case 'session.started':
+            if (phase !== 'starting') return;
+            clearTimeout(startupTimer);
+            phase = 'active';
+            log('session.started');
+            if (callContext.trial) {
+              wrapUpTimer = setTimeout(() => {
+                if (phase !== 'active' || ending || live.readyState !== WebSocket.OPEN) return;
+                send({
+                  type: 'session.instructions.append',
+                  content: 'Quedan menos de 30 segundos de ensayo. Avisa que queda poco tiempo, resume lo conversado y pregunta si desea agregar algo antes de cerrar.',
+                });
+              }, (trialDurationSeconds - 30) * 1000);
             }
+            for (const audio of earlyAudio) appendAudio(audio);
+            earlyAudio.length = 0;
+            break;
+          case 'session.input_transcript.delta':
+          case 'session.output_transcript.delta':
+            voiceService.appendLiveTranscript(
+              callContext, event.type === 'session.input_transcript.delta' ? 'user' : 'assistant',
+              event.delta, event.start_ms, event.end_ms,
+            );
+            break;
+          case 'session.output_audio.delta':
+            if (phase === 'active' && event.delta) forwardAudio(event.delta);
+            break;
+          case 'response.event': {
+            const { type, item } = event.event;
+            if (phase === 'active' && type === 'response.output_item.done' &&
+                item?.type === 'function_call' && item.name === 'end_call') {
+              handleEndCall(item.call_id, item.arguments);
+            }
+            if (type === 'response.failed') log('response.failed');
+            break;
           }
+          case 'error':
+            log('error', 'OpenAI rechazó la solicitud de voz.');
+            if (phase === 'starting' || event.error?.code === 'responses_validation_failed') finishSession();
+            break;
+          case 'session.closed':
+            log('session.closed', `reason=${event.reason} seconds=${event.usage?.seconds ?? '-'}`);
+            finishSession();
+            break;
         }
-
-        if (response.type === 'input_audio_buffer.speech_started') {
-          handleSpeechStartedEvent();
-        }
-      } catch (error) {
-        console.error('[Voice] Error processing OpenAI message:', error);
+      } catch {
+        log('invalid_event');
       }
     });
 
     connection.on('message', (message: WebSocket.RawData) => {
       try {
         const data = JSON.parse(message.toString());
-
-        switch (data.event) {
-          case 'media':
-            latestMediaTimestamp = Number(data.media.timestamp) || 0;
-            if (!pendingHangup && openAiWs.readyState === WebSocket.OPEN) {
-              openAiWs.send(
-                JSON.stringify({
-                  type: 'input_audio_buffer.append',
-                  audio: data.media.payload,
-                }),
-              );
-            }
-            break;
-
-          case 'mark':
-            if (farewellMarkSent && data.mark?.name === 'endCallFarewell') {
-              voiceService.appendLog(callContext, 'twilio', 'mark.endCallFarewell_ack');
-              setTimeout(() => {
-                void executeHangup('farewell_playback_complete');
-              }, 500);
-            } else if (markQueue.length && data.mark?.name === markQueue[0]) {
-              markQueue.shift();
-              if (!markQueue.length && !currentResponseHadAudio) {
-                lastAssistantItem = null;
-                responseStartTimestampTwilio = null;
-              }
-            }
-            break;
-
-          case 'stop':
-            voiceService.appendLog(callContext, 'twilio', 'stream.stop');
-            connection.close();
-            break;
-
-          default:
-            break;
+        if (data.event === 'stop') {
+          voiceService.appendLog(callContext, 'twilio', 'stream.stop');
+          connection.close();
+        } else if (data.event === 'mark' && pendingMark && data.mark?.name === pendingMark) {
+          pendingMark = undefined;
+          voiceService.appendLog(callContext, 'twilio', 'mark.endCallFarewell_ack');
+          void hangup('farewell_playback_complete');
+        } else if (data.event === 'media' && data.media?.payload && !hangingUp) {
+          // Keep the input clock running through the greeting and farewell.
+          if (phase === 'starting') {
+            // Retain at most one second of Twilio's 20 ms frames during setup.
+            if (earlyAudio.length === 50) earlyAudio.shift();
+            earlyAudio.push(data.media.payload);
+          } else if (phase === 'active' && live.readyState === WebSocket.OPEN) {
+            appendAudio(data.media.payload);
+          }
         }
-      } catch (error) {
-        console.error('[Voice] Error parsing Twilio message:', error);
+      } catch {
+        voiceService.appendLog(callContext, 'twilio', 'invalid_event');
       }
     });
 
-    connection.on('close', () => {
-      hangupExecuted = true;
-      clearHangupTimer();
-      voiceService.appendLog(callContext, 'twilio', 'ws.close');
-      if (callContext && callContext.status === 'in-progress') {
-        voiceService.markStatus(callContext, 'completed');
-      }
-      if (openAiWs.readyState === WebSocket.OPEN || openAiWs.readyState === WebSocket.CONNECTING) {
-        openAiWs.close();
-      }
+    live.on('close', () => {
+      log('ws.close');
+      finishSession();
     });
-
-    const onModelLoss = () => {
-      if (hangupExecuted || connection.readyState !== WebSocket.OPEN) return;
-      clearHangupTimer();
-      hangupExecuted = true;
-      voiceService.markStatus(callContext, 'failed');
-      connection.close(1011, 'Voice connection lost');
-    };
-
-    openAiWs.on('close', () => {
-      voiceService.appendLog(callContext, 'openai', 'ws.close');
-      onModelLoss();
-    });
-
-    openAiWs.on('error', (error) => {
-      voiceService.appendLog(callContext, 'openai', 'ws.error', String(error));
-      onModelLoss();
+    live.on('error', () => {
+      log('ws.error', 'No se pudo mantener la conexión de voz.');
+      finishSession();
     });
   }
 }

@@ -13,7 +13,8 @@ export class ErpService {
 
   async projectSnapshot(user: AuthUserContext, project: { id: string; code: string; status: string; erpConfigJson?: unknown }) {
     const result = projectErpBinding(user, project);
-    if (result.kind !== 'connected') return null;
+    if (result.kind === 'local') return null;
+    if (result.kind === 'invalid') throw new ServiceUnavailableException('Revisa la configuración del ERP de la obra.');
     const { binding } = result;
     const provider = new DefontanaProvider({ ...binding.connection, includeUnits: false });
     const batch = await provider.pull(binding.ref);
@@ -28,9 +29,9 @@ export class ErpService {
     // Unit planning is an independent extension. Weekly imports need only stock and orders.
     const provider = new DefontanaProvider({ ...binding.connection, includeUnits: false });
     const batch = await provider.pull(binding.ref);
-    const { shortages, covered, unmatched } = evaluateErpPlan(rows, batch);
+    const { balances, shortages, covered, unmatched } = evaluateErpPlan(rows, batch);
     return {
-      shortages, covered,
+      balances, shortages, covered,
       check: { source: binding.name, queriedAt: new Date().toISOString(), unmatched },
     };
   }

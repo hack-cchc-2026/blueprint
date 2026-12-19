@@ -1,4 +1,4 @@
-import { ConflictException, Injectable, NotFoundException } from '@nestjs/common';
+import { BadRequestException, ConflictException, ForbiddenException, Injectable, NotFoundException } from '@nestjs/common';
 import { randomUUID } from 'node:crypto';
 import { isDeepStrictEqual } from 'node:util';
 import { DispatchRequestSchema, openOrder, previewVersion, supplierMessage } from './dispatch';
@@ -10,7 +10,9 @@ import { initializeBudget, Prisma } from '@destraba/database';
 import { GovernanceService } from '../governance/governance.service';
 import { PrismaService } from '../prisma/prisma.service';
 import type { AuthUserContext } from '../common/tenant-context';
-import { erpBinding } from '../integrations/erp/config';
+import { erpBinding, projectErpBinding } from '../integrations/erp/config';
+import { requireWarehouse, warehousePermissions } from '../common/guards/project.guard';
+import { lockProject, validateMaterialUnit, warehouseQuantity } from './warehouse.service';
 
 const CreateProjectSchema = z.object({
   code: z.string().trim().toUpperCase().min(2).max(20),
@@ -28,8 +30,7 @@ const CreateBuildingSchema = z.object({
 
 const MaterialReceiptSchema = z.object({
   idempotencyKey: z.string().uuid('usa un identificador válido').optional(),
-  quantity: z.number().finite().min(0.001).max(1_000_000_000)
-    .multipleOf(0.001, 'usa hasta tres decimales'),
+  quantity: warehouseQuantity,
   material: z.discriminatedUnion('kind', [
     z.object({
       kind: z.literal('new'),
@@ -76,16 +77,6 @@ export class ProjectsService {
     });
   }
 
-  // Serialize the read/modify/write and receipt replay checks per active site, across API replicas.
-  private async lockProject(tx: Prisma.TransactionClient, ctx: AuthUserContext, projectId: string) {
-    const [project] = await tx.$queryRaw<Array<{ updatedAt: Date; workingHoursJson: Prisma.JsonObject }>>`
-      SELECT "updatedAt", "workingHoursJson" FROM "Project"
-      WHERE "id" = ${projectId} AND "tenantId" = ${ctx.tenantId} AND status = 'ACTIVE'
-      FOR NO KEY UPDATE`;
-    if (!project) throw new NotFoundException('Obra no encontrada en tu constructora.');
-    return project;
-  }
-
   async list(ctx: AuthUserContext) {
     const isPortfolioRole =
       ctx.tenantRole === 'TENANT_ADMIN' || ctx.tenantRole === 'OPERATIONS_MANAGER';
@@ -101,7 +92,7 @@ export class ProjectsService {
       include: {
         buildings: { orderBy: { code: 'asc' } },
         budgetAccounts: { orderBy: { code: 'asc' } },
-        resources: isPortfolioRole && {
+        resources: {
           where: { resourceType: 'MATERIAL' },
           select: { id: true, sku: true, name: true, unit: true },
           orderBy: { name: 'asc' },
@@ -119,7 +110,11 @@ export class ProjectsService {
 
     return projects.map(project => {
       const binding = erpBinding(ctx, project);
-      return binding ? { ...project, erpName: binding.name } : project;
+      const warehouse = warehousePermissions(ctx, project.id);
+      return {
+        ...project, resources: warehouse.read ? project.resources : undefined, warehouse,
+        erpName: binding?.name, erpReadOnly: projectErpBinding(ctx, project).kind !== 'local',
+      };
     });
   }
 
@@ -157,7 +152,7 @@ export class ProjectsService {
     const { expectedUpdatedAt, ...changes } = parsed.data;
 
     return this.prisma.$transaction(async tx => {
-      const current = await this.lockProject(tx, ctx, projectId);
+      const current = await lockProject(tx, ctx, projectId);
       checkRevision(current.updatedAt, expectedUpdatedAt);
       const project = await tx.project.update({
         where: { id: projectId, tenantId: ctx.tenantId, status: 'ACTIVE' },
@@ -175,7 +170,7 @@ export class ProjectsService {
     }
 
     return this.prisma.$transaction(async tx => {
-      await this.lockProject(tx, ctx, projectId);
+      await lockProject(tx, ctx, projectId);
       const building = await tx.projectBuilding.create({
         data: { tenantId: ctx.tenantId, projectId, ...parsed.data },
       }).catch(onDuplicate('Ya existe un edificio con ese código en esta obra.'));
@@ -186,7 +181,7 @@ export class ProjectsService {
 
   private async findBuilding(tx: Prisma.TransactionClient, ctx: AuthUserContext, projectId: string,
     buildingId: string, expectedUpdatedAt?: string) {
-    await this.lockProject(tx, ctx, projectId);
+    await lockProject(tx, ctx, projectId);
     const where = { id: buildingId, tenantId: ctx.tenantId, projectId };
     const current = await tx.projectBuilding.findFirst({ where, select: { updatedAt: true } });
     if (!current) throw new NotFoundException('Edificio no encontrado en esta obra.');
@@ -221,24 +216,29 @@ export class ProjectsService {
   }
 
   async receiveMaterial(ctx: AuthUserContext, projectId: string, input: unknown) {
+    const permissions = requireWarehouse(ctx, projectId, 'receive');
     const parsed = MaterialReceiptSchema.safeParse(input);
     if (!parsed.success) throw validationError(parsed.error);
     const { quantity, material, idempotencyKey } = parsed.data;
+    if (!permissions.catalog) {
+      if (material.kind !== 'existing') throw new ForbiddenException('Selecciona un material del catálogo de la obra.');
+      if (!idempotencyKey) throw new BadRequestException('Falta el identificador de la entrada de material.');
+    }
     const scope = { tenantId: ctx.tenantId, projectId };
 
     return this.prisma.$transaction(async tx => {
-      await this.lockProject(tx, ctx, projectId);
+      const project = await lockProject(tx, ctx, projectId);
       if (idempotencyKey) {
         const prior = await tx.auditLog.findFirst({
           where: { ...scope, action: 'MATERIAL_RECEIVED', payloadJson: { path: ['idempotencyKey'], equals: idempotencyKey } },
-          select: { payloadJson: true },
+          select: { payloadJson: true, actorUserId: true, folio: true },
         });
         if (prior) {
           const saved = prior.payloadJson as Prisma.JsonObject;
-          if (saved.quantity !== quantity || !isDeepStrictEqual(saved.material, material)) {
+          if (prior.actorUserId !== ctx.userId || saved.quantity !== quantity || !isDeepStrictEqual(saved.material, material)) {
             throw new ConflictException('El identificador ya se usó para otra entrada de material.');
           }
-          return saved.receipt;
+          return { ...(saved.receipt as Prisma.JsonObject), folio: prior.folio };
         }
       }
 
@@ -251,18 +251,23 @@ export class ProjectsService {
           });
       if (!resource) throw new NotFoundException('Material no encontrado en esta obra.');
 
+      validateMaterialUnit(resource.unit, quantity);
+      const pendingErpReceiptQty = projectErpBinding(ctx, project).kind === 'local' ? 0 : quantity;
       const resourceId = resource.id;
       const stock = await tx.inventoryStock.upsert({
         where: { projectId_resourceId: { projectId, resourceId } },
-        create: { ...scope, resourceId, onHandQty: quantity, availableQty: quantity },
-        update: { onHandQty: { increment: quantity }, availableQty: { increment: quantity }, syncedAt: new Date() },
+        create: { ...scope, resourceId, onHandQty: quantity, availableQty: quantity, pendingErpReceiptQty },
+        update: {
+          onHandQty: { increment: quantity }, availableQty: { increment: quantity }, syncedAt: new Date(),
+          pendingErpReceiptQty: { increment: pendingErpReceiptQty },
+        },
       });
       const receipt = { ...stock, syncedAt: stock.syncedAt.toISOString() };
-      await this.audit(tx, ctx, projectId, 'MATERIAL_RECEIVED', {
+      const audit = await this.audit(tx, ctx, projectId, 'MATERIAL_RECEIVED', {
         resourceId, sku: resource.sku, quantity, unit: resource.unit,
         ...(idempotencyKey && { idempotencyKey, material, receipt }),
       });
-      return receipt;
+      return { ...receipt, folio: audit.folio };
     });
   }
 
@@ -290,7 +295,7 @@ export class ProjectsService {
 
     // Validate the snapshot and claim the order before contacting the provider.
     const target = await this.prisma.$transaction(async tx => {
-      await this.lockProject(tx, ctx, projectId);
+      await lockProject(tx, ctx, projectId);
       const order = await openOrder(tx, ctx.tenantId, projectId, orderId);
       if (order.remainingQty !== expectedRemainingQty) throw new ConflictException('El saldo cambió. Actualiza la vista.');
       if (whatsapp) {
@@ -350,7 +355,7 @@ export class ProjectsService {
     const { expectedUpdatedAt, ...changes } = parsed.data;
 
     return this.prisma.$transaction(async tx => {
-      const current = await this.lockProject(tx, ctx, projectId);
+      const current = await lockProject(tx, ctx, projectId);
       checkRevision(current.updatedAt, expectedUpdatedAt);
       const hours = WorkingHoursSchema.safeParse({ ...current.workingHoursJson, ...changes });
       if (!hours.success) throw validationError(hours.error);

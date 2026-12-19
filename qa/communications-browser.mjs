@@ -82,6 +82,12 @@ export default async function communicationsQA(page, origin = 'http://127.0.0.1:
   const initial = await voice(admin);
   assert.equal(initial.publicBaseUrl, 'https://qa.example.test');
   assert.equal(initial.phoneNumber, null);
+  assert.equal(initial.configured, false);
+  assert.equal(initial.canCall, false);
+  assert.ok(initial.missingFields.includes('TWILIO_PHONE_NUMBER'));
+  assert.equal((await voice(member)).missingFields, undefined);
+  await request('voice/call',admin,{to:'+56900000000',transportMode:'real'},503);
+  await request('voice/callback',null,{},403);
   assert.equal((await wa(admin)).info?.pushname, 'QA Test');
   const signed = twilio.getExpectedTwilioSignature('qa-fixture-only', initial.publicBaseUrl + mediaPath, {});
   assert.equal(await upgrade(origin), 403);
@@ -119,6 +125,20 @@ export default async function communicationsQA(page, origin = 'http://127.0.0.1:
     await page.getByRole('button', {name:'Entrar a mi constructora'}).click();
     await choose('qa-inbound DM');
     await draft.fill('test reply');
+    const pendingLink = route => route.fulfill({ json: {
+      transportMode:'real', status:'QR_READY', canSend:true, canLink:true, readyToSend:false,
+      qrDataUrl:'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=',
+    } });
+    await page.route(endpoint+'whatsapp/status',pendingLink);
+    await update('whatsapp/status');
+    await page.getByText('Falta vincular WhatsApp', {exact:true}).first().waitFor();
+    assert.ok(await send.isDisabled());
+    await page.getByRole('button',{name:'Vincular WhatsApp',exact:true}).click();
+    await page.getByAltText('Código QR para vincular WhatsApp').waitFor();
+    await page.unroute(endpoint+'whatsapp/status',pendingLink);
+    await update('whatsapp/status');
+    await page.getByText('En línea').first().waitFor();
+    assert.equal(await draft.inputValue(), 'test reply');
     await choose('qa-inbound Grupo');
     await activeText('QA Grupo');
     await activeText('Rodrigo Valdés');
@@ -136,11 +156,21 @@ export default async function communicationsQA(page, origin = 'http://127.0.0.1:
     await activeText(/Falló el envío/);
     assert.equal(await draft.inputValue(), 'test reply');
     await choose(tag);
+    await page.getByLabel('Obra del mensaje').selectOption(restricted.id);
     await draft.fill('QA accepted');
     await send.click();
+    await activeText(/en cola/i);
     await activeText(/WhatsApp confirmó el envío/);
+    await activeText(/Entrega sin verificar/);
     assert.equal(await draft.inputValue(), '');
     await activeText('QA accepted');
+    const unknown = route => route.fulfill({ json:{status:'UNKNOWN'} });
+    await page.route(endpoint+'whatsapp/send/*',unknown);
+    await draft.fill('incertidumbre');
+    await send.click();
+    await activeText(/Envío sin confirmar/);
+    assert.equal(await draft.inputValue(), 'incertidumbre');
+    await page.unroute(endpoint+'whatsapp/send/*',unknown);
     console.log('DM normalization, group identity, scoped drafts and failed/successful jobs passed');
 
     await draft.fill('preserve draft');
@@ -197,9 +227,38 @@ export default async function communicationsQA(page, origin = 'http://127.0.0.1:
     await page.goto(origin + '/dev-test');
     const call = page.getByRole('button',{name:'Llamar ahora'});
     await call.waitFor();
+    await page.getByText(/TWILIO_PHONE_NUMBER/).waitFor();
+    await page.getByText('Voz real · No disponible').first().waitFor();
     assert.ok(await call.isDisabled());
+    const previousViewport = page.viewportSize();
+    const channels = page.getByRole('group',{name:'Canal de prueba'});
+    const controls = page.getByRole('group',{name:/^(Modo de (Voz|WhatsApp)|Canal de prueba)$/}).getByRole('button');
+    for (const name of ['WhatsApp de obra','Twilio Voice (GPT Live)']) {
+      const tab = channels.getByRole('button',{name,exact:true});
+      await tab.click();
+      await (name === 'WhatsApp de obra' ? page.locator('#wa-to') : call).waitFor();
+      assert.equal(await tab.getAttribute('aria-pressed'),'true');
+      assert.equal(await controls.count(),4);
+      for (const width of [320,390,768,1280]) {
+        await page.setViewportSize({width,height:844});
+        assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth),name+' overflow at '+width);
+        assert.ok(await controls.evaluateAll(buttons => buttons.every(b => b.offsetHeight >= 44)),name+' touch targets at '+width);
+      }
+    }
+    if (previousViewport) await page.setViewportSize(previousViewport);
+    await page.getByText(/TWILIO_PHONE_NUMBER/).waitFor();
+    // Render a configured channel without ever requesting a real call.
+    const readyVoice = route => route.fulfill({ json: {
+      ...initial, configured: true, canCall: true, blockedReason: null, missingFields: [],
+    } });
+    await page.route(endpoint+'voice/status',readyVoice);
+    await page.getByTitle('Actualizar estado').click();
+    await page.getByText('Voz real · Disponible').first().waitFor();
+    assert.ok(await call.isEnabled());
+    await page.unroute(endpoint+'voice/status',readyVoice);
     await page.getByRole('button',{name:'Real (Twilio)'}).click();
     await page.locator('form button[type=submit]:enabled').waitFor();
+    await page.getByText('Simulación · Sin telefonía real').first().waitFor();
     assert.equal((await voice(foreign)).transportMode,'real');
     await page.locator('input[type=tel]').fill(to);
     await page.locator('form select').first().selectOption(restricted.id);

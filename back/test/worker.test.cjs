@@ -109,6 +109,16 @@ test('rejects status updates and echoes, resolves a group LID even if chat looku
 });
 
 
+test('the worker distinguishes a device receipt from acceptance by WhatsApp', async t => {
+  const { session, client, states } = await setup(t);
+  client.emit('ready');
+  const job = { sessionId: states.at(-1).sessionId, to: '56912345678', message: 'aviso' };
+  for (const [ack, delivered] of [[1, false], [2, true], [3, true], [4, true]]) {
+    client.sendMessage = async () => ({ id: { _serialized: 'sent' }, ack });
+    assert.deepEqual(await session.send(job), { delivered });
+  }
+});
+
 test('a provider error acknowledgment is not a successful send', async t => {
   const { session, client, states } = await setup(t);
   client.emit('ready');

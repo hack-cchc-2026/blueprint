@@ -48,6 +48,7 @@ import {
 import { z } from 'zod';
 import { PrismaService } from '../prisma/prisma.service';
 import { ContactsService } from '../contacts/contacts.service';
+import { HseAlertsService } from '../governance/hse-alerts.service';
 import { GovernanceService } from '../governance/governance.service';
 import { RealtimeEventsService } from '../governance/realtime-events.service';
 import { EmailChannelService } from '../omnichannel/email-channel.service';
@@ -213,6 +214,7 @@ export class AutomationsService implements OnModuleInit, OnModuleDestroy {
     @Optional()
     @Inject(forwardRef(() => WhatsappService))
     private readonly whatsappService?: WhatsappService,
+    @Optional() private readonly hse?: HseAlertsService,
   ) {}
 
   getCatalog() {
@@ -929,7 +931,7 @@ export class AutomationsService implements OnModuleInit, OnModuleDestroy {
         ...(projectId ? { id: projectId } : ctx.tenantRole === 'MEMBER'
           ? { id: { in: ctx.projectRoles.map(r => r.projectId) } } : {}),
       },
-      select: { id: true },
+      select: { id: true, name: true },
     });
     if (!projects.length) throw new ForbiddenException('No hay obras disponibles para la regla.');
     // Evaluate and persist each project separately. Never put another site's
@@ -942,20 +944,24 @@ export class AutomationsService implements OnModuleInit, OnModuleDestroy {
       }));
     }
     const [first] = runs;
-    if (runs.length === 1) return first;
+    const projectRuns = runs.map(({ traces, ...result }, index) => ({
+      ...result, projectId: projects[index].id, projectName: projects[index].name,
+    }));
+    if (runs.length === 1) return { ...first, projectRuns };
     const total = (key: 'itemsEvaluated' | 'itemsMatched' | 'missionsCreated') =>
       runs.reduce((sum, r) => sum + r[key], 0);
     const deferred = runs.filter(r => r.deferredByWorkingHours).length;
     return {
-      ...first,
+      ...first, projectRuns,
+      runId: '',
       itemsEvaluated: total('itemsEvaluated'),
       itemsMatched: total('itemsMatched'),
       missionsCreated: total('missionsCreated'),
       deferredByWorkingHours: deferred > 0,
       bypassedWorkingHoursForHse: runs.some(r => r.bypassedWorkingHoursForHse),
       status: runs.every(r => r.status === first.status) ? first.status : 'PARTIAL',
-      workingHoursReason: runs.map(r => r.workingHoursReason).join(' · '),
-      summary: runs.map(r => r.summary).join(' · '),
+      workingHoursReason: projectRuns.map(r => r.projectName + ' · ' + r.workingHoursReason).join(' / '),
+      summary: `Total de ${runs.length} obras · ${first.mode === 'DRY_RUN' ? 'Simulación sin envíos' : 'Ejecución'} · ${total('itemsEvaluated')} revisados → ${total('itemsMatched')} coincidencias.`,
       traces: first.traces.map((trace, index) => {
         const steps = runs.map(r => r.traces[index]);
         return {
@@ -963,7 +969,7 @@ export class AutomationsService implements OnModuleInit, OnModuleDestroy {
           countBefore: steps.reduce((sum, step) => sum + step.countBefore, 0),
           countAfter: steps.reduce((sum, step) => sum + step.countAfter, 0),
           passed: steps.some(step => step.passed),
-          detail: steps.map(step => step.detail).join(' · '),
+          detail: steps.map((step, i) => projects[i].name + ' · ' + step.detail).join(' / '),
           sampleItems: steps.flatMap(step => step.sampleItems).slice(0, 4),
           simulatedPreviews: steps.flatMap(step => step.simulatedPreviews || []).slice(0, 3),
         };
@@ -1318,13 +1324,22 @@ export class AutomationsService implements OnModuleInit, OnModuleDestroy {
       }
 
       case 'EMIT_LIVE_ALERT': {
-        const isHse = p.severity === 'HSE_URGENT';
+        if (p.severity === 'HSE_URGENT') {
+          if (!this.hse) return { failed: true, summary: 'No se pudo guardar la alerta HSE.' };
+          const { alert, created } = await this.hse.signal({
+            tenantId: ctx.tenantId, projectId: item.projectId,
+            eventKey: item.entityType + ':' + item.entityId,
+            reporterName: ctx.fullName, actorId: ctx.userId,
+            source: 'AUTOMATION', description: item.subtitle || item.title,
+          });
+          return { summary: (created ? 'Urgencia publicada ' : 'Urgencia ya registrada ') + alert.folio };
+        }
         this.realtimeEvents.emit({
           tenantId: ctx.tenantId,
           projectId: item.projectId,
           projectName: item.projectName,
-          type: isHse ? 'hse_alert' : 'mission_updated',
-          title: `${isHse ? 'Urgencia Seguridad' : 'Alerta Automatizada'} · ${item.title}`,
+          type: 'mission_updated',
+          title: 'Alerta Automatizada · ' + item.title,
           detail: item.subtitle,
         });
         return { summary: `Alerta en vivo emitida en pantalla` };
@@ -1528,8 +1543,9 @@ export class AutomationsService implements OnModuleInit, OnModuleDestroy {
     // Once enqueued, a temporary polling failure cannot prove delivery failed.
     const { status } = await wa.waitForSend(ctx, providerJobId).catch(() => ({ status: 'PENDING' }));
     if (status === 'FAILED') throw new Error('Envío fallido.');
-    if (status === 'PENDING') {
-      return { simulated: false, pending: true, providerJobId, summary: 'Envío en cola, pendiente de acuse de WhatsApp.' };
+    if (status !== 'SENT') {
+      return { simulated: false, pending: true, providerJobId,
+        summary: status === 'UNKNOWN' ? 'Envío sin confirmación de WhatsApp.' : 'Envío en cola, pendiente de acuse de WhatsApp.' };
     }
     return { summary: 'Envío confirmado por WhatsApp.', simulated: false, providerJobId };
   }

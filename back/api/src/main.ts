@@ -36,11 +36,9 @@ async function bootstrap() {
     next();
   });
 
-  const rawCors = process.env.CORS_ORIGIN || 'http://localhost:5173';
-  const corsOrigins =
-    rawCors.trim() === '*'
-      ? true
-      : rawCors.split(',').map((o) => o.trim()).filter(Boolean);
+  const corsOrigins = (process.env.CORS_ORIGIN || 'http://localhost:5173')
+    .split(',')
+    .map((o) => o.trim());
 
   app.enableCors({
     origin: corsOrigins,

@@ -40,6 +40,7 @@ export default async function projectQA(page, origin = 'http://127.0.0.1:55176')
   await btn('Planificación').click();
   await btn('Edificio Las Araucarias').click();
   await btn('Crear línea base').click();
+  await page.getByText(/La Gantt usa días corridos/).waitFor();
   await field('Inicio de obra').fill('2027-03-01');
   await field('Fecha de corte').fill('2027-03-04');
   await field('Costo diario en CLP').fill('1450000');

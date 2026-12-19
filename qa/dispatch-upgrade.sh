@@ -8,11 +8,15 @@ sql() { compose exec -T db psql -qAt -v ON_ERROR_STOP=1 -U qa -d qa; }
 trap 'compose down' EXIT
 compose up -d --wait db
 compose build api
-compose run --rm --no-deps --entrypoint sh api -ec '
+compose run --rm --no-deps -e FROM_0008="${FROM_0008:-0}" --entrypoint sh api -ec '
   prev=$(mktemp -d)
   mkdir "$prev/migrations"
   cp packages/database/prisma/schema.prisma "$prev/"
-  cp -R packages/database/prisma/migrations/000[1-57]_* "$prev/migrations/"
+  if [ "$FROM_0008" = 1 ]; then
+    cp -R packages/database/prisma/migrations/000[1-8]_* "$prev/migrations/"
+  else
+    cp -R packages/database/prisma/migrations/000[1-57]_* "$prev/migrations/"
+  fi
   ./node_modules/.bin/prisma migrate deploy --schema "$prev/schema.prisma"
 '
 sql <<'SQL'
@@ -25,6 +29,19 @@ INSERT INTO "PurchaseOrder" (id,"tenantId","projectId","resourceId","poNumber","
   "orderedQty","dispatchedQty","remainingQty","dispatchRequested")
   SELECT 'po' || n,'t','p','r','OC' || n,'Proveedor',10,2,8,n=2 FROM generate_series(1,2) n;
 SQL
+if [ "${FROM_0008:-0}" = 1 ]; then
+  # Keep both the archive and restored database on disposable storage inside the QA container.
+  compose exec -T db sh -ec '
+    pg_dump -U qa -Fc -f /tmp/pre-upgrade.dump qa
+    createdb -U qa restored
+    pg_restore -U qa --exit-on-error -d restored /tmp/pre-upgrade.dump
+  '
+  restored() { compose exec -T db psql -qAt -v ON_ERROR_STOP=1 -U qa -d restored; }
+  test "$(echo 'SELECT count(*) FROM _prisma_migrations WHERE finished_at IS NOT NULL' | restored)" = 8
+  test "$(echo 'SELECT id,"remainingQty" FROM "PurchaseOrder" ORDER BY id' | restored)" = 'po1|8
+po2|8'
+  echo "Synthetic 0008 backup restored and verified"
+fi
 for run in 1 2; do
   compose run --rm --no-deps -e AUTO_SEED_DEMO=false --entrypoint npm api run db:migrate
 done
@@ -39,4 +56,16 @@ DO $$ BEGIN
 EXCEPTION WHEN unique_violation THEN NULL;
 END $$;
 SQL
-echo "Dispatch upgrade from 0007, repeat deploy and order preservation passed"
+if [ "${FROM_0008:-0}" = 1 ]; then
+  test "$(echo 'SELECT count(*) FROM _prisma_migrations WHERE finished_at IS NOT NULL' | sql)" = 12
+  sql <<'SQL'
+SELECT "pendingErpReceiptQty" FROM "InventoryStock" LIMIT 0;
+SELECT "supplyJson" FROM "PlanVersion" LIMIT 0;
+SELECT "lookaheadConstraintId" FROM "HseAlert" LIMIT 0;
+SELECT "payload" FROM "LookaheadState" LIMIT 0;
+SELECT "fulfilledQty" FROM "InternalDispatch" LIMIT 0;
+SQL
+  echo "Upgrade 0008 to 0012, repeat deploy and order preservation passed"
+else
+  echo "Dispatch upgrade from 0007, repeat deploy and order preservation passed"
+fi

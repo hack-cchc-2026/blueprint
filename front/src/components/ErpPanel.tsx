@@ -1,3 +1,4 @@
+import { FilterField, matchesQuery } from '../industrial/FilterField';
 import { useEffect, useRef, useState } from 'react';
 import { Building2, ExternalLink, Paperclip, Search, X } from 'lucide-react';
 import { api, ApiError, type ErpPreview, type ProjectItem } from '../lib/api';
@@ -111,11 +112,11 @@ function SupplyPreview({ project }: { project: ProjectItem }) {
           <div className="flex items-center gap-2">
             <input className="sr-only peer" id="erp-plan" aria-labelledby="erp-plan-label" aria-describedby="erp-formats"
               ref={fileInput} type="file" accept=".csv,.xlsx" onChange={e => chooseFile(e.target.files?.[0] ?? null)} />
-            <label htmlFor="erp-plan" aria-hidden="true" className="flex min-w-0 flex-1 h-10 cursor-pointer items-center gap-2 rounded-[6px] border border-dashed border-[#9FB0CE] px-3 text-[#1C3D8C] hover:bg-[#EBF0FA] peer-focus-visible:outline-2 peer-focus-visible:outline-offset-2">
+            <label htmlFor="erp-plan" aria-hidden="true" className="flex min-w-0 flex-1 min-h-11 cursor-pointer items-center gap-2 rounded-[6px] border border-dashed border-[#9FB0CE] px-3 text-[#1C3D8C] hover:bg-[#EBF0FA] peer-focus-visible:outline-2 peer-focus-visible:outline-offset-2">
               <Paperclip className="size-4 shrink-0" /> <span className="truncate">{file?.name ?? 'Adjuntar archivo'}</span>
             </label>
             {file && <button type="button" onClick={() => chooseFile(null)} aria-label="Quitar archivo"
-              title="Quitar archivo" className="p-2 hover:text-red-800"><X className="size-4" /></button>}
+              title="Quitar archivo" className="p-3.5 hover:text-red-800"><X className="size-4" /></button>}
           </div>
         </div>
         <button className={action} type="submit" disabled={view.loading}>
@@ -195,14 +196,20 @@ interface DataTableProps {
 }
 
 function DataTable({ name, columns, rows, emphasis }: DataTableProps) {
+  const [query, setQuery] = useState('');
+  const visible = rows.filter(row => matchesQuery(query, row.cells));
   return (
     <div className="overflow-x-auto rounded-[6px] border border-[#E2E0D8]">
+      {(rows.length > 5 || query) && <div className="p-2">
+        <FilterField label={'Buscar en ' + name.toLowerCase()} value={query} onChange={setQuery} />
+        {query && <p role="status" className="mt-2 text-xs">{visible.length} de {rows.length} registros</p>}
+      </div>}
       <table aria-label={name} className="w-full max-md:table-fixed text-left text-[#17191C] tabular-nums [&_th]:font-medium [&_th]:px-2.5 [&_th]:py-1.5">
         <thead className="max-md:sr-only whitespace-nowrap bg-[#F6F5F1] text-[#4B525E]">
           <tr>{columns.map(column => <th key={column} scope="col">{column}</th>)}</tr>
         </thead>
         <tbody role="rowgroup" className="max-md:block divide-y divide-[#E2E0D8]">
-          {rows.map(row => (
+          {visible.map(row => (
             <tr key={row.key} role="row" className="max-md:block max-md:py-1.5">
               {columns.map((column, index) => {
                 const value = row.cells[index];

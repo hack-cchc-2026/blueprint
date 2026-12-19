@@ -1,0 +1,76 @@
+.dx-plan-jump,
+.dx-task-stepper {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+}
+.dx-plan-jump {
+  min-height: 44px;
+  font-size: 13px;
+  font-weight: 650;
+  color: #255776;
+  border-radius: 7px;
+  justify-content: center;
+}
+.dx-plan-jump svg {
+  flex: none;
+}
+.dx-plan-jump:hover {
+  color: var(--dx-rust);
+}
+.dx-plan-filters {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 8px;
+}
+.dx-plan-filters select {
+  border-color: var(--dx-line);
+  width: 100%;
+}
+.dx-plan-filters .dx-filter-field,
+.dx-plan-filters select:last-child {
+  grid-column: 1 / -1;
+}
+.dx-task-stepper {
+  font-size: 13px;
+  font-variant-numeric: tabular-nums;
+  gap: 2px;
+  background: white;
+  border: 1px solid var(--dx-line);
+  border-radius: 8px;
+  padding-left: 10px;
+}
+.dx-task-stepper span {
+  white-space: nowrap;
+}
+.dx-task-stepper .dx-plan-jump {
+  margin-right: auto;
+}
+#checklist button {
+  min-height: 44px;
+  height: auto;
+}
+.industrial button[aria-controls='checklist']:focus-visible {
+  outline-offset: -3px;
+}
+@media (max-width: 405px) {
+  .dx-plan-filters {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
+@media (min-width: 561px) {
+  .dx-plan-filters {
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+  }
+  .dx-plan-filters select:last-child {
+    grid-column: auto;
+  }
+}
+@media (min-width: 800px) {
+  .dx-plan-filters {
+    grid-template-columns: minmax(0, 1.6fr) repeat(3, minmax(0, 1fr));
+  }
+  .dx-plan-filters .dx-filter-field {
+    grid-column: auto;
+  }
+}

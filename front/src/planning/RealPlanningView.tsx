@@ -1,18 +1,28 @@
+import { FilterField, matchesQuery } from '../industrial/FilterField';
+import { canReportHse, openHseReport } from '../lib/hse';
 import { PublishedPlan } from './PublishedPlan';
+import { Jump } from './PlanNavigation';
 import { memo, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   ArrowLeft,
   ArrowRight,
+  ArrowUp,
+  CalendarDays,
+  ChartGantt,
   Check,
   CheckCircle2,
   ClipboardList,
+  Minus,
+  Plus,
   ShieldCheck,
   SlidersHorizontal,
   TriangleAlert,
+  Wallet,
   X,
 } from 'lucide-react';
 import {
   api,
+  type AuthUser,
   type ProjectItem,
   type RealPlanningConstraint,
   type RealPlanningProject,
@@ -21,6 +31,7 @@ import {
 import { WeeklyPlanPanel } from '../components/WeeklyPlanPanel';
 
 interface Props {
+  user: AuthUser;
   projects: ProjectItem[];
   path: string;
   navigate: (next: string, section?: 'projects' | 'planning' | 'decisions' | 'whatsapp' | 'calls' | 'users' | 'assistant') => void;
@@ -119,7 +130,7 @@ const RealGantt = memo(function RealGantt({
   return (
     <div className="bg-white border border-[#E2E0D8] rounded-[8px] p-4 space-y-3">
       <div className="flex flex-wrap items-center justify-between gap-2 text-[12px] text-[#4B525E]">
-        <span className="font-semibold text-[#17191C] text-[14px]">Carta Gantt (Motor CPM)</span>
+        <span className="font-semibold text-[#17191C] text-[14px]">Carta Gantt (Motor CPM) · Días corridos</span>
         <div className="flex items-center gap-3">
           <span className="inline-flex items-center gap-1.5">
             <span className="w-2.5 h-2.5 rounded-xs bg-[#CBD5E1]" />
@@ -151,9 +162,9 @@ const RealGantt = memo(function RealGantt({
           const delayed = fEnd > bEnd;
 
           return (
-            <button type="button" key={task.wbs} onClick={() => setSelected(task.wbs)}
+            <button type="button" key={task.wbs} onClick={() => setSelected(selected === task.wbs ? undefined : task.wbs)}
               aria-pressed={selected === task.wbs} aria-label={task.wbs + ' · ' + taskNames[task.wbs]}
-              className="grid w-full text-left grid-cols-1 md:grid-cols-[260px_1fr] gap-2 items-center rounded hover:bg-[#F6F5F1] aria-pressed:bg-[#EBF0FA]">
+              className="grid w-full min-h-11 text-left grid-cols-1 md:grid-cols-[260px_1fr] gap-2 items-center rounded hover:bg-[#F6F5F1] aria-pressed:bg-[#EBF0FA]">
               <div className="min-w-0">
                 <div className="text-[13px] font-medium text-[#17191C] truncate">
                   <span className="font-mono text-[12px] text-[#1C3D8C] mr-1.5">{task.wbs}</span>
@@ -189,13 +200,16 @@ const RealGantt = memo(function RealGantt({
                   title={`Previsto ${task.earlyStart}`}
                 />
               </div>
+              {selected === task.wbs && (
+                <div role="status" className="col-span-full text-[13px] p-2">
+                  <strong>{taskNames[task.wbs] || task.wbs}</strong>
+                   · <span>{base ? 'Inicio base ' + formatShortDate(base.earlyStart) : 'Nueva partida'}</span>
+                  <span> · Inicio previsto {formatShortDate(task.earlyStart)}</span>
+                </div>
+              )}
             </button>
           );
         })}
-        {selected && <div role="status" className="text-[13px] p-2 bg-[#F6F5F1]">
-          {selected} · {taskNames[selected]} · <span>{baseMap.has(selected)
-            ? 'Inicio base ' + formatShortDate(baseMap.get(selected)?.earlyStart) : 'Nueva partida'}</span>
-        </div>}
       </div>
     </div>
   );
@@ -299,7 +313,7 @@ function DecisionEvaluator({
       <button
         type="button"
         onClick={() => onBack()}
-        className="text-[13px] font-medium text-[#1C3D8C] hover:underline inline-flex items-center gap-1.5"
+        className="dx-plan-jump"
       >
         <ArrowLeft className="w-4 h-4" />
         <span>Volver a Trabas y Decisiones</span>
@@ -323,10 +337,11 @@ function DecisionEvaluator({
         <div className="grid grid-cols-1 lg:grid-cols-2 gap-5 pt-2">
           <div className="space-y-3 bg-[#FAF9F6] border border-[#E2E0D8] rounded-[8px] p-4">
             <div>
-              <label className="block text-[12px] font-medium text-[#4B525E] mb-1">
+              <label htmlFor="decision-medida" className="block text-[12px] font-medium text-[#4B525E] mb-1">
                 Medida de mitigación
               </label>
               <input
+                id="decision-medida"
                 type="text"
                 value={title}
                 onChange={(e) => setTitle(e.target.value)}
@@ -335,14 +350,14 @@ function DecisionEvaluator({
             </div>
 
             <div>
-              <label className="block text-[12px] font-medium text-[#4B525E] mb-1">
+              <label htmlFor="decision-costo" className="block text-[12px] font-medium text-[#4B525E] mb-1">
                 Costo extraordinario de la medida (CLP)
               </label>
               <input
+                id="decision-costo"
                 type="text"
                 inputMode="numeric"
                 value={costClp}
-                aria-label="Costo extraordinario de la medida (CLP)"
                 aria-invalid={!validCost}
                 onChange={(e) => setCostClp(e.target.value)}
                 className="w-full h-9 px-3 rounded-[6px] border border-[#C8C5BA] bg-white text-[14px] font-mono"
@@ -353,17 +368,29 @@ function DecisionEvaluator({
             </div>
 
             <div>
-              <label className="block text-[12px] font-medium text-[#4B525E] mb-1">
+              <label htmlFor="decision-dias" className="block text-[12px] font-medium text-[#4B525E] mb-1">
                 Días por recuperar: <strong>{daysText(recoverDays)}</strong> (máx {daysText(maxRecover)})
               </label>
-              <input
-                type="range"
-                min={0}
-                max={maxRecover}
-                value={recoverDays}
-                onChange={(e) => setRecoverDays(Number(e.target.value))}
-                className="w-full accent-[#132347]"
-              />
+              <div className="flex items-center gap-2">
+                <button className="dx-icon" type="button" aria-label="Restar un día" disabled={!recoverDays}
+                  onClick={() => setRecoverDays(recoverDays - 1)}>
+                  <Minus />
+                </button>
+                <input
+                  id="decision-dias"
+                  type="range"
+                  min={0}
+                  max={maxRecover}
+                  value={recoverDays}
+                  aria-valuetext={daysText(recoverDays)}
+                  onChange={(e) => setRecoverDays(Number(e.target.value))}
+                  className="flex-1 min-w-0 h-11 accent-[#255776]"
+                />
+                <button className="dx-icon" type="button" aria-label="Sumar un día" disabled={recoverDays >= maxRecover}
+                  onClick={() => setRecoverDays(recoverDays + 1)}>
+                  <Plus />
+                </button>
+              </div>
             </div>
 
             <div className="text-[11.5px] text-[#6B7280] pt-1">
@@ -373,6 +400,7 @@ function DecisionEvaluator({
           </div>
 
           <div className="space-y-3">
+            {simulating && <p role="status" className="text-sm">Calculando el impacto de la medida…</p>}
             {simScenario && (
               <>
                 <div className="border border-[#E2E0D8] rounded-[8px] overflow-x-auto text-[13px]">
@@ -415,6 +443,7 @@ function DecisionEvaluator({
                 </div>
 
                 <div
+                  role="status"
                   className={`p-3.5 rounded-[8px] border flex items-center justify-between ${
                     benefitPositive
                       ? 'bg-[#F0FDF4] border-[#BBF7D0] text-[#166534]'
@@ -479,11 +508,12 @@ function DecisionEvaluator({
   );
 }
 
-export function RealPlanningView({ projects, path, navigate }: Props) {
+export function RealPlanningView({ user, projects, path, navigate }: Props) {
   const [portfolio, setPortfolio] = useState<RealPlanningProject[]>([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const [banner, setBanner] = useState<string | null>(null);
+  const [blockQuery, setBlockQuery] = useState('');
 
   const generation = useRef(0);
   const loadPortfolio = useCallback(async () => {
@@ -521,14 +551,22 @@ export function RealPlanningView({ projects, path, navigate }: Props) {
   const decisionMatch = path.match(DECISION_PATH_RE);
   const projectMatch = !decisionMatch ? path.match(PROJECT_PATH_RE) : null;
   const isTrabas = path === '/trabas' || path === '/trabas/';
+  const isPortfolio = path === '/portafolio' || path === '/portafolio/';
+
+  useEffect(() => {
+    if (!loading && isTrabas && /^#(bloqueos|traba-[a-z0-9_-]+)$/i.test(window.location.hash)) {
+      document.getElementById(window.location.hash.slice(1))?.scrollIntoView({ block: 'start' });
+    }
+  }, [isTrabas, loading]);
 
   if (loading) {
-    return <div className="text-[14px] text-[#4B525E]">Cargando planificación real desde Postgres...</div>;
+    return <div id={isPortfolio ? 'portafolio-obras' : undefined} tabIndex={-1} role="status">Cargando planificación…</div>;
   }
 
   if (error) {
     return (
-      <div className="p-4 rounded-[8px] bg-[#FEF2F2] border border-[#FECACA] text-[#991B1B] text-[14px]">
+      <div id={isPortfolio ? 'portafolio-obras' : undefined} tabIndex={-1} role="alert"
+        className="p-4 rounded-[8px] bg-[#FEF2F2] border border-[#FECACA] text-[#991B1B] text-[14px]">
         {error} <button className="underline" onClick={loadPortfolio}>Reintentar</button>
       </div>
     );
@@ -576,11 +614,14 @@ export function RealPlanningView({ projects, path, navigate }: Props) {
         .filter((c) => c.status === 'OPEN' || c.status === 'CONFIRMED')
         .map((c) => ({ project: p, constraint: c })),
     );
+    const matches = openConstraints.filter(({ project, constraint }) =>
+      matchesQuery(blockQuery, [project.code, project.name, constraint.wbsCode, constraint.taskName,
+        constraint.materialName, constraint.erpPoNumber, constraint.cause]));
 
     return (
       <div className="space-y-6">
         {banner && (
-          <div className="px-4 py-3 rounded-[8px] bg-[#F0FDF4] border border-[#BBF7D0] text-[#166534] text-[13px] flex items-center justify-between gap-2">
+          <div role="status" className="px-4 py-3 rounded-[8px] bg-[#F0FDF4] border border-[#BBF7D0] text-[#166534] text-[13px] flex items-center justify-between gap-2">
             <span className="inline-flex items-center gap-2 font-medium">
               <CheckCircle2 className="w-4 h-4 shrink-0" />
               {banner}
@@ -594,32 +635,52 @@ export function RealPlanningView({ projects, path, navigate }: Props) {
             </button>
           </div>
         )}
-        <WeeklyPlanPanel projects={projects} decisionProjects={portfolio.filter(p => p.canDecide).map(p => p.id)} onChanged={() => void loadPortfolio()} />
+        <div className="dx-jumps md:w-fit" role="group" aria-label="Ir a una sección de trabas">
+          {projects.length > 0 && <Jump id="plan-semanal"><CalendarDays size={17} /> Plan semanal</Jump>}
+          <Jump id="bloqueos"><TriangleAlert size={17} /> Bloqueos ({openConstraints.length})</Jump>
+        </div>
+        <div id="plan-semanal" tabIndex={-1}>
+          <WeeklyPlanPanel projects={projects} decisionProjects={portfolio.filter(p => p.canDecide).map(p => p.id)} onChanged={() => void loadPortfolio()} />
+        </div>
 
-        <section className="bg-white border border-[#E2E0D8] rounded-[8px] p-5 space-y-3">
-          <div className="flex items-center justify-between">
+        <section id="bloqueos" tabIndex={-1} className="bg-white border border-[#E2E0D8] rounded-[8px] p-5 space-y-3">
+          <div className="flex flex-wrap gap-2 items-center justify-between">
             <h2 className="text-[15px] font-semibold text-[#17191C]">
               Restricciones activas en Planificación ({openConstraints.length})
             </h2>
             <button
               type="button"
               onClick={() => void loadPortfolio()}
-              className="text-[12px] text-[#1C3D8C] hover:underline"
+              className="text-[12px] text-[#1C3D8C] hover:underline shrink-0 whitespace-nowrap min-h-11"
             >
               Actualizar
             </button>
           </div>
 
+          {(openConstraints.length > 0 || blockQuery) && (
+            <div className="flex flex-wrap items-center gap-3">
+              <FilterField label="Buscar obra, partida u OC" value={blockQuery} onChange={setBlockQuery} />
+              {blockQuery && <>
+                <span role="status" className="text-[13px]">{matches.length} de {openConstraints.length}</span>
+                <button type="button" className="dx-plan-jump" onClick={() => setBlockQuery('')}>
+                  <X size={16} /> Limpiar búsqueda
+                </button>
+              </>}
+            </div>
+          )}
           {openConstraints.length === 0 ? (
             <p className="text-[13px] text-[#6B7280]">
               Sin restricciones abiertas impactando el Gantt. Al subir una planificación semanal con quiebres, aparecerán aquí automáticamente.
             </p>
+          ) : matches.length === 0 ? (
+            <p className="text-[13px]">No hay bloqueos para esta búsqueda.</p>
           ) : (
             <div className="divide-y divide-[#ECEAE3]">
-              {openConstraints.map(({ project, constraint }) => (
+              {matches.map(({ project, constraint }) => (
                 <div
-                  key={constraint.id}
-                  className="py-3 flex flex-wrap items-center justify-between gap-3"
+                  key={constraint.id} id={'traba-' + constraint.id}
+                  aria-current={window.location.hash === '#traba-' + constraint.id ? 'location' : undefined}
+                  className="aria-[current=location]:bg-amber-50 py-3 flex flex-wrap items-center justify-between gap-3"
                 >
                   <div className="space-y-1">
                     <div className="flex items-center gap-2 text-[14px] font-semibold text-[#17191C]">
@@ -632,7 +693,7 @@ export function RealPlanningView({ projects, path, navigate }: Props) {
                       <span className="px-2 py-0.5 rounded bg-[#FEF2F2] text-[#B42318] font-medium">
                         +{daysText(constraint.slipDays)}
                       </span>
-                      {project.scenario && (
+                      {project.scenario && !project.scenario.unmodeledConstraintIds.includes(constraint.id) && (
                         <span className="font-semibold text-[#17191C]">
                           {formatClpString(project.scenario.totalClp)} ({formatUf(project.scenario.totalUf)})
                         </span>
@@ -645,6 +706,22 @@ export function RealPlanningView({ projects, path, navigate }: Props) {
                     </div>
                   </div>
 
+                  {constraint.materialName && (
+                    <p className="basis-full text-[13px] text-[#4B525E]">
+                      {constraint.cause} {constraint.erpSummary}
+                    </p>
+                  )}
+                  {canReportHse(user, project.id) && (
+                    <button type="button"
+                      className="min-h-11 rounded-md border border-[#E4B9B9] px-3 text-[13px] font-medium text-[#991B1B]"
+                      onClick={() => openHseReport({
+                        projectId: project.id, constraintId: constraint.id,
+                        front: (constraint.wbsCode + ' · ' + constraint.taskName).slice(0, 160),
+                        description: constraint.cause.slice(0, 2000),
+                      })}>
+                      Reportar urgencia HSE
+                    </button>
+                  )}
                   {!project.scenario || project.scenario.unmodeledConstraintIds.includes(constraint.id) ? (
                     <span className="text-[13px] text-[#92400E]">Sin partida vinculada · fuera del pronóstico</span>
                   ) : <button
@@ -690,7 +767,7 @@ export function RealPlanningView({ projects, path, navigate }: Props) {
         <button
           type="button"
           onClick={() => navigate('/portafolio', 'planning')}
-          className="text-[13px] font-medium text-[#1C3D8C] hover:underline inline-flex items-center gap-1.5"
+          className="dx-plan-jump"
         >
           <ArrowLeft className="w-4 h-4" />
           <span>Portafolio de obras</span>
@@ -712,6 +789,11 @@ export function RealPlanningView({ projects, path, navigate }: Props) {
           )}
         </div>
 
+        <div className="dx-jumps md:w-fit" role="group" aria-label="Ir a una sección de la obra">
+          {proj.scenario && <Jump id="gantt"><ChartGantt size={17} /> Gantt</Jump>}
+          <Jump id="presupuesto"><Wallet size={17} /> Presupuesto</Jump>
+          <Jump id="seguimiento"><ClipboardList size={17} /> Seguimiento</Jump>
+        </div>
         <PublishedPlan key={proj.id} view={proj} reload={loadPortfolio} />
         {!proj.scenario ? (
           <div className="bg-white border border-[#E2E0D8] rounded-[8px] p-5 text-[14px] text-[#4B525E]">
@@ -762,12 +844,14 @@ export function RealPlanningView({ projects, path, navigate }: Props) {
               </div>
             </div>
 
-            <RealGantt scenario={proj.scenario} taskNames={proj.taskNames} />
+            <div id="gantt" tabIndex={-1}>
+              <RealGantt scenario={proj.scenario} taskNames={proj.taskNames} />
+            </div>
           </>
         )}
 
         {/* 7 Budget Accounts */}
-        <section className="bg-white border border-[#E2E0D8] rounded-[8px] p-4 space-y-3">
+        <section id="presupuesto" tabIndex={-1} className="bg-white border border-[#E2E0D8] rounded-[8px] p-4 space-y-3">
           <h3 className="text-[14px] font-semibold text-[#17191C]">
             Presupuesto de obra (7 cuentas · CLP)
           </h3>
@@ -800,7 +884,7 @@ export function RealPlanningView({ projects, path, navigate }: Props) {
         </section>
 
         {/* Action Items & Chained AuditLog */}
-        <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
+        <div id="seguimiento" tabIndex={-1} className="grid grid-cols-1 lg:grid-cols-2 gap-4">
           <section className="bg-white border border-[#E2E0D8] rounded-[8px] p-4 space-y-2.5">
             <h3 className="text-[14px] font-semibold text-[#17191C] inline-flex items-center gap-1.5">
               <ClipboardList className="w-4 h-4 text-[#1C3D8C]" />
@@ -873,9 +957,13 @@ export function RealPlanningView({ projects, path, navigate }: Props) {
 
   // 4. Portfolio View (/portafolio)
   return (
-    <div className="space-y-6">
+    <div id="portafolio-obras" tabIndex={-1} className="space-y-6">
+      <div className="flex flex-wrap items-center justify-between gap-2">
+        <h2>Gantt y presupuesto por obra</h2>
+        <Jump id="plan-tres-semanas"><ArrowUp size={16} /> Volver al plan de 3 semanas</Jump>
+      </div>
       <section className="bg-white border border-[#E2E0D8] rounded-[8px] overflow-hidden">
-        <div className="px-4 py-3 bg-[#F6F5F1] border-b border-[#E2E0D8] grid grid-cols-12 text-[12px] font-medium text-[#4B525E]">
+        <div className="hidden sm:grid px-4 py-3 bg-[#F6F5F1] border-b border-[#E2E0D8] grid-cols-12 text-[12px] font-medium text-[#4B525E]">
           <span className="col-span-5">Obra</span>
           <span className="col-span-2">Fin previsto</span>
           <span className="col-span-2">Atraso</span>
@@ -888,22 +976,25 @@ export function RealPlanningView({ projects, path, navigate }: Props) {
               aria-label={p.name}
               type="button"
               onClick={() => navigate(`/obras/${p.id}`, 'planning')}
-              className="w-full px-4 py-3.5 grid grid-cols-12 items-center text-left hover:bg-[#FAF9F6] transition-colors"
+              className="w-full px-4 py-3.5 grid grid-cols-3 sm:grid-cols-12 gap-y-3 sm:items-center text-left hover:bg-[#FAF9F6] transition-colors"
             >
-              <div className="col-span-5 min-w-0 pr-2">
-                <div className="font-semibold text-[14px] text-[#17191C] truncate">
-                  {p.code} · {p.name}
+              <div className="col-span-full sm:col-span-5 min-w-0 sm:pr-2">
+                <div className="font-semibold text-[14px] text-[#17191C] flex items-center justify-between gap-2">
+                  <span>{p.code} · {p.name}</span>
+                  <ArrowRight size={16} className="shrink-0 text-[#255776]" />
                 </div>
-                <div className="text-[12px] text-[#6B7280] truncate">
+                <div className="text-[12px] text-[#6B7280]">
                   {p.location || 'Chile'} · Fijo diario {formatClpString(p.siteFixedDailyClp)}
                 </div>
               </div>
               {p.scenario ? (
                 <>
-                  <div className="col-span-2 text-[13px] text-[#17191C]">
+                  <div className="sm:col-span-2 text-[13px] text-[#17191C]">
+                    <div className="text-[12px] text-[#6B7280] sm:hidden">Fin previsto</div>
                     {formatShortDate(p.scenario.forecast.lastWorkDay)}
                   </div>
-                  <div className="col-span-2">
+                  <div className="sm:col-span-2">
+                    <div className="text-[12px] text-[#6B7280] sm:hidden">Atraso</div>
                     <span
                       className={`inline-flex items-center gap-1 text-[12.5px] font-medium ${
                         p.scenario.delayDays > 0 ? 'text-[#B42318]' : 'text-[#157347]'
@@ -917,7 +1008,8 @@ export function RealPlanningView({ projects, path, navigate }: Props) {
                       {daysText(p.scenario.delayDays)}
                     </span>
                   </div>
-                  <div className="col-span-3 text-right">
+                  <div className="sm:col-span-3 text-right">
+                    <div className="text-[12px] text-[#6B7280] sm:hidden">Sobrecosto</div>
                     <div className="font-semibold text-[13.5px] text-[#17191C]">
                       {formatClpString(p.scenario.totalClp)}
                     </div>
@@ -925,7 +1017,7 @@ export function RealPlanningView({ projects, path, navigate }: Props) {
                   </div>
                 </>
               ) : (
-                <div className="col-span-7 text-[13px] text-[#9CA3AF]">
+                <div className="col-span-full sm:col-span-7 text-[13px] text-[#6B7280]">
                   {p.planError ?? 'Sin planificación base cargada'}
                 </div>
               )}

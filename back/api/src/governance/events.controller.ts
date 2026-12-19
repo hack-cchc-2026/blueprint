@@ -1,7 +1,7 @@
 import {
   Controller,
   Get,
-  NotFoundException,
+  Body,
   Param,
   Post,
   Headers,
@@ -11,7 +11,7 @@ import {
 } from '@nestjs/common';
 import { JwtService } from '@nestjs/jwt';
 import { sessionAllowed } from '../auth/demo-session';
-import { authorizeProjectAccess } from '../common/guards/project.guard';
+import { HseAlertsService } from './hse-alerts.service';
 import { Observable, concatMap, filter, takeUntil, timer } from 'rxjs';
 import { JwtAuthGuard } from '../common/guards/jwt-auth.guard';
 import { CurrentUser } from '../common/decorators';
@@ -25,6 +25,7 @@ export class EventsController {
     private readonly events: RealtimeEventsService,
     private readonly jwt: JwtService,
     private readonly prisma: PrismaService,
+    private readonly hse: HseAlertsService,
   ) {}
 
   @Sse('stream')
@@ -66,15 +67,24 @@ export class EventsController {
   @Get('hse')
   @UseGuards(JwtAuthGuard)
   recentHse(@CurrentUser() user: AuthUserContext) {
-    return this.events.getRecentHse(user.tenantId).filter(e => this.visible(user, e));
+    return this.hse.list(user);
   }
 
-  @Post('hse/:id/dismiss')
+  @Post('hse')
   @UseGuards(JwtAuthGuard)
-  dismissHse(@CurrentUser() user: AuthUserContext, @Param('id') id: string) {
-    const event = this.recentHse(user).find(e => e.id === id);
-    if (!event) throw new NotFoundException();
-    if (event.projectId) authorizeProjectAccess(user, event.projectId, 'write');
-    return this.events.dismissHse(user.tenantId, id);
+  publishHse(@CurrentUser() user: AuthUserContext, @Body() body: unknown) {
+    return this.hse.publish(user, body);
+  }
+
+  @Post('hse/:id/ack')
+  @UseGuards(JwtAuthGuard)
+  ackHse(@CurrentUser() user: AuthUserContext, @Param('id') id: string) {
+    return this.hse.ack(user, id);
+  }
+
+  @Post('hse/:id/resolve')
+  @UseGuards(JwtAuthGuard)
+  resolveHse(@CurrentUser() user: AuthUserContext, @Param('id') id: string, @Body() body: unknown) {
+    return this.hse.resolve(user, id, body);
   }
 }

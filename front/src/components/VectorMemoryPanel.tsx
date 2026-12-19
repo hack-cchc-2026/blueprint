@@ -38,6 +38,7 @@ const SOURCE_LABELS: Record<string, string> = {
   AGENT_MISSION: 'Misiones Agente',
   SITE_EVENT: 'Eventos de Terreno',
   AUDIT_LOG: 'Bitácora Auditable',
+  ASSISTANT_CHAT: 'Chat Destrabito',
 };
 
 export function VectorMemoryPanel({ projects, canSync }: VectorMemoryPanelProps) {

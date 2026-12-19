@@ -78,13 +78,14 @@ async function save(
       if (receipt.current?.fingerprint !== fingerprint) {
         receipt.current = { fingerprint, key: crypto.randomUUID() };
       }
-      await api.receiveMaterial(editor.project.id, payload, receipt.current.key);
-      return 'Entrada registrada en la bodega de ' + editor.project.name + '.';
+      const result = await api.receiveMaterial(editor.project.id, payload, receipt.current.key);
+      return 'Entrada registrada en la bodega de ' + editor.project.name + ' · ' + result.folio +
+        (editor.project.erpReadOnly ? '. Conciliación ERP pendiente.' : '.');
     }
     case 'dispatch': {
       const result = await api.requestDispatch(editor.project.id, editor.order.id, editor.order.remainingQty, recipient);
       switch (result.status) {
-        case 'INTERNAL': return 'Solicitud interna registrada para ' + editor.order.poNumber + '. No se envió WhatsApp.';
+        case 'INTERNAL': return 'Solicitud al proveedor registrada para ' + editor.order.poNumber + '. No se envió WhatsApp.';
         case 'SIMULATED': return 'WhatsApp simulado. La orden sigue pendiente y el proveedor no recibió un mensaje real.';
         case 'UNKNOWN': return 'Envío sin confirmar. Revisa WhatsApp antes de volver a contactar al proveedor.';
         case 'PENDING': return 'Solicitud registrada para ' + editor.order.poNumber + '. Consulta el estado de WhatsApp en la orden.';
@@ -116,18 +117,20 @@ interface Props {
 const field = 'block w-full min-w-0 mt-1 h-9 px-2.5 rounded-[6px] border border-[#C8C5BA] bg-white font-normal';
 
 function ReceiptFields({ project }: { project: ProjectItem }) {
-  const [resourceId, setResourceId] = useState('');
+  const catalogOnly = project.warehouse?.catalog === false;
+  const receiptField = field + ' max-lg:min-h-11 max-lg:text-base';
+  const [resourceId, setResourceId] = useState(catalogOnly ? project.resources?.[0]?.id ?? '' : '');
   const [quantities, setQuantities] = useState<Record<string, string>>({});
   const selected = project.resources?.find(r => r.id === resourceId);
   return (
     <>
       <label className="w-full min-w-0">Material
-        <select className={field} name="resourceId" value={resourceId} onChange={e => setResourceId(e.target.value)}>
-          <option value="">Nuevo material</option>
+        <select className={receiptField} name="resourceId" value={resourceId} onChange={e => setResourceId(e.target.value)}>
+          {!catalogOnly && <option value="">Nuevo material</option>}
           {project.resources?.map(r => <option key={r.id} value={r.id}>{r.sku} · {r.name} ({r.unit})</option>)}
         </select>
       </label>
-      <fieldset disabled={!!selected} className={selected ? 'hidden' : 'contents'}>
+      {!catalogOnly && <fieldset disabled={!!selected} className={selected ? 'hidden' : 'contents'}>
           <label className="flex-1 min-w-0 basis-32">Código (SKU)
             <input className={field} name="sku" required maxLength={40} placeholder="CEM-01" />
           </label>
@@ -137,14 +140,15 @@ function ReceiptFields({ project }: { project: ProjectItem }) {
           <label className="flex-1 min-w-0 basis-24">Unidad
             <input className={field} name="unit" required maxLength={24} placeholder="kg" />
           </label>
-      </fieldset>
+      </fieldset>}
       <label className="flex-1 min-w-0 basis-40">Cantidad recibida{selected && ' (' + selected.unit + ')'}
-        <input className={field} name="quantity" type="number" required
+        <input className={receiptField} name="quantity" type="number" required
           value={quantities[resourceId] ?? ''}
           onChange={e => setQuantities({ ...quantities, [resourceId]: e.target.value })}
           min="0.001" step="0.001" max="1000000000" />
       </label>
-      <p className="w-full text-[#4B525E] font-normal">La cantidad se suma a las existencias de {project.name}.</p>
+      <p className="w-full text-[#4B525E] font-normal">La cantidad{selected && ' de ' + selected.name} se suma al inventario local de {project.name}.
+        {project.erpReadOnly && ' El ERP debe confirmar la recepción por separado.'}</p>
     </>
   );
 }
@@ -171,6 +175,14 @@ export function ProjectEditor({ editor, busy, setBusy, onCancel, onSaved, onDirt
   const blocked = stale || !!order && (!preview || !!preview.recipient && !delivery);
   const deleting = editor.kind === 'delete';
   const editing = (editor.kind === 'project' && editor.project) || (editor.kind === 'building' && editor.building);
+  const title = {
+    project: editing ? 'Editar obra' : 'Nueva obra',
+    hours: 'Cambiar horario',
+    building: editing ? 'Editar edificio' : 'Agregar edificio',
+    delete: 'Eliminar edificio',
+    receipt: 'Entrada de material',
+    dispatch: 'Solicitar despacho',
+  }[editor.kind];
   const submitLabel = deleting ? 'Eliminar edificio'
     : editor.kind === 'receipt' ? 'Registrar entrada'
     : editor.kind === 'dispatch' ? (!preview || (preview.recipient && !delivery) ? 'Confirmar solicitud'
@@ -208,9 +220,10 @@ export function ProjectEditor({ editor, busy, setBusy, onCancel, onSaved, onDirt
   }
 
   return (
-    <form onSubmit={submit} onChange={order ? undefined : onDirty} aria-busy={busy}
+    <form onSubmit={submit} onChange={order ? undefined : onDirty} aria-busy={busy} aria-label={title}
       className={`rounded-[6px] border p-3 sm:p-3.5 text-[13px] font-medium [overflow-wrap:anywhere] ${deleting
       ? 'border-red-200 bg-red-50' : 'border-[#E2E0D8] bg-[#F6F5F1]'}`}>
+      {!order && <h2 className="mb-3">{title}</h2>}
       <fieldset disabled={busy} className="flex min-w-0 flex-wrap items-end gap-3 disabled:opacity-60 [&>label]:min-w-0">
         {editor.kind === 'project' && (
           <>
@@ -232,7 +245,7 @@ export function ProjectEditor({ editor, busy, setBusy, onCancel, onSaved, onDirt
         {editor.kind === 'receipt' && <ReceiptFields project={editor.project} />}
         {editor.kind === 'dispatch' && (
           <div className="w-full space-y-1 [overflow-wrap:anywhere]">
-            <p>Solicitar despacho de {editor.order.poNumber} · {editor.project.name}</p>
+            <h2>Solicitar despacho de {editor.order.poNumber} · {editor.project.name}</h2>
             <p>{editor.order.supplierName} · {editor.order.resource.name} · {formatQuantity(editor.order.remainingQty, editor.order.resource.unit)}</p>
             {!preview && !error && <p role="status">Consultando contacto y conexión de WhatsApp…</p>}
             {preview?.reason && <p className="text-amber-800">{preview.reason}</p>}
@@ -261,7 +274,7 @@ export function ProjectEditor({ editor, busy, setBusy, onCancel, onSaved, onDirt
               </div>
             )}
             {preview && (!preview.recipient || delivery === 'internal') && (
-              <p className="font-normal">Solo se registrará la solicitud interna. Debes contactar al proveedor por separado.</p>
+              <p className="font-normal">Solo quedará el registro en la OC. Debes contactar al proveedor por separado.</p>
             )}
           </div>
         )}
@@ -269,6 +282,7 @@ export function ProjectEditor({ editor, busy, setBusy, onCancel, onSaved, onDirt
           <>
             <fieldset className="min-w-0 w-full">
               <legend className="mb-1">Días laborales</legend>
+              <p className="mb-2 text-xs font-normal text-slate-600">Esta jornada regula las gestiones automáticas. La Gantt mantiene los días corridos.</p>
               <div className="flex flex-wrap gap-2">
                 {Object.entries(DAY_LABELS).map(([day, label]) => (
                   <label key={day} className="inline-flex items-center gap-1.5 rounded-md border border-[#C8C5BA] bg-white px-2 py-2 cursor-pointer has-checked:bg-[#EBF0FA] has-checked:border-[#1C3D8C]">
@@ -311,10 +325,10 @@ export function ProjectEditor({ editor, busy, setBusy, onCancel, onSaved, onDirt
             <p className="font-normal">Esta acción no se puede deshacer. La bodega y el presupuesto de la obra se conservan.</p>
           </div>
         )}
-        <div className="flex min-w-0 flex-wrap gap-2">
-          <button type="submit" disabled={busy || blocked} className={`min-h-9 px-3 rounded-[6px] disabled:opacity-50 text-white ${deleting
+        <div className="dx-form-actions flex min-w-0 flex-wrap gap-2">
+          <button type="submit" disabled={busy || blocked} className={`min-h-11 px-3 rounded-[6px] disabled:opacity-50 text-white ${deleting
             ? 'bg-red-700 hover:bg-red-800' : 'bg-[#1C3D8C] hover:bg-[#153070]'}`}>
-            {submitLabel}
+            {busy ? (deleting ? 'Eliminando…' : 'Guardando…') : submitLabel}
           </button>
           <button type="button" onClick={onCancel} className="h-9 px-3 rounded-[6px] border border-[#C8C5BA] bg-white">
             Cancelar

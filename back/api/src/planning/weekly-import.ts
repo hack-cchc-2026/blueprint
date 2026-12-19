@@ -37,7 +37,7 @@ function localDate(raw: string, line: number) {
   return date;
 }
 
-function readRows(buffer: Buffer, filename: string) {
+export function readRows(buffer: Buffer, filename: string) {
   try {
     // CSV must stay text. SheetJS otherwise guesses dates and numbers, changing WBS 001 to 1.
     const csv = /\.csv$/i.test(filename);

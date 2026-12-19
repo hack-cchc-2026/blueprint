@@ -60,7 +60,7 @@ function PlanForm({ view, reload, cancel }: Props & { cancel: () => void }) {
     <fieldset className="plan-stack" disabled={saving}>
       <div>
         <h3>{current ? 'Nueva versión' : 'Línea base'}</h3>
-        <p className="muted">Usamos días corridos. Cada publicación conserva las versiones anteriores y la línea base.</p>
+        <p className="muted">La Gantt usa días corridos, incluidos fines de semana y feriados. Editar la jornada de la obra cambia los horarios de gestión y conserva las fechas de la Gantt.</p>
       </div>
       <div className="plan-fields">
         <label>Inicio de obra<input type="date" name="startDate" defaultValue={current?.startDate} required /></label>
@@ -119,7 +119,7 @@ export function PublishedPlan({ view, reload }: Props) {
     <div className="row">
       {current ? <div className="inline">
         <h3>Plan vigente · v{current.version}</h3>
-        <span className="cut-date"><CalendarDays size={14} />Corte {current.valuationDate}</span>
+        <span className="cut-date"><CalendarDays size={14} />Corte {current.valuationDate} · Días corridos</span>
       </div> : <span className="muted">{canPublish ? 'Define la planificación inicial de la obra.' : 'Sin línea base publicada'}</span>}
       {!editing && <div className="inline">
         <button className="outline-btn" onClick={reload}><RefreshCw size={14} />Actualizar</button>

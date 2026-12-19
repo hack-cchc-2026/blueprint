@@ -19,6 +19,16 @@ export class AiController {
     return this.aiService.ask(user, body);
   }
 
+  @Post('automation-draft')
+  draftAutomation(@Body() body: unknown) {
+    return this.aiService.draftAutomation(body);
+  }
+
+  @Post('plan')
+  plan(@Body() body: unknown) {
+    return this.aiService.plan(body);
+  }
+
   @Post('classify')
   classify(@CurrentUser() user: AuthUserContext, @Body() body: unknown) {
     return this.aiService.classify(user, body);

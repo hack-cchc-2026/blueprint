@@ -9,6 +9,7 @@ import {
   CONTACT_TYPE_4M,
   CONTACT_TYPE_LABELS,
   ContactTypes,
+  contactChannels,
   type ContactType,
 } from '@destraba/shared';
 import { z } from 'zod';
@@ -69,6 +70,16 @@ function normText(value?: string | null): string {
 
 function companyKey(value?: string | null) {
   return normText(value).replace(/\b(spa|ltda|s\.?a)\.?$/, '').trim();
+}
+
+function validatedChannels(phone?: string | null, email?: string | null, preferredChannel?: string) {
+  const channels = contactChannels({
+    phone, email, preferredChannel: ContactChannelEnum.safeParse(preferredChannel).data,
+  });
+  if (channels.phoneError || channels.emailError) {
+    throw new BadRequestException(channels.phoneError || channels.emailError!);
+  }
+  return { phone: channels.phone, email: channels.email, preferredChannel: channels.preferredChannel };
 }
 
 @Injectable()
@@ -243,9 +254,7 @@ export class ContactsService {
         contactType: data.contactType,
         specialty: data.specialty?.trim() || null,
         roleLabel: data.roleLabel?.trim() || null,
-        phone: data.phone?.trim() || null,
-        email: data.email?.trim() || null,
-        preferredChannel: data.preferredChannel,
+        ...validatedChannels(data.phone, data.email, data.preferredChannel),
         slaMinutes: data.slaMinutes,
         erpSupplierMatch: data.erpSupplierMatch?.trim() || data.company?.trim() || null,
         agentNotes: data.agentNotes?.trim() || null,
@@ -306,11 +315,7 @@ export class ContactsService {
     const nextEmail =
       parsed.data.email !== undefined ? parsed.data.email?.trim() || null : existing.email;
 
-    if (!nextPhone && !nextEmail) {
-      throw new BadRequestException(
-        'El contacto debe mantener al menos un teléfono o un correo electrónico.',
-      );
-    }
+    const channels = validatedChannels(nextPhone, nextEmail, parsed.data.preferredChannel ?? existing.preferredChannel);
 
     const updated = await this.prisma.externalContact.update({
       where: { id: existing.id, tenantId: ctx.tenantId, projectId: existing.projectId },
@@ -329,11 +334,7 @@ export class ContactsService {
         ...(parsed.data.roleLabel !== undefined
           ? { roleLabel: parsed.data.roleLabel?.trim() || null }
           : {}),
-        phone: nextPhone,
-        email: nextEmail,
-        ...(parsed.data.preferredChannel !== undefined
-          ? { preferredChannel: parsed.data.preferredChannel }
-          : {}),
+        ...channels,
         ...(parsed.data.slaMinutes !== undefined
           ? { slaMinutes: parsed.data.slaMinutes }
           : {}),
@@ -416,11 +417,16 @@ export class ContactsService {
 
     // Never substitute a different person for an explicit request. Do not guess
     // when two people are equally qualified for an automatic match.
-    if (params.contactId) return contacts.find((c) => c.id === params.contactId) ?? null;
+    const usable = (contact?: typeof contacts[number]) => {
+      if (!contact) return null;
+      const { phone, email, phoneError, emailError } = contactChannels({ phone: contact.phone, email: contact.email });
+      return phoneError || emailError ? null : { ...contact, phone, email };
+    };
+    if (params.contactId) return usable(contacts.find((c) => c.id === params.contactId));
     const unique = (rows: typeof contacts) => {
       const local = rows.filter(c => c.projectId === params.projectId);
       const candidates = local.length ? local : rows;
-      return candidates.length === 1 ? candidates[0] : null;
+      return candidates.length === 1 ? usable(candidates[0]) : null;
     };
     if (params.byTypeOnly) return params.contactType ? unique(contacts) : null;
     const supplier = companyKey(params.supplierName);

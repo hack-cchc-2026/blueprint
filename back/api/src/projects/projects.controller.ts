@@ -1,5 +1,6 @@
 import { Body, Controller, Delete, Get, Header, Param, Patch, Post, Query, UseGuards } from '@nestjs/common';
 import { ProjectsService } from './projects.service';
+import { WarehouseService } from './warehouse.service';
 import { JwtAuthGuard } from '../common/guards/jwt-auth.guard';
 import { RolesGuard } from '../common/guards/roles.guard';
 import { CurrentUser, RequireTenantRoles } from '../common/decorators';
@@ -8,7 +9,7 @@ import type { AuthUserContext } from '../common/tenant-context';
 @Controller('projects')
 @UseGuards(JwtAuthGuard, RolesGuard)
 export class ProjectsController {
-  constructor(private readonly projectsService: ProjectsService) {}
+  constructor(private readonly projectsService: ProjectsService, private readonly warehouse: WarehouseService) {}
 
   @Get()
   list(@CurrentUser() user: AuthUserContext) {
@@ -32,13 +33,33 @@ export class ProjectsController {
   }
 
   @Post(':id/material-receipts')
-  @RequireTenantRoles('TENANT_ADMIN', 'OPERATIONS_MANAGER')
   receiveMaterial(
     @CurrentUser() user: AuthUserContext,
     @Param('id') id: string,
     @Body() body: unknown,
   ) {
     return this.projectsService.receiveMaterial(user, id, body);
+  }
+
+  @Get(':id/internal-dispatches')
+  @Header('Cache-Control', 'no-store')
+  internalDispatches(
+    @CurrentUser() user: AuthUserContext, @Param('id') id: string, @Query('includeCompleted') includeCompleted?: string,
+  ) {
+    return this.warehouse.list(user, id, includeCompleted === 'true');
+  }
+
+  @Post(':id/internal-dispatches')
+  requestInternalDispatch(@CurrentUser() user: AuthUserContext, @Param('id') id: string, @Body() body: unknown) {
+    return this.warehouse.request(user, id, body);
+  }
+
+  @Patch(':id/internal-dispatches/:requestId')
+  fulfillInternalDispatch(
+    @CurrentUser() user: AuthUserContext, @Param('id') id: string,
+    @Param('requestId') requestId: string, @Body() body: unknown,
+  ) {
+    return this.warehouse.fulfill(user, id, requestId, body);
   }
 
   @Get(':id/purchase-orders/:orderId/dispatch-preview')

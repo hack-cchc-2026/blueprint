@@ -1,4 +1,8 @@
-import { useCallback, useDeferredValue, useEffect, useMemo, useRef, useState } from 'react';
+import { matchesQuery } from '../industrial/FilterField';
+import { useInboxDetail } from '../industrial/useInboxDetail';
+import { prefersReducedMotion } from '../industrial/motion';
+import { ArrowLeft, ChevronRight } from 'lucide-react';
+import { useLayoutEffect, useCallback, useDeferredValue, useEffect, useMemo, useRef, useState } from 'react';
 import {
   MessageSquare,
   RefreshCw,
@@ -6,10 +10,11 @@ import {
   Send,
   User,
 } from 'lucide-react';
-import { WaMediaAttachment } from './WhatsappPanel';
+import { WaMediaAttachment, waDeliveryText } from './WhatsappPanel';
 import {
   api,
   PROJECT_ROLE_TEXT,
+  type ProjectItem,
   type TenantUserItem,
   type WaMessageItem,
   type WaMediaInfo,
@@ -18,6 +23,7 @@ import {
 
 interface WhatsappWebPanelProps {
   users: TenantUserItem[];
+  projects: ProjectItem[];
 }
 
 interface ChatBubble {
@@ -26,6 +32,8 @@ interface ChatBubble {
   text: string;
   timestamp: string;
   senderName: string;
+  delivered?: boolean;
+  projectCode?: string;
   media?: WaMediaInfo;
 }
 
@@ -79,10 +87,12 @@ function initials(name: string): string {
     .join('');
 }
 
-export function WhatsappWebPanel({ users }: WhatsappWebPanelProps) {
+export function WhatsappWebPanel({ users, projects }: WhatsappWebPanelProps) {
   const [messages, setMessages] = useState<WaMessageItem[]>([]);
   const [status, setStatus] = useState<WaStatusResponse | null>(null);
   const [statusError, setStatusError] = useState(false);
+  const [showLink, setShowLink] = useState(false);
+  const [projectByThread, setProjectByThread] = useState<Record<string, string>>({});
   const [messagesError, setMessagesError] = useState(false);
   const [mode, setMode] = useState<WaStatusResponse['transportMode']>();
   const [selectedKey, setSelectedKey] = useState<string>('');
@@ -90,7 +100,9 @@ export function WhatsappWebPanel({ users }: WhatsappWebPanelProps) {
   const [drafts, setDrafts] = useState<Record<string, string>>({});
   const [sendingKey, setSendingKey] = useState('');
   const [feedback, setFeedback] = useState<Record<string, string>>({});
-  const messagesEndRef = useRef<HTMLDivElement>(null);
+  const messagesBox = useRef<HTMLDivElement>(null);
+  const pinned = useRef(true);
+  const previousThread = useRef('');
   const poll = useRef<AbortController | null>(null);
   const send = useRef<AbortController | null>(null);
 
@@ -103,6 +115,7 @@ export function WhatsappWebPanel({ users }: WhatsappWebPanelProps) {
       api.waStatus(signal).then(st => {
         if (controller.signal.aborted) return;
         setStatus(st);
+        if (!st.canLink || st.status !== 'QR_READY') setShowLink(false);
         setMode(st.transportMode);
         setStatusError(false);
       }).catch(() => {
@@ -154,6 +167,7 @@ export function WhatsappWebPanel({ users }: WhatsappWebPanelProps) {
       map.set(key, {
         key,
         phone: u.phone,
+        projectId: u.projectRoles.length === 1 ? u.projectRoles[0].projectId : undefined,
         name: u.fullName,
         roleLabel,
         messages: [],
@@ -202,6 +216,8 @@ export function WhatsappWebPanel({ users }: WhatsappWebPanelProps) {
         text: msg.rawText,
         timestamp: msg.capturedAt,
         senderName: isOutbound ? 'Destraba' : msg.senderName || msg.senderRef,
+        delivered: extracted?.delivered,
+        projectCode: projects.find(p => p.id === msg.projectId)?.code,
         media: extracted?.media,
       });
       thread.lastTimestamp = msg.capturedAt;
@@ -213,19 +229,12 @@ export function WhatsappWebPanel({ users }: WhatsappWebPanelProps) {
       if (!a.lastTimestamp && b.lastTimestamp) return 1;
       return b.lastTimestamp.localeCompare(a.lastTimestamp);
     });
-  }, [users, messages, mode]);
+  }, [users, messages, mode, projects]);
 
   const deferredSearch = useDeferredValue(search);
 
   const filteredThreads = useMemo(() => {
-    const q = deferredSearch.trim().toLowerCase();
-    if (!q) return threads;
-    return threads.filter(
-      (t) =>
-        t.name.toLowerCase().includes(q) ||
-        t.phone.toLowerCase().includes(q) ||
-        t.roleLabel.toLowerCase().includes(q),
-    );
+    return threads.filter(t => matchesQuery(deferredSearch, [t.name, t.phone, t.roleLabel]));
   }, [threads, deferredSearch]);
 
   const threadByKey = useMemo(
@@ -233,16 +242,32 @@ export function WhatsappWebPanel({ users }: WhatsappWebPanelProps) {
     [threads],
   );
 
-  const activeThread = threadByKey.get(selectedKey) || threads[0] || null;
-  const draftKey = mode + ':' + activeThread?.key;
+  const selection = threadByKey.get(selectedKey);
+  const inbox = useInboxDetail(selection?.key ?? '');
+  const activeThread = selection || threads[0] || null;
+  const threadKey = mode + ':' + activeThread?.key;
+  const selectedProject = projectByThread[threadKey] ?? activeThread?.projectId ?? (projects.length === 1 ? projects[0].id : '');
+  const projectId = projects.some(p => p.id === selectedProject) ? selectedProject : '';
+  const draftKey = threadKey + ':' + projectId;
   const draft = drafts[draftKey] ?? '';
-  const activeCount = activeThread?.messages.length || 0;
-  const canSend = status?.canSend && status.status === 'CONNECTED' &&
+  const canSend = status?.readyToSend && !!projectId &&
     !activeThread?.readOnly && !!draft.trim() && !sendingKey;
 
-  useEffect(() => {
-    messagesEndRef.current?.scrollIntoView({ behavior: 'smooth' });
-  }, [draftKey, activeCount]);
+  const draftThreads = useMemo(() => new Set(Object.keys(drafts).filter(key => drafts[key].trim())
+    .map(key => key.slice(0, key.lastIndexOf(':')))), [drafts]);
+
+  // Keep the user's place while they are reading older messages.
+  const lastMessage = activeThread?.messages.at(-1);
+  useLayoutEffect(() => {
+    const box = messagesBox.current;
+    const viewKey = threadKey + ':' + inbox.detail;
+    const changed = previousThread.current !== viewKey;
+    if (!box?.clientHeight) { previousThread.current = ''; return; }
+    previousThread.current = viewKey;
+    if (changed || pinned.current || lastMessage?.direction === 'outbound') {
+      box.scrollTo({ top: box.scrollHeight, behavior: changed || prefersReducedMotion() ? 'instant' : 'smooth' });
+    }
+  }, [threadKey, lastMessage?.id, inbox.detail]);
 
   async function handleSend(e: React.FormEvent) {
     e.preventDefault();
@@ -254,27 +279,26 @@ export function WhatsappWebPanel({ users }: WhatsappWebPanelProps) {
     report('Esperando confirmación de WhatsApp…');
     let queued = false;
     try {
-      const { jobId } = await api.waSend(activeThread.phone, draft.trim(), activeThread.projectId, mode);
+      const { jobId } = await api.waSend(activeThread.phone, draft.trim(), projectId, mode);
       queued = true;
+      report(waDeliveryText({ status: 'PENDING' }));
       const signal = AbortSignal.any([controller.signal, AbortSignal.timeout(30000)]);
       while (!controller.signal.aborted) {
-        const { status } = await api.waSendStatus(jobId, signal);
-        if (status === 'PENDING') {
+        const result = await api.waSendStatus(jobId, signal);
+        if (result.status === 'PENDING') {
           await new Promise(resolve => window.setTimeout(resolve, 750));
           continue;
         }
-        if (status === 'FAILED') {
-          report('Falló el envío. Revisa el número y la conversación antes de volver a intentar.');
-        } else {
+        report(waDeliveryText(result, mode));
+        if (result.status === 'SENT') {
           setDrafts(old => ({ ...old, [draftKey]: '' }));
-          report(mode === 'sim' ? 'Mensaje simulado.' : 'WhatsApp confirmó el envío.');
           void loadData();
         }
         break;
       }
     } catch (err) {
       if (!controller.signal.aborted) report(!queued && err instanceof Error
-        ? err.message : 'No se pudo confirmar el envío. Revisa WhatsApp antes de repetirlo.');
+        ? err.message : waDeliveryText({ status: 'UNKNOWN' }));
     } finally {
       send.current = null;
       setSendingKey('');
@@ -282,17 +306,33 @@ export function WhatsappWebPanel({ users }: WhatsappWebPanelProps) {
   }
 
   return (
-    <div className="bg-white overflow-hidden flex flex-col lg:flex-row flex-1 min-h-0 h-full w-full">
-      {/* Left Sidebar - WhatsApp Web style */}
-      <aside className="w-full lg:w-[320px] shrink-0 border-b lg:border-b-0 lg:border-r border-[#E2E0D8] flex flex-col min-h-0 bg-white max-h-[240px] lg:max-h-none">
-        <div className="h-14 px-4 bg-[#008069] text-white flex items-center justify-between shrink-0">
+    <div data-detail={inbox.detail} className="dx-conversations bg-white overflow-hidden flex flex-col lg:flex-row flex-1 min-h-0 h-full w-full">
+      {(status?.blockedReason || status?.status === 'QR_READY') && <div className="dx-link-status">
+        {status?.blockedReason && <p className="p-3 bg-amber-50 text-sm">{status.blockedReason}</p>}
+        {status?.status === 'QR_READY' && (
+          <div className="p-3 bg-amber-50 text-sm overflow-y-auto shrink-0">
+            <p className="font-semibold">Falta vincular WhatsApp</p>
+            {status.canLink && status.qrDataUrl ? <>
+              <button type="button" className="underline py-2" onClick={() => setShowLink(!showLink)}>
+                {showLink ? 'Ocultar código QR' : 'Vincular WhatsApp'}
+              </button>
+              {showLink && <>
+                <p>Desde Dispositivos vinculados en el teléfono de trabajo, escanea el código.</p>
+                <img src={status.qrDataUrl} alt="Código QR para vincular WhatsApp" className="w-64 max-w-full" />
+              </>}
+            </> : !status.blockedReason && <p>Pide a administración que vincule el teléfono de trabajo.</p>}
+          </div>
+        )}
+      </div>}
+      <aside className="w-full lg:w-[320px] shrink-0 border-b lg:border-b-0 lg:border-r border-[#E2E0D8] flex flex-col min-h-0 bg-white">
+        <div className="h-14 px-4 dx-channel flex items-center justify-between shrink-0">
           <div className="flex items-center gap-2">
             <MessageSquare className="w-5 h-5" />
             <span className="font-semibold text-[15px]">WhatsApp de obra</span>
           </div>
           <div className="flex items-center gap-2">
-            <span className="px-2 py-0.5 rounded-full text-[11px] bg-white/15">
-              {statusError ? 'Sin conexión' : mode === 'sim' ? 'Simulador' :
+            <span className="px-2 py-0.5 rounded-full text-[11px] bg-[#E9F5F2] text-[#206849]">
+              {statusError ? 'Sin conexión' : status?.status === 'QR_READY' ? 'Vínculo pendiente' : mode === 'sim' ? 'Simulador' :
                 status?.status === 'CONNECTED' ? 'En línea' : status ? 'Sin conexión' : 'Cargando…'}
             </span>
             <button
@@ -310,10 +350,11 @@ export function WhatsappWebPanel({ users }: WhatsappWebPanelProps) {
           <div className="relative">
             <Search className="w-4 h-4 text-[#6B7280] absolute left-3 top-1/2 -translate-y-1/2" />
             <input
-              type="text"
+              type="search"
+              aria-label="Buscar contacto o cargo"
               value={search}
               onChange={(e) => setSearch(e.target.value)}
-              placeholder="Buscar contacto o cargo..."
+              placeholder="Buscar contacto o cargo"
               className="w-full h-9 pl-9 pr-3 rounded-[8px] bg-white border border-[#E2E0D8] text-[13px] focus:outline-none focus:border-[#008069]"
             />
           </div>
@@ -321,20 +362,32 @@ export function WhatsappWebPanel({ users }: WhatsappWebPanelProps) {
 
         {messagesError && <p role="alert" className="px-3 py-2 text-xs text-red-800">No se pudo actualizar la bandeja.</p>}
         <div className="flex-1 overflow-y-auto divide-y divide-[#F0EFEA]">
+          {!search.trim() && !threads.length && status && !messagesError && (
+            <p className="p-4 text-center text-sm">Aún no hay conversaciones.</p>
+          )}
+          {search.trim() && !filteredThreads.length && (
+            <div className="dx-no-chats">
+              <p role="status">No encontramos conversaciones.</p>
+              <button type="button" onClick={() => setSearch('')}>Ver todas</button>
+            </div>
+          )}
           {filteredThreads.map((t) => {
             const selected = activeThread?.key === t.key;
+            const hasDraft = draftThreads.has(mode + ':' + t.key);
             return (
               <button
                 key={t.key}
                 type="button"
-                onClick={() => {
+                aria-pressed={selected}
+                onClick={e => {
                   setSelectedKey(t.key);
+                  inbox.open(e.currentTarget);
                 }}
                 className={`w-full px-3.5 py-3 flex items-center gap-3 text-left transition-colors ${
                   selected ? 'bg-[#E9F5F2]' : 'hover:bg-[#F6F5F1]'
                 }`}
               >
-                <div className="w-10 h-10 rounded-full bg-[#132347] text-white text-[13px] font-semibold flex items-center justify-center shrink-0">
+                <div className="w-10 h-10 dx-avatar text-[13px] font-semibold flex items-center justify-center shrink-0">
                   {initials(t.name) || <User className="w-4 h-4" />}
                 </div>
                 <div className="min-w-0 flex-1">
@@ -353,9 +406,10 @@ export function WhatsappWebPanel({ users }: WhatsappWebPanelProps) {
                   </div>
                   <div className="text-[11px] text-[#008069] truncate">{t.roleLabel}</div>
                   <div className="text-[12px] text-[#6B7280] truncate mt-0.5">
-                    {t.lastPreview}
+                    {hasDraft && <strong className="text-orange-800">Borrador · </strong>}{t.lastPreview}
                   </div>
                 </div>
+                <ChevronRight size={16} className="lg:hidden text-slate-400" />
               </button>
             );
           })}
@@ -363,12 +417,15 @@ export function WhatsappWebPanel({ users }: WhatsappWebPanelProps) {
       </aside>
 
       {/* Right Chat Canvas */}
-      <section className="flex-1 flex flex-col min-w-0 min-h-0 overflow-hidden bg-[#EFEAE2]">
+      <section ref={inbox.pane} className="flex-1 flex flex-col min-w-0 min-h-0 overflow-hidden bg-[#EEF4F7]">
         {activeThread ? (
           <>
-            <header className="h-14 px-5 bg-[#F0F2F5] border-b border-[#D9DBD5] flex items-center justify-between shrink-0">
+            <header className="h-14 px-5 bg-white border-b border-[#D9DBD5] flex items-center justify-between shrink-0">
               <div className="flex items-center gap-3 min-w-0">
-                <div className="w-9 h-9 rounded-full bg-[#132347] text-white text-[12px] font-semibold flex items-center justify-center shrink-0">
+                <button type="button" aria-label="Volver a chats" className="dx-inbox-back dx-icon" onClick={inbox.back}>
+                  <ArrowLeft size={20} />
+                </button>
+                <div className="w-9 h-9 dx-avatar text-[12px] font-semibold flex items-center justify-center shrink-0">
                   {initials(activeThread.name)}
                 </div>
                 <div className="min-w-0">
@@ -380,13 +437,25 @@ export function WhatsappWebPanel({ users }: WhatsappWebPanelProps) {
                   </div>
                 </div>
               </div>
+              {mode === 'sim' && <span className="lg:hidden text-xs font-semibold text-sky-900">Simulador</span>}
             </header>
+            {inbox.detail && (messagesError || statusError) && (
+              <div role="alert" className="lg:hidden bg-amber-50 px-3 text-xs flex items-center justify-between gap-2">
+                {statusError ? 'Sin conexión con WhatsApp.' : 'No se pudieron actualizar los mensajes.'}
+                <button type="button" className="underline min-h-11" onClick={() => void loadData()}>Reintentar</button>
+              </div>
+            )}
 
-            <div className="flex-1 overflow-y-auto px-5 py-4 space-y-2.5">
+            <div ref={messagesBox} className="dx-messages flex-1 overflow-y-auto px-5 py-4 space-y-2.5"
+              onScroll={e => {
+                const box = e.currentTarget;
+                pinned.current = box.scrollHeight - box.scrollTop - box.clientHeight < 64;
+              }}>
               {activeThread.messages.length === 0 ? (
                 <div className="h-full flex items-center justify-center">
                   <div className="bg-white/90 px-4 py-2.5 rounded-[8px] text-[13px] text-[#54656F] shadow-xs">
-                    Aún no hay mensajes con {activeThread.name}. Escribe abajo para iniciar una coordinación.
+                    Aún no hay mensajes con {activeThread.name}.
+                    {status?.readyToSend && !activeThread.readOnly && ' Escribe abajo para iniciar una coordinación.'}
                   </div>
                 </div>
               ) : (
@@ -397,7 +466,7 @@ export function WhatsappWebPanel({ users }: WhatsappWebPanelProps) {
                   >
                     <div
                       className={`max-w-[82%] rounded-[8px] px-3.5 py-2 shadow-xs text-[13.5px] leading-snug text-[#111B21] ${
-                        m.direction === 'outbound' ? 'bg-[#D9FDD3]' : 'bg-white'
+                        m.direction === 'outbound' ? 'bg-[#DFEFE8]' : 'bg-white'
                       }`}
                     >
                       <div className="text-[11px] font-semibold text-[#008069] mb-0.5">
@@ -407,6 +476,9 @@ export function WhatsappWebPanel({ users }: WhatsappWebPanelProps) {
                         {m.media ? <WaMediaAttachment eventId={m.id} media={m.media} /> : renderWaText(m.text)}
                       </div>
                       <div className="flex items-center justify-end gap-1 mt-1 text-[10.5px] text-[#667781]">
+                        {m.projectCode && <span>{m.projectCode} · </span>}
+                        {m.direction === 'outbound' && <span>{mode === 'sim' ? 'Simulado' :
+                          m.delivered ? 'Entregado' : 'Enviado · Entrega sin verificar'}</span>}
                         <span>
                           {new Date(m.timestamp).toLocaleTimeString('es-CL', {
                             hour: '2-digit',
@@ -418,7 +490,6 @@ export function WhatsappWebPanel({ users }: WhatsappWebPanelProps) {
                   </div>
                 ))
               )}
-              <div ref={messagesEndRef} />
             </div>
 
             {feedback[draftKey] && (
@@ -427,19 +498,32 @@ export function WhatsappWebPanel({ users }: WhatsappWebPanelProps) {
               </div>
             )}
 
+            {!activeThread.readOnly && status?.canSend && (
+              <label className="flex items-center gap-2 bg-white text-xs px-3 py-1">
+                Obra
+                <select aria-label="Obra del mensaje" className="flex-1 min-w-0 h-9 rounded border px-2"
+                  value={projectId} disabled={!!sendingKey}
+                  onChange={e => setProjectByThread({ ...projectByThread, [threadKey]: e.target.value })}>
+                  <option value="">Selecciona una obra</option>
+                  {projects.map(p => <option value={p.id} key={p.id}>{p.code} · {p.name}</option>)}
+                </select>
+              </label>
+            )}
+
             {activeThread.readOnly || status?.canSend === false ? (
-              <p className="bg-white p-3 text-center text-sm">{activeThread.readOnly || 'No tienes permiso para enviar mensajes.'}</p>
+              <p className="bg-white p-3 text-center text-sm">{activeThread.readOnly || 'Conversación de solo lectura.'}</p>
             ) : <form
               onSubmit={handleSend}
-              className="p-3 bg-[#F0F2F5] border-t border-[#D9DBD5] flex items-center gap-2.5 shrink-0"
+              className="p-3 bg-white border-t border-[#D9DBD5] flex items-center gap-2.5 shrink-0"
             >
               <input
                 type="text"
                 value={draft}
                 maxLength={2000}
-                disabled={!mode || sendingKey === draftKey}
+                disabled={!mode || !projectId || sendingKey === draftKey}
                 onChange={(e) => {
                   const value = e.target.value;
+                  setProjectByThread(old => ({ ...old, [threadKey]: projectId }));
                   setSelectedKey(activeThread.key);
                   setDrafts(old => ({ ...old, [draftKey]: value }));
                   setFeedback(old => ({ ...old, [draftKey]: '' }));
@@ -450,8 +534,8 @@ export function WhatsappWebPanel({ users }: WhatsappWebPanelProps) {
               <button
                 type="submit"
                 disabled={!canSend}
-                className="w-10 h-10 rounded-full bg-[#008069] hover:bg-[#006B58] disabled:opacity-50 text-white flex items-center justify-center shrink-0 transition-colors"
-                title="Enviar mensaje"
+                className="w-10 h-10 dx-submit disabled:opacity-50 flex items-center justify-center shrink-0 transition-colors"
+                aria-label="Enviar mensaje" title="Enviar mensaje"
               >
                 <Send className="w-4 h-4" />
               </button>

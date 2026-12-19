@@ -21,7 +21,8 @@ export type VectorSourceType =
   | 'AUTOMATION_RUN'
   | 'AGENT_MISSION'
   | 'SITE_EVENT'
-  | 'AUDIT_LOG';
+  | 'AUDIT_LOG'
+  | 'ASSISTANT_CHAT';
 
 export interface VectorDocInput {
   tenantId: string;

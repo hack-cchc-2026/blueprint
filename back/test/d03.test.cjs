@@ -70,23 +70,29 @@ test('the live event stream rechecks project access per event, including after r
   const { EventsController } = require('../api/dist/governance/events.controller');
   const { RealtimeEventsService } = require('../api/dist/governance/realtime-events.service');
   const events = new RealtimeEventsService();
+  const { HseAlertsService } = require('../api/dist/governance/hse-alerts.service');
+  const rows = [];
+  const db = { $transaction: fn => fn({ hseAlert: {
+    findMany: ({ where }) => rows.filter(row => where.projectId.in.includes(row.projectId) && where.status.not === 'RESOLVED'),
+    findFirst: ({ where }) => rows.find(row => where.id === row.id && where.projectId.in.includes(row.projectId)),
+  } }) };
   let roles = [{ projectId: 'north', role: 'AUDITOR_ITO' }];
   const controller = new EventsController(events, {
     verifyAsync: async () => ({ sub: 'a', tenantId: 't', exp: Date.now() / 1000 + 60 }),
   }, { user: { findFirst: async () => ({
     isDemo: false, membership: { role: 'MEMBER' }, projectRoles: roles,
-  }) } });
+  }) } }, new HseAlertsService(db, {}, events));
   const seen = [];
   await assert.rejects(controller.stream('session'), {status: 401});
   const subscription = (await controller.stream('Bearer session')).subscribe(({ data }) => seen.push(data.projectId));
   try {
     const alert = projectId => events.emit({ type: 'hse_alert', projectId, tenantId: 't', title:'QA', detail:'QA' });
-    alert('south');
     const north = alert('north');
+    rows.push(north, alert('south'));
     await new Promise(resolve => setImmediate(resolve));
     const viewer = { tenantRole: 'MEMBER', tenantId: 't', projectRoles: roles };
-    assert.deepEqual(controller.recentHse(viewer).map(e => e.id), [north.id]);
-    assert.throws(() => controller.dismissHse(viewer, north.id), { status: 403 });
+    assert.deepEqual((await controller.recentHse(viewer)).map(e => e.id), [north.id]);
+    await assert.rejects(controller.ackHse(viewer, north.id), { status: 403 });
     roles = [];
     alert('north');
     await new Promise(resolve => setImmediate(resolve));

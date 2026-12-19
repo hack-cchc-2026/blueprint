@@ -1,0 +1,490 @@
+/* Map the legacy panel utilities inside the workspace only. Login and registration share some components. */
+@layer utilities {
+  .industrial {
+    & [class~='text-[#17191C]'],
+    & [class~='text-[#132347]'] {
+      color: var(--dx-ink);
+    }
+    & [class~='text-[#6B7280]'],
+    & [class~='text-[#4B525E]'] {
+      color: var(--dx-muted);
+    }
+    & [class~='text-[#1C3D8C]'] {
+      color: #255776;
+    }
+    & [class~='bg-[#FAF9F6]'],
+    & [class~='bg-[#F6F5F1]'],
+    & [class~='bg-[#F8F9FA]'] {
+      background-color: var(--dx-soft);
+    }
+    & [class~='bg-[#EFEDE7]'],
+    & [class~='bg-[#EBF0FA]'] {
+      background-color: #e9f1f7;
+    }
+    & [class~='hover:bg-[#F6F5F1]']:hover,
+    & [class~='hover:bg-[#EFEDE7]']:hover,
+    & [class~='hover:bg-[#EBF0FA]']:hover {
+      background-color: #e6eff5;
+    }
+    & [class~='border-[#E2E0D8]'],
+    & [class~='border-[#EFEDE7]'],
+    & [class~='border-[#ECEAE3]'],
+    & [class~='border-[#D9DBD5]'] {
+      border-color: var(--dx-line);
+    }
+    & [class~='border-[#C8C5BA]'],
+    & [class~='border-[#C5D4F2]'] {
+      border-color: #bdcdd7;
+    }
+    & [class~='border-[#1C3D8C]'] {
+      border-color: #a0bbcc;
+    }
+    & [class~='bg-[#132347]']:not(button).text-white {
+      color: #214861;
+      background: #dfedf6;
+    }
+    & [class~='bg-[#132347]']:not(.text-white) {
+      background-color: #355e79;
+    }
+    & .bg-white.border {
+      border-radius: 9px;
+      box-shadow: 0 2px 3px #13334504;
+    }
+    & .font-numeric {
+      font-family: ui-monospace, monospace;
+    }
+    & :is(input, textarea, select):not([type='checkbox'], [type='radio'], [type='range']) {
+      border-radius: 7px;
+      min-width: 0;
+    }
+    & button[class~='bg-[#132347]'].text-white,
+    & button[class~='bg-[#1C3D8C]'].text-white,
+    & .dx-submit {
+      color: var(--dx-ink);
+      background: linear-gradient(#ffa85f, var(--dx-accent));
+      border-radius: 7px;
+      border-color: #f58c39;
+      box-shadow:
+        inset 0 0 0 1px #f58c39,
+        0 1px 2px #713e181a;
+      font-weight: 700;
+    }
+    &
+      :is(
+        button[class~='bg-[#132347]'].text-white,
+        button[class~='bg-[#1C3D8C]'].text-white,
+        .dx-submit
+      ):enabled:hover {
+      background: #ffab67;
+    }
+    & [class~='bg-[#132347]'].text-white[aria-pressed='true'] {
+      background: white;
+      color: var(--dx-ink);
+      box-shadow: inset 0 -3px var(--dx-accent);
+    }
+  }
+}
+.dx-content h3:not(.dx-project-heading h3) {
+  letter-spacing: -0.012em;
+}
+.dx-content .destraba-dot-canvas {
+  background-color: #eaf4fa;
+  background-image: radial-gradient(#abc2d2 1px, transparent 1px);
+}
+.dx-hse-banner {
+  background: #fff1ed;
+  border-bottom: 1px solid #ebad9b;
+  color: #902716;
+}
+.dx-hse-banner button {
+  border: 1px solid #ebad9b;
+  background: white;
+}
+.dx-channel {
+  background: #fff;
+  color: var(--dx-ink);
+  border-bottom: 1px solid var(--dx-line);
+  gap: 6px;
+}
+.dx-channel > div:first-child span {
+  font: 600 21px/1.08 var(--dx-display);
+}
+.dx-channel button[title] {
+  display: grid;
+  place-items: center;
+  min-height: 40px;
+  min-width: 36px;
+}
+.dx-avatar {
+  border-radius: 7px;
+  background: #e8f0f4;
+  color: #355268;
+}
+.dx-tabs {
+  display: flex;
+  gap: 5px;
+  flex-wrap: wrap;
+}
+.dx-tabs button {
+  min-height: 42px;
+  border: 1px solid transparent;
+}
+.dx-tabs .bg-white {
+  border-color: #bfcdd6;
+  box-shadow: inset 0 -2px var(--dx-accent);
+  font-weight: 650;
+}
+.industrial .planning {
+  --ink: var(--dx-ink);
+  --line: var(--dx-line);
+  --blue: #255776;
+  --dim: var(--dx-muted);
+}
+.industrial .planning .primary-btn {
+  background: var(--dx-accent);
+  color: var(--dx-ink);
+}
+.industrial .planning .primary-btn:enabled:hover {
+  background: #ffab67;
+}
+.industrial .planning .bar.float,
+.industrial .planning .key-float {
+  background: #5282a1;
+}
+@media (max-width: 950px) {
+  .industrial :is(input, textarea, select):not([type='checkbox'], [type='radio'], [type='range']) {
+    font-size: 16px;
+  }
+  .industrial main :is(button.h-10, button.h-9, button.min-h-10, input.h-10, select.h-10, .dx-tabs button) {
+    min-height: 44px;
+  }
+  .industrial main :is(input, select, textarea) {
+    max-width: 100%;
+  }
+  .dx-tabs {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+  .dx-tabs button {
+    height: auto;
+    line-height: 1.25;
+    padding: 6px 8px;
+    text-align: left;
+  }
+  .dx-content > .dx-live {
+    flex-wrap: wrap;
+  }
+  .dx-inbox .dx-channel {
+    padding-inline: 10px;
+  }
+}
+@media (max-width: 560px) {
+  .dx-content .space-y-6 > :not(:last-child),
+  .dx-content .space-y-5 > :not(:last-child) {
+    margin-bottom: 12px;
+  }
+  .dx-content .dx-channel > div:first-child span {
+    font-size: 18px;
+  }
+  .dx-inbox .dx-channel > div:first-child svg {
+    display: none;
+  }
+  .dx-content .dx-channel > div {
+    gap: 4px;
+  }
+  .dx-content .dx-channel > div:first-child {
+    min-width: 0;
+  }
+  .dx-inbox .dx-channel button[title] {
+    min-width: 32px;
+  }
+  .industrial .dx-content .dx-tabs button {
+    font-size: 12px;
+  }
+}
+
+/* Contacts, team directory and communications */
+.dx-team .dx-person {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+.dx-person .dx-avatar,
+.dx-rule-icon {
+  display: grid;
+  place-items: center;
+  flex: none;
+  width: 36px;
+  height: 36px;
+  font-size: 12px;
+  font-weight: 700;
+}
+.dx-team td:first-child {
+  position: relative;
+  padding-left: 62px;
+}
+.dx-person .dx-avatar {
+  position: absolute;
+  left: 16px;
+}
+.dx-team td:first-child .font-numeric {
+  font-family: inherit;
+  white-space: normal;
+  font-size: 13px;
+}
+.dx-team td select {
+  border-color: #bdcdd7;
+}
+.dx-team tbody > tr {
+  border-color: var(--dx-line);
+}
+.dx-prompts {
+  display: grid;
+  gap: 0;
+}
+.dx-prompts button {
+  padding: 12px 0;
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  border-bottom: 1px solid var(--dx-line);
+  font-size: 13px;
+  font-weight: 550;
+  color: #2b516c;
+}
+.dx-prompts button:before {
+  content: '↳';
+  font-size: 18px;
+  font-weight: 500;
+}
+.dx-prompts button:hover {
+  background: var(--dx-soft);
+}
+.industrial[data-section='assistant'] main h3 {
+  font: 600 21px var(--dx-display);
+}
+.dx-inbox .dx-calls {
+  overflow-y: auto;
+}
+.dx-calls > form {
+  flex: none;
+}
+.dx-calls > div:last-child {
+  flex: 1 0 auto;
+  overflow: visible;
+}
+.dx-calls > .dx-channel {
+  position: sticky;
+  top: 0;
+  z-index: 2;
+}
+@media (max-width: 767px) {
+  .dx-team td:first-child {
+    font-size: 15px;
+    padding-bottom: 4px;
+  }
+  .dx-team td:nth-child(2) {
+    white-space: normal;
+  }
+  .dx-team td:nth-child(2) > div {
+    flex-wrap: wrap;
+  }
+  .dx-team .dx-person strong {
+    font-weight: 650;
+  }
+  .dx-team .dx-avatar {
+    top: 3px;
+  }
+  .dx-team td:nth-child(3) select {
+    min-height: 44px;
+  }
+}
+
+/* Workflows and planning share the same separators, grid and toolbar treatments. */
+.dx-rules {
+  background: white;
+  border: 1px solid var(--dx-line);
+  border-radius: 9px;
+}
+.dx-rule {
+  padding: 16px var(--dx-pad);
+  cursor: pointer;
+  border-bottom: 1px solid var(--dx-line);
+}
+.dx-rule:hover {
+  background: #f8fbfc;
+}
+.dx-rule:last-child {
+  border: none;
+}
+.dx-rule-main {
+  display: grid;
+  gap: 6px;
+}
+.dx-rule-controls,
+.dx-rule-footer,
+.dx-add-rule {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+.dx-rule-footer {
+  font-size: 12px;
+  margin-top: 9px;
+}
+.dx-rule-controls [role='switch'] {
+  position: relative;
+}
+.dx-rule-controls [role='switch']:before {
+  content: '';
+  position: absolute;
+  inset: -10px 0;
+}
+.dx-rule-controls button[title] {
+  width: 44px;
+  height: 44px;
+  border-radius: 7px;
+}
+.dx-add-rule {
+  width: 100%;
+  justify-content: center;
+  padding: 12px;
+  color: var(--dx-rust);
+}
+.dx-add-rule span:first-child {
+  color: inherit;
+  width: 24px;
+  height: 24px;
+  border: 0;
+}
+.dx-week {
+  background: #edf5fa;
+  border-color: var(--dx-line);
+  box-shadow: inset 3px 0 var(--dx-accent);
+}
+.dx-week > span:first-child {
+  font: 600 20px var(--dx-display);
+  text-transform: none;
+  letter-spacing: 0;
+}
+.dx-lookahead {
+  border-top: 3px solid #6891a9;
+}
+.dx-lookahead h2 {
+  margin-block: 6px;
+}
+@media (min-width: 730px) {
+  .dx-rule-main {
+    grid-template-columns: 40px 1fr auto;
+    gap: 3px 14px;
+    align-items: center;
+  }
+  .dx-rule-controls {
+    display: contents;
+  }
+  .dx-rule-icon {
+    grid-area: 1/1/3/2;
+  }
+  .dx-rule-controls > div {
+    grid-area: 1/3/3/4;
+  }
+  .dx-rule-main > div:not(.dx-rule-controls) {
+    grid-column: 2;
+  }
+  .dx-rule-footer {
+    margin-left: 54px;
+  }
+}
+
+.dx-editor-toolbar {
+  top: var(--dx-header);
+}
+.dx-contacts th:nth-child(1) {
+  width: 34%;
+}
+.dx-contacts th:nth-child(2) {
+  width: 22%;
+}
+.dx-contacts th:nth-child(3) {
+  width: 21%;
+}
+.dx-contacts th:nth-child(4) {
+  width: 23%;
+}
+.dx-contacts td:last-child > div {
+  flex-wrap: wrap;
+}
+.dx-contacts td:last-child span {
+  border-radius: 5px;
+}
+.dx-contacts td:nth-child(3) {
+  white-space: normal;
+}
+.dx-contacts td:first-child .truncate:first-child {
+  font-weight: 650;
+}
+@media (max-width: 950px) {
+  .dx-editor-toolbar {
+    top: calc(var(--dx-header) + 30px);
+  }
+}
+@media (max-width: 760px), (min-width: 1024px) and (max-width: 1230px) {
+  .dx-contacts,
+  .dx-contacts tbody {
+    display: block;
+  }
+  .dx-contacts thead {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    overflow: hidden;
+    clip-path: inset(50%);
+  }
+  .dx-contacts tbody tr {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) auto;
+    align-items: center;
+    gap: 2px 6px;
+    padding: 12px 14px;
+    border-color: var(--dx-line);
+  }
+  .dx-contacts td {
+    padding: 0;
+    min-width: 0;
+  }
+  .dx-contacts td:first-child {
+    grid-column: 1/-1;
+  }
+  .dx-contacts td:nth-child(2) {
+    grid-column: 1/-1;
+    padding-left: 48px;
+  }
+  .dx-contacts td:nth-child(3) {
+    padding-left: 48px;
+  }
+  .dx-contacts td:nth-child(3) span {
+    font-size: 12px;
+  }
+  .dx-contacts td:last-child {
+    max-width: 130px;
+  }
+  .dx-contacts td:last-child span {
+    white-space: normal;
+    text-align: center;
+  }
+}
+@media (max-height: 580px) and (max-width: 950px) {
+  .dx-mobile-picker,
+  .dx-header,
+  .dx-editor-toolbar {
+    position: relative;
+    top: auto;
+  }
+  .dx-inbox .dx-header {
+    margin-bottom: 0;
+  }
+  .dx-inbox .dx-identity {
+    display: none;
+  }
+}

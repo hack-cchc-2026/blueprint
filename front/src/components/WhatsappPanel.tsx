@@ -1,6 +1,14 @@
 import { useEffect, useState } from 'react';
-import { ExternalLink, FileText, Image as ImageIcon, MessageSquare, Mic, RefreshCw, Send, Sparkles } from 'lucide-react';
-import { api, type WaMediaInfo, type WaMessageItem, type WaStatusResponse } from '../lib/api';
+import { Radio, ExternalLink, FileText, Image as ImageIcon, MessageSquare, Mic, RefreshCw, Send, Sparkles } from 'lucide-react';
+import { api, type ProjectItem, type WaMediaInfo, type WaMessageItem, type WaStatusResponse } from '../lib/api';
+
+export function waDeliveryText(result: Awaited<ReturnType<typeof api.waSendStatus>>, mode?: 'real' | 'sim') {
+  if (result.status === 'PENDING') return 'Mensaje en cola. Esperando confirmación de WhatsApp…';
+  if (result.status === 'UNKNOWN') return 'Envío sin confirmar. Revisa WhatsApp antes de repetirlo.';
+  if (result.status === 'FAILED') return 'Falló el envío. Revisa el número y la conexión antes de volver a intentar.';
+  if (mode === 'sim') return 'Mensaje simulado. Ningún envío real.';
+  return result.delivered ? 'Entregado al dispositivo del destinatario.' : 'WhatsApp confirmó el envío. Entrega sin verificar.';
+}
 
 function formatBytes(bytes: number): string {
   if (bytes < 1024) return `${bytes} B`;
@@ -158,7 +166,7 @@ const STATUS_BADGE: Record<string, { label: string; style: string }> = {
     style: 'bg-[#EDF7F1] border-[#B7E1C8] text-[#157347]',
   },
   QR_READY: {
-    label: 'Listo para vincular',
+    label: 'Falta vincular WhatsApp',
     style: 'bg-[#FDF3EC] border-[#F5CBB0] text-[#B84A0E]',
   },
   STARTING: {
@@ -187,8 +195,9 @@ const STATUS_BADGE: Record<string, { label: string; style: string }> = {
   },
 };
 
-export function WhatsappPanel({ mode }: { mode: 'real' | 'sim' }) {
+export function WhatsappPanel({ mode, projects }: { mode: 'real' | 'sim'; projects: ProjectItem[] }) {
   const [status, setStatus] = useState<WaStatusResponse | null>(null);
+  const [projectId, setProjectId] = useState(projects.length === 1 ? projects[0].id : '');
   const [messages, setMessages] = useState<WaMessageItem[]>([]);
   const [to, setTo] = useState('+569');
   const [body, setBody] = useState('');
@@ -247,15 +256,11 @@ export function WhatsappPanel({ mode }: { mode: 'real' | 'sim' }) {
           timer = window.setTimeout(() => check(id), 1500);
           return;
         }
-        if (result.status === 'SENT') {
-          setBody('');
-          setFeedback(mode === 'sim' ? 'Mensaje simulado.' : 'WhatsApp confirmó el envío del mensaje.');
-        } else {
-          setFeedback('Falló el envío. Revisa el número y la conversación antes de volver a intentar.');
-        }
+        if (result.status === 'SENT') setBody('');
+        setFeedback(waDeliveryText(result, mode));
       } catch {
         if (controller.signal.aborted) return;
-        setFeedback('No se pudo confirmar el envío. Revisa WhatsApp antes de repetirlo.');
+        setFeedback(waDeliveryText({ status: 'UNKNOWN' }));
       }
       setJobId(null);
     }
@@ -268,7 +273,7 @@ export function WhatsappPanel({ mode }: { mode: 'real' | 'sim' }) {
 
   const busy = sending || !!jobId;
   const modeChanged = status && mode !== status.transportMode;
-  const canSend = status?.canSend && status.status === 'CONNECTED' && !busy && !modeChanged &&
+  const canSend = status?.readyToSend && projects.some(p => p.id === projectId) && !busy && !modeChanged &&
     /^\+?[0-9 ()-]+$/.test(to.trim()) && /^[1-9]\d{7,14}$/.test(to.replace(/\D/g, '')) && !!body.trim();
 
   async function handleSend(e: React.FormEvent) {
@@ -277,7 +282,7 @@ export function WhatsappPanel({ mode }: { mode: 'real' | 'sim' }) {
     setSending(true);
     setFeedback(null);
     try {
-      const job = await api.waSend(to, body, undefined, mode);
+      const job = await api.waSend(to, body, projectId, mode);
       setJobId(job.jobId);
       setFeedback('Mensaje en cola. Esperando confirmación de WhatsApp…');
     } catch (err) {
@@ -290,30 +295,18 @@ export function WhatsappPanel({ mode }: { mode: 'real' | 'sim' }) {
   const badge = STATUS_BADGE[status?.status || 'OFFLINE'] || STATUS_BADGE.OFFLINE;
 
   return (
-    <div className="space-y-6">
-      <div className="flex flex-col items-start gap-3 sm:flex-row sm:items-center sm:justify-between">
-        <div>
-          <h2 className="text-[17px] font-semibold text-[#17191C]">WhatsApp de la obra</h2>
-          <p className="text-[13px] text-[#4B525E]">
-            Consulta la conexión y los mensajes recibidos por tu constructora.
-          </p>
-        </div>
-        <button
-          type="button"
-          onClick={() => setRefresh(value => value + 1)}
-          className="h-9 px-3 rounded-[6px] border border-[#C8C5BA] bg-white hover:bg-[#F6F5F1] text-[13px] inline-flex shrink-0 items-center gap-1.5"
-        >
-          <RefreshCw className="w-3.5 h-3.5" strokeWidth={1.75} />
-          Actualizar
-        </button>
-      </div>
-
-      <div className="grid grid-cols-1 lg:grid-cols-2 gap-5">
-        <div className="bg-white border border-[#E2E0D8] rounded-[8px] p-5 space-y-4">
-          <div className="flex flex-wrap gap-2 items-center justify-between">
-            <span className="text-[14px] font-semibold text-[#17191C]">Estado de la conexión</span>
+    <div className="dx-dev-stack">
+      <div className="dx-dev-columns dx-wa-columns">
+        <div className="dx-card dx-dev-panel">
+          <div className="dx-panel-heading">
+            <h2><Radio size={19}/>Estado de la conexión</h2>
+            <button type="button" className="dx-refresh" onClick={() => setRefresh(value => value + 1)}>
+              <RefreshCw size={15} /> Actualizar
+            </button>
+          </div>
+          <div>
             <span className={`px-2.5 py-1 rounded-[4px] border text-[12px] font-medium ${badge.style}`}>
-              {badge.label}
+              {status?.transportMode === 'sim' ? 'Simulador' : badge.label}
             </span>
           </div>
 
@@ -321,7 +314,9 @@ export function WhatsappPanel({ mode }: { mode: 'real' | 'sim' }) {
             <p role="alert" className="text-[13px] text-[#B42318]">
               No se pudo consultar la conexión. Se volverá a intentar automáticamente.
             </p>
-          ) : status?.qrDataUrl && status.status === 'QR_READY' ? (
+          ) : status?.blockedReason ? (
+            <p role="status" className="text-sm">{status.blockedReason}</p>
+          ) : status?.canLink && status.qrDataUrl && status.status === 'QR_READY' ? (
             <div className="flex flex-col items-center p-4 rounded-[6px] bg-[#F6F5F1] border border-[#E2E0D8]">
               <img
                 src={status.qrDataUrl}
@@ -354,8 +349,14 @@ export function WhatsappPanel({ mode }: { mode: 'real' | 'sim' }) {
           )}
 
           {status?.canSend && (
-            <form onSubmit={handleSend} className="pt-4 border-t border-[#E2E0D8] space-y-3">
-              <div className="text-[14px] font-semibold text-[#17191C]">Enviar mensaje de prueba</div>
+            <form onSubmit={handleSend} className="dx-dev-form pt-4 border-t border-[#E2E0D8]">
+              <h2>Enviar mensaje de prueba</h2>
+              <label htmlFor="wa-project" className="text-xs font-medium text-[#4B525E] -mb-2">Obra del mensaje</label>
+              <select id="wa-project" required disabled={busy} value={projectId}
+                onChange={event => setProjectId(event.target.value)} className="w-full h-10 border rounded text-sm">
+                <option value="">Selecciona la obra del mensaje</option>
+                {projects.map(p => <option key={p.id} value={p.id}>{p.code} · {p.name}</option>)}
+              </select>
               {modeChanged && <p role="alert">El modo de WhatsApp cambió. Recarga la página antes de enviar.</p>}
               {feedback && (
                 <div role="status" className="px-3 py-2 rounded-[6px] bg-[#EBF0FA] border border-[#C5D4F2] text-[#1C3D8C] text-[13px]">
@@ -395,7 +396,7 @@ export function WhatsappPanel({ mode }: { mode: 'real' | 'sim' }) {
               <button
                 type="submit"
                 disabled={!canSend}
-                className="h-10 px-4 rounded-[6px] bg-[#1C3D8C] hover:bg-[#153070] text-white text-[14px] font-medium inline-flex shrink-0 items-center gap-2 disabled:opacity-60"
+                className="dx-action"
               >
                 <Send className="w-4 h-4" strokeWidth={1.75} />
                 {busy ? 'Enviando...' : 'Enviar por WhatsApp'}
@@ -404,10 +405,9 @@ export function WhatsappPanel({ mode }: { mode: 'real' | 'sim' }) {
           )}
         </div>
 
-        <div className="bg-white border border-[#E2E0D8] rounded-[8px] p-5 flex flex-col">
-          <div className="flex items-center gap-2 text-[14px] font-semibold text-[#17191C] mb-4">
-            <MessageSquare className="w-4 h-4 text-[#1C3D8C]" strokeWidth={1.75} />
-            <span>Últimos mensajes recibidos ({messages.length})</span>
+        <div className="dx-card dx-dev-panel">
+          <div className="dx-panel-heading">
+            <h2><MessageSquare size={19}/>Últimos mensajes recibidos ({messages.length})</h2>
           </div>
           {messagesError && (
             <p role="alert" className="text-[13px] text-[#B42318]">No se pudo actualizar la bandeja de mensajes.</p>
@@ -417,11 +417,11 @@ export function WhatsappPanel({ mode }: { mode: 'real' | 'sim' }) {
               No hay mensajes de WhatsApp disponibles para tu cuenta.
             </div>
           ) : (
-            <div className="space-y-3 overflow-y-auto max-h-[480px]">
+            <div className="dx-dev-messages">
               {messages.map((m) => (
                 <div
                   key={m.id}
-                  className="p-3.5 rounded-[6px] bg-[#F6F5F1] border border-[#E2E0D8] space-y-1"
+                  className="space-y-1"
                 >
                   <div className="flex flex-wrap gap-2 items-center justify-between text-[12px] text-[#4B525E]">
                     <span className="font-medium text-[#17191C]">

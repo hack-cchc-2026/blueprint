@@ -7,14 +7,14 @@ process.env.WA_DEFAULT_TENANT_SLUG = 'andes';
 const admin = { tenantSlug: 'andes', tenantId: 'a', tenantRole: 'TENANT_ADMIN', userId: 'u', projectRoles: [] };
 const other = { ...admin, tenantSlug: 'litoral', tenantId: 'b' };
 const member = { ...admin, tenantRole: 'MEMBER' };
-const valid = { to: '+56 9 1234-5678', message: ' aviso ' };
+const valid = { to: '+56 9 1234-5678', message: ' aviso ', projectId: 'one' };
 const connected = { status: 'CONNECTED', sessionId: 'current', info: null, qrDataUrl: null };
 
 function setup(snapshot = connected) {
   const jobs = [];
   const saved = [];
   const service = new WhatsappService({
-    project: { findFirst: async () => null },
+    project: { findFirst: async ({where}) => where.id === 'one' && where.tenantId === 'a' ? { id: 'one' } : null },
     tenant: { findUnique: async () => ({ id: 'a', status: 'ACTIVE' }) },
     user: {
       findFirst: async ({ where }) => {
@@ -57,11 +57,53 @@ test('no outbound job without a live session', async () => {
   }
 });
 
+test('QR pairing, a disconnected worker and a missing session cannot be mistaken for a working link', async () => {
+  const qr = setup({ status: 'QR_READY', qrDataUrl: 'data:image/png;base64,AA==', info: null });
+  assert.equal((await qr.service.getStatus(admin)).readyToSend, false);
+  assert.equal((await qr.service.getStatus(member)).canLink, false);
+  const noSession = setup({ status: 'CONNECTED', qrDataUrl: null, info: null });
+  assert.equal((await noSession.service.getStatus(admin)).readyToSend, false);
+  assert.equal((await setup().service.getStatus(admin)).readyToSend, true);
+  assert.equal((await setup().service.getStatus(member)).readyToSend, false);
+});
+
+test('public demo sessions cannot pair the worker or send external messages', async t => {
+  const env = process.env.NODE_ENV;
+  t.after(() => { if (env === undefined) delete process.env.NODE_ENV; else process.env.NODE_ENV = env; });
+  process.env.NODE_ENV = 'demo';
+  const { service, jobs } = setup();
+  const qr = setup({ status: 'QR_READY', qrDataUrl: 'data:image/png;base64,AA==', info: null });
+  assert.equal((await qr.service.getStatus(admin)).qrDataUrl, null);
+  assert.equal((await service.getStatus(admin)).readyToSend, false);
+  assert.equal(await service.getDispatchTransport(admin), null);
+  await assert.rejects(service.sendMessage(admin, valid), { status: 403 });
+  assert.equal(jobs.length, 0);
+});
+
+test('provider acceptance, device confirmation, pre-send failure and ambiguous disconnect remain distinct', async () => {
+  const { service, saved } = setup();
+  const job = { name: 'send-wa', data: { tenantId: 'a', requestedByUserId: 'u', projectId:'one' }, getState: async () => 'completed' };
+  service.outboundQueue.getJob = async () => job;
+  const status = () => service.getSendStatus(admin, '1');
+  assert.deepEqual(await status(), { status: 'SENT', delivered: false });
+  job.returnvalue = { delivered: true };
+  assert.deepEqual(await status(), { status: 'SENT', delivered: true });
+  await service.recordSentMessage('1');
+  assert.equal(saved[0].extractedJson.delivered, true);
+  job.getState = async () => 'unknown';
+  assert.equal((await status()).status, 'UNKNOWN');
+  job.getState = async () => 'failed';
+  job.failedReason = 'La sesión de WhatsApp cambió.';
+  assert.equal((await status()).status, 'FAILED');
+  job.failedReason = 'WhatsApp no confirmó el envío.';
+  assert.equal((await status()).status, 'UNKNOWN');
+});
+
 test('rejects invalid destinations, blank text and unrelated projects before enqueue', async () => {
   const { service, jobs } = setup();
   for (const change of [
     { to: 'abcdef' }, { to: 'status@broadcast' }, { to: '56912345678@g.us' },
-    { to: '+00000000' }, { message: '   ' }, { projectId: 'foreign' },
+    { to: '+00000000' }, { message: '   ' }, { projectId: 'foreign' }, { projectId: undefined },
   ]) {
     await assert.rejects(service.sendMessage(admin, { ...valid, ...change }), { status: 400 });
   }
@@ -106,7 +148,7 @@ test('send result is private to the requesting account and user and hides provid
   const { service } = setup();
   const job = { data: { tenantId: 'a', requestedByUserId: 'u' }, getState: async () => 'failed', failedReason: 'private details' };
   service.outboundQueue.getJob = async () => job;
-  assert.deepEqual(await service.getSendStatus(admin, '1'), { status: 'FAILED' });
+  assert.deepEqual(await service.getSendStatus(admin, '1'), { status: 'UNKNOWN' });
   await assert.rejects(service.getSendStatus({ ...admin, userId: 'someone' }, '1'), { status: 404 });
   await assert.rejects(service.getSendStatus(other, '1'), { status: 403 });
 });

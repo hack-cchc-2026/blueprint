@@ -1,4 +1,6 @@
-import { Fragment, useState } from 'react';
+import { FilterField, matchesQuery } from '../industrial/FilterField';
+import { reveal } from '../industrial/motion';
+import { Fragment, useState, useLayoutEffect, useRef } from 'react';
 import { Bell, Eye, EyeOff, MessageSquare, PhoneCall, UserPlus } from 'lucide-react';
 import {
   api,
@@ -50,6 +52,18 @@ export function UsersPanel({ currentUser, users, projects, onRefresh }: UsersPan
   const [editingPhoneId, setEditingPhoneId] = useState<string | null>(null);
   const [phoneDraft, setPhoneDraft] = useState('');
   const [notifOpenUserId, setNotifOpenUserId] = useState<string | null>(null);
+
+  const [query, setQuery] = useState('');
+  const form = useRef<HTMLFormElement>(null);
+  const visible = users.filter(u => matchesQuery(query, [
+    u.fullName, u.email, u.phone, TENANT_ROLE_TEXT[u.tenantRole],
+    ...u.projectRoles.flatMap(r => [r.projectName, PROJECT_ROLE_TEXT[r.role]]),
+  ]));
+  useLayoutEffect(() => {
+    if (!showForm) return;
+    form.current?.querySelector('input')?.focus({ preventScroll: true });
+    return reveal(form.current);
+  }, [showForm]);
 
   function hasRule(
     u: TenantUserItem,
@@ -109,6 +123,7 @@ export function UsersPanel({ currentUser, users, projects, onRefresh }: UsersPan
         tenantRole,
         projectAssignments: projectId ? [{ projectId, role: projectRole }] : [],
       });
+      setQuery('');
       setFullName('');
       setEmail('');
       setPhone('');
@@ -146,7 +161,7 @@ export function UsersPanel({ currentUser, users, projects, onRefresh }: UsersPan
       <div className="flex flex-col items-start gap-3 sm:flex-row sm:items-center sm:justify-between">
         <div>
           <h2 className="text-[17px] font-semibold text-[#17191C]">
-            Equipo y permisos · {currentUser.tenant.name}
+            {currentUser.tenant.name}
           </h2>
           <p className="text-[13px] text-[#4B525E]">
             {canCreate
@@ -157,6 +172,7 @@ export function UsersPanel({ currentUser, users, projects, onRefresh }: UsersPan
         {canCreate && (
           <button
             type="button"
+            aria-expanded={showForm}
             onClick={() => { setEditing(null); setShowForm(v => !v); }}
             className="h-10 px-4 rounded-[6px] bg-[#1C3D8C] hover:bg-[#153070] text-white text-[14px] font-medium inline-flex shrink-0 items-center gap-2"
           >
@@ -174,55 +190,56 @@ export function UsersPanel({ currentUser, users, projects, onRefresh }: UsersPan
 
       {showForm && (
         <form
+          ref={form}
           onSubmit={handleCreateUser}
           className="bg-white border border-[#E2E0D8] rounded-[8px] p-5 grid grid-cols-1 md:grid-cols-3 gap-4"
         >
           <div>
-            <label className="block text-[13px] font-medium mb-1">Nombre completo</label>
+            <label htmlFor="person-fullName" className="block text-[13px] font-medium mb-1">Nombre completo</label>
             <input
               required
-              value={fullName}
+              id="person-fullName" value={fullName}
               onChange={(e) => setFullName(e.target.value)}
               placeholder="Ej. Pedro Soto"
               className="w-full h-10 px-3 rounded-[6px] border border-[#C8C5BA]"
             />
           </div>
           <div>
-            <label className="block text-[13px] font-medium mb-1">Correo electrónico</label>
+            <label htmlFor="person-email" className="block text-[13px] font-medium mb-1">Correo electrónico</label>
             <input
               type="email"
               required
-              value={email}
+              id="person-email" value={email}
               onChange={(e) => setEmail(e.target.value)}
               placeholder="psoto@andes.cl"
               className="w-full h-10 px-3 rounded-[6px] border border-[#C8C5BA]"
             />
           </div>
           <div>
-            <label className="block text-[13px] font-medium mb-1">Teléfono WhatsApp</label>
+            <label htmlFor="person-phone" className="block text-[13px] font-medium mb-1">Teléfono WhatsApp</label>
             <input
-              value={phone}
+              id="person-phone" value={phone}
               onChange={(e) => setPhone(e.target.value)}
               placeholder="+56912345678"
               className="w-full h-10 px-3 rounded-[6px] border border-[#C8C5BA] font-numeric"
             />
           </div>
           <div>
-            <label className="block text-[13px] font-medium mb-1">Contraseña inicial</label>
+            <label htmlFor="person-password" className="block text-[13px] font-medium mb-1">Contraseña inicial</label>
             <div className="relative">
               <input
                 autoComplete="new-password"
                 type={showPassword ? 'text' : 'password'}
                 required
                 minLength={8}
-                value={password}
+                id="person-password" value={password}
                 onChange={(e) => setPassword(e.target.value)}
                 className="w-full h-10 pl-3 pr-10 rounded-[6px] border border-[#C8C5BA]"
               />
               <button
                 type="button"
                 onClick={() => setShowPassword((v) => !v)}
-                className="absolute right-2.5 top-1/2 -translate-y-1/2 text-[#6B7280] hover:text-[#17191C]"
+                className="absolute right-0 min-h-11 min-w-11 grid place-items-center top-1/2 -translate-y-1/2 text-[#6B7280] hover:text-[#17191C]"
                 title={showPassword ? 'Ocultar contraseña' : 'Mostrar contraseña'}
               >
                 {showPassword ? <EyeOff className="w-4 h-4" /> : <Eye className="w-4 h-4" />}
@@ -230,9 +247,9 @@ export function UsersPanel({ currentUser, users, projects, onRefresh }: UsersPan
             </div>
           </div>
           <div>
-            <label className="block text-[13px] font-medium mb-1">Nivel en constructora</label>
+            <label htmlFor="person-tenantRole" className="block text-[13px] font-medium mb-1">Nivel en constructora</label>
             <select
-              value={tenantRole}
+              id="person-tenantRole" value={tenantRole}
               onChange={(e) =>
                 setTenantRole(e.target.value as 'TENANT_ADMIN' | 'OPERATIONS_MANAGER' | 'MEMBER')
               }
@@ -244,10 +261,10 @@ export function UsersPanel({ currentUser, users, projects, onRefresh }: UsersPan
             </select>
           </div>
           <div>
-            <label className="block text-[13px] font-medium mb-1">Obra y cargo</label>
+            <label htmlFor="person-projectId" className="block text-[13px] font-medium mb-1">Obra y cargo</label>
             <div className="grid gap-2">
               <select
-                value={projectId}
+                id="person-projectId" value={projectId}
                 onChange={(e) => setProjectId(e.target.value)}
                 className="w-full min-w-0 h-10 px-2 rounded-[6px] border border-[#C8C5BA] bg-white text-[13px]"
               >
@@ -259,7 +276,7 @@ export function UsersPanel({ currentUser, users, projects, onRefresh }: UsersPan
                 ))}
               </select>
               <select
-                value={projectRole}
+                aria-label="Cargo en la obra" value={projectRole}
                 onChange={(e) => setProjectRole(e.target.value)}
                 className="w-full min-w-0 h-10 px-2 rounded-[6px] border border-[#C8C5BA] bg-white text-[13px]"
               >
@@ -291,8 +308,15 @@ export function UsersPanel({ currentUser, users, projects, onRefresh }: UsersPan
         </form>
       )}
 
+      <div className="flex flex-wrap items-center gap-2">
+        <FilterField label="Buscar persona, obra o cargo" value={query} onChange={setQuery} />
+        <span className="text-sm text-slate-600" role="status">
+          {query ? visible.length + ' de ' : ''}{users.length} {users.length === 1 ? 'persona' : 'personas'}
+        </span>
+      </div>
+      {!visible.length && query && <p>No hay coincidencias. <button type="button" className="underline min-h-11" onClick={() => setQuery('')}>Ver todo el equipo</button></p>}
       <div className="bg-white border border-[#E2E0D8] rounded-[8px] overflow-x-auto">
-        <table className="block md:table w-full text-left border-collapse">
+        <table className="dx-team block md:table w-full text-left border-collapse">
           <thead className="hidden md:table-header-group">
             <tr className="border-b border-[#E2E0D8] bg-[#F6F5F1] text-[13px] text-[#4B525E]">
               <th className="py-3 px-4 font-medium">Persona</th>
@@ -303,22 +327,25 @@ export function UsersPanel({ currentUser, users, projects, onRefresh }: UsersPan
             </tr>
           </thead>
           <tbody className="block md:table-row-group divide-y divide-[#E2E0D8] text-[14px]">
-            {users.map((u) => {
+            {visible.map((u) => {
               const notifCount = u.notificationRules?.length || 0;
               const isNotifOpen = notifOpenUserId === u.id;
               return (
               <Fragment key={u.id}>
               <tr className="grid gap-2 py-4 md:table-row">
                 <td className="md:py-3.5 px-4 min-w-0">
-                  <div className="font-medium text-[#17191C] whitespace-nowrap">{u.fullName}</div>
+                  <div className="dx-person">
+                    <span className="dx-avatar" aria-hidden="true">{u.fullName.trim().split(/\s+/).slice(0, 2).map(word => word[0]).join('').toUpperCase()}</span>
+                    <strong>{u.fullName}</strong>
+                  </div>
                   <div className="text-[12px] text-[#6B7280] font-numeric whitespace-nowrap">{u.email}</div>
                 </td>
                 <td className="md:py-3.5 px-4 whitespace-nowrap font-numeric text-[13px] text-[#4B525E]">
                   {canEditRoles && editingPhoneId === u.id ? (
-                    <div className="flex items-center gap-1.5">
+                    <div className="flex flex-wrap items-center gap-1.5">
                       <input
                         type="tel"
-                        value={phoneDraft}
+                        aria-label={'Teléfono de ' + u.fullName} value={phoneDraft}
                         onChange={(e) => setPhoneDraft(e.target.value)}
                         placeholder="+56912345678"
                         className="h-8 w-36 px-2 rounded-[5px] border border-[#C8C5BA] bg-white text-[13px]"
@@ -360,7 +387,7 @@ export function UsersPanel({ currentUser, users, projects, onRefresh }: UsersPan
                 <td className="md:py-3.5 px-4 min-w-0">
                   {canEditRoles && u.id !== currentUser.id ? (
                     <select
-                      value={u.tenantRole}
+                      aria-label={'Nivel de ' + u.fullName} value={u.tenantRole}
                       disabled={busy || !!editing}
                       onChange={e => handleRoleChange(u, { tenantRole: e.target.value as TenantUserItem['tenantRole'] })}
                       className="max-w-full h-9 px-2.5 rounded-[6px] border border-[#C8C5BA] bg-white text-[13px]"
@@ -402,6 +429,8 @@ export function UsersPanel({ currentUser, users, projects, onRefresh }: UsersPan
                 <td className="md:py-3.5 px-4 whitespace-nowrap">
                   <button
                     type="button"
+                    aria-expanded={isNotifOpen}
+                    aria-label={'Reglas de aviso de ' + u.fullName}
                     onClick={() => setNotifOpenUserId(isNotifOpen ? null : u.id)}
                     style={
                       isNotifOpen
@@ -415,7 +444,7 @@ export function UsersPanel({ currentUser, users, projects, onRefresh }: UsersPan
                     }`}
                   >
                     <Bell className="w-3.5 h-3.5 shrink-0" />
-                    <span>{notifCount} regla(s)</span>
+                    <span>{notifCount} {notifCount === 1 ? 'regla' : 'reglas'}</span>
                   </button>
                 </td>
               </tr>
@@ -446,6 +475,7 @@ export function UsersPanel({ currentUser, users, projects, onRefresh }: UsersPan
                               <button
                                 type="button"
                                 disabled={!canCreate || busy}
+                                aria-pressed={waOn}
                                 onClick={() => void handleToggleNotification(u, ev.type, 'WHATSAPP')}
                                 className={`flex-1 h-7 px-2 rounded text-[11.5px] font-medium inline-flex items-center justify-center gap-1 border transition-colors ${
                                   waOn
@@ -459,6 +489,7 @@ export function UsersPanel({ currentUser, users, projects, onRefresh }: UsersPan
                               <button
                                 type="button"
                                 disabled={!canCreate || busy}
+                                aria-pressed={callOn}
                                 onClick={() => void handleToggleNotification(u, ev.type, 'CALL')}
                                 className={`flex-1 h-7 px-2 rounded text-[11.5px] font-medium inline-flex items-center justify-center gap-1 border transition-colors ${
                                   callOn

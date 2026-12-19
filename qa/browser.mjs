@@ -11,7 +11,11 @@ export default async function browserQA(page, origin = 'http://127.0.0.1:55174')
   const tag = randomUUID().slice(0, 8);
   const button = (name, p = page) => p.getByRole('button', { name, exact: true });
   const click = name => button(name).click();
-  const navigate = name => page.getByRole('link', { name, exact: true }).click();
+  const navigate = async name => {
+    const link = page.getByRole('link', { name, exact: true });
+    if (page.viewportSize().width <= 950 && !(await link.count())) await click('Más');
+    await link.click();
+  };
   const see = text => page.getByText(text, { exact: false }).first().waitFor();
   const fields = page.locator('form input');
   const fill = async (...values) => {
@@ -44,7 +48,7 @@ export default async function browserQA(page, origin = 'http://127.0.0.1:55174')
     await button('Entrar a mi constructora').waitFor();
     assert.equal(await fields.nth(0).inputValue(), 'admin@andes.cl');
     assert.equal(await fields.nth(1).inputValue(), 'Destraba2026!');
-    await see('Cuentas de prueba');
+    await click('Cuentas de prueba');
     await page.getByRole('button', { name: /admin@litoral.cl/ }).click();
     await click('Entrar a mi constructora');
     await see('Obra Puerto');
@@ -134,31 +138,115 @@ export default async function browserQA(page, origin = 'http://127.0.0.1:55174')
     await button('Entrar a mi constructora').waitFor();
   }
 
+  async function projectNavigation() {
+    const dock = page.getByRole('navigation', { name: 'Navegación móvil' });
+    await dock.waitFor();
+    assert.equal(await dock.getByRole('link').count(), 4);
+    assert.ok(await dock.evaluate(node => node.scrollWidth <= node.clientWidth));
+    await page.keyboard.press('Control+k');
+    const search = page.getByRole('combobox', { name: 'Buscar obra o sección' });
+    await search.fill('planificacion');
+    await page.getByRole('option', { name: 'Planificación' }).waitFor();
+    await search.fill('poniente');
+    await search.press('Enter');
+    await page.getByRole('button', { name: /PON-02/, pressed: true }).waitFor();
+    await page.getByRole('button', { name: /CORD-01/ }).click();
+    await page.getByRole('button', { name: /CORD-01/, pressed: true }).waitFor();
+    await button('Ampliar plano').first().click();
+    const map = page.getByRole('dialog', { name: 'Vista de edificios' });
+    await map.getByRole('button', { name: 'Acercar' }).click();
+    await map.getByText('ED-N', { exact: true }).click();
+    await page.locator('details[open]').getByText('Edificio Norte').waitFor();
+
+    await button('Editar obra').first().click();
+    const draft = page.getByLabel('Nombre de la obra', { exact: true });
+    await draft.fill('Borrador sin guardar');
+    await page.getByRole('button', { name: /PON-02/ }).click();
+    await page.getByRole('button', { name: /CORD-01/ }).click();
+    assert.equal(await draft.inputValue(), 'Borrador sin guardar');
+    await click('Cancelar');
+
+    await click('Más');
+    const menu = page.getByRole('dialog', { name: 'Todas las secciones' });
+    await menu.getByRole('link', { name: 'Contactos', exact: true }).click();
+    await page.getByRole('searchbox').first().waitFor();
+    await page.setViewportSize({ width: 1280, height: 900 });
+    await page.getByRole('link', { name: /PON-02/ }).click();
+    await page.getByRole('button', { name: /PON-02/, pressed: true }).waitFor();
+    assert.ok(await page.getByRole('heading', { name: 'Obra Poniente', exact: true })
+      .evaluate(node => node.getBoundingClientRect().bottom <= innerHeight));
+    await page.setViewportSize({ width: 390, height: 844 });
+    await navigate('WhatsApp');
+    const conversation = page.locator('aside button').filter({ hasText: 'qa-inbound DM' });
+    await conversation.click();
+    const draftMessage = page.getByPlaceholder(/^Escribir a/);
+    await draftMessage.fill('Borrador local sin enviar');
+    await click('Volver a chats');
+    await conversation.getByText(/Borrador/).waitFor();
+    await conversation.click();
+    assert.equal(await draftMessage.inputValue(), 'Borrador local sin enviar');
+    await page.goBack();
+    await conversation.waitFor();
+    await navigate('Obras y Edificios');
+    await page.locator('.dx-project').first().waitFor();
+  }
+
   async function register() {
+    const field = name => page.locator('form input[name="' + name + '"]');
+    const slug = field('companySlug');
+    const company = field('companyName');
+    const email = tag + '@example.test';
+    const password = 'QA-Demo-2026!';
+    const finish = async project => {
+      await click('Crear constructora');
+      await page.getByRole('heading', { name: 'Tu obra está lista' }).waitFor();
+      await page.locator('.summary').getByText(project, { exact: true }).waitFor();
+      await click('Ver mi obra');
+      await page.getByRole('heading', { name: project, exact: true }).waitFor();
+    };
+
     await click('Crear constructora');
-    await fields.nth(0).pressSequentially('Constructora Ejemplo');
-    assert.equal(await fields.nth(1).inputValue(), 'constructora-ejemplo');
-    await fields.nth(0).fill('Constructora Pacífico');
-    assert.equal(await fields.nth(1).inputValue(), 'constructora-pacifico');
-    await fill('Empresa Nueva QA', 'c', 'QA Test', 'QA Inicial', tag + '@example.test', 'QA-Demo-2026!');
-    await click('Crear constructora y entrar');
-    await see('Identificador corto — mínimo 2');
-    await fields.nth(1).fill('nueva-qa-' + tag);
-    await fields.nth(0).pressSequentially(' SpA');
-    assert.equal(await fields.nth(1).inputValue(), 'nueva-qa-' + tag);
+    await company.pressSequentially('Constructora Ejemplo');
+    const edit = button('Editar identificador');
+    assert.match(await edit.innerText(), /constructora-ejemplo/);
+    await company.fill('Constructora Pacífico');
+    assert.match(await edit.innerText(), /constructora-pacifico/);
+    await edit.click();
+    await slug.fill('c');
+    await click('Continuar');
+    await see('Usa entre 2 y 40');
+    await slug.fill('andes');
+    await company.fill('Empresa Nueva QA SpA');
+    assert.equal(await slug.inputValue(), 'andes');
     assert.equal(await page.evaluate(() => document.documentElement.scrollWidth), 390);
-    await click('Crear constructora y entrar');
-    await see('QA Inicial');
+    await field('initialProjectName').fill('QA Inicial');
+    await click('Continuar');
+    await fill('QA Test', email, 'corta');
+    await click('Crear constructora');
+    await see('Tu contraseña debe tener al menos 8');
+    await field('password').fill(password);
+    await click('Volver a constructora');
+    assert.equal(await slug.inputValue(), 'andes');
+    await click('Continuar');
+    assert.equal(await field('email').inputValue(), email);
+    await click('Crear constructora');
+    await see('Ya existe una constructora con ese identificador');
+    await slug.fill('nueva-qa-' + tag);
+    await click('Continuar');
+    assert.equal(await field('password').inputValue(), password);
+    await finish('QA Inicial');
     await page.locator('summary').filter({ hasText: 'Edificio 1' }).getByText('5 pisos').waitFor();
     await noForeignMessages();
     await signOut();
     await click('Crear constructora');
-    await fields.nth(0).pressSequentially('Constructora Ejemplo ' + tag);
-    for (const [i, value] of [
-      'QA Ejemplo', 'QA Ejemplo Norte', 'qa-ejemplo-' + tag + '@example.test', 'QA-Demo-2026!',
-    ].entries()) await fields.nth(i + 2).fill(value);
-    await click('Crear constructora y entrar');
-    await see('QA Ejemplo Norte');
+    await company.pressSequentially('Constructora Ejemplo ' + tag);
+    await field('initialProjectName').fill('QA Ejemplo Norte');
+    await click('Continuar');
+    await fill('QA Ejemplo', email, password);
+    await click('Crear constructora');
+    await see('Ya existe una cuenta registrada con ese correo');
+    await field('email').fill('qa-ejemplo-' + tag + '@example.test');
+    await finish('QA Ejemplo Norte');
   }
 
   async function projects() {
@@ -322,11 +410,11 @@ export default async function browserQA(page, origin = 'http://127.0.0.1:55174')
 
     await click('Editar Torre QA');
     const tower = siteUrl + '/buildings/' + (await site()).buildings[0].id;
-    await page.getByLabel('Pisos').fill('12');
+    await page.getByRole('spinbutton', { name: 'Pisos', exact: true }).fill('12');
     await conflict(tower, { floors: 13 }, 'Guardar cambios');
-    assert.equal(await page.getByLabel('Pisos').inputValue(), '13');
+    assert.equal(await page.getByRole('spinbutton', { name: 'Pisos', exact: true }).inputValue(), '13');
     await page.getByLabel('Nombre edificio').fill('Torre renovada');
-    await page.getByLabel('Pisos').fill('12');
+    await page.getByRole('spinbutton', { name: 'Pisos', exact: true }).fill('12');
     await click('Guardar cambios');
     await page.locator('summary').filter({ hasText: 'Torre renovada' }).getByText('12 pisos').waitFor();
     await click('Eliminar Torre renovada');
@@ -365,6 +453,8 @@ export default async function browserQA(page, origin = 'http://127.0.0.1:55174')
     await see('QA Valle');
     await see('QA Ejemplo Norte');
     await navigate('Consultas rápidas');
+    // This assertion specifically covers the generative path. Supply uses verified facts.
+    await page.locator('textarea').first().fill('Mostrar contexto');
     await click('Consultar ahora');
     await see('QA respuesta');
     await click('Clasificar aviso');
@@ -376,6 +466,7 @@ export default async function browserQA(page, origin = 'http://127.0.0.1:55174')
   await tabs();
   await recovery();
   await responsive();
+  await projectNavigation();
   await member();
   await register();
   await projects();

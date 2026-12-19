@@ -1,0 +1,17 @@
+# Optional real-model tests on disposable data. Never start the WhatsApp worker.
+services:
+  api:
+    networks: [default, erp, ai]
+    environment:
+      OPENAI_API_KEY: ${OPENAI_API_KEY:?Provide a test provider key}
+      OPENAI_MODEL: ${OPENAI_MODEL:-gpt-6-luna}
+      OPENAI_BASE_URL: https://api.openai.com/v1
+      WA_TRANSPORT: sim
+      VOICE_TRANSPORT: sim
+      EMAIL_TRANSPORT: sim
+      VOICE_LOG_PATH: /tmp/assistant-fixture-calls.json
+      ERP_CLIENT: destraba-demo
+      ERP_USER: simulator
+      ERP_PASSWORD: fixture-only
+networks:
+  ai: {}

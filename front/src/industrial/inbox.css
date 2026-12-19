@@ -1,0 +1,109 @@
+.dx-inbox-back {
+  display: none;
+}
+.dx-conversations > aside button[aria-pressed='true'] {
+  box-shadow: inset 3px 0 var(--dx-accent);
+  background: #e9f1f7;
+}
+.dx-no-chats {
+  padding: 18px;
+  text-align: center;
+  color: var(--dx-muted);
+}
+.dx-no-chats button {
+  color: var(--dx-rust);
+  font-weight: 650;
+  min-height: 44px;
+}
+.dx-link-status {
+  max-height: 45%;
+  overflow-y: auto;
+  flex: none;
+  background: #fffbeb;
+}
+.dx-link-status button {
+  min-height: 44px;
+}
+.dx-messages {
+  overscroll-behavior: contain;
+}
+@media (min-width: 64rem) {
+  .dx-conversations:has(.dx-link-status) {
+    display: grid;
+    grid-template-columns: auto minmax(0, 1fr);
+    grid-template-rows: fit-content(50%) minmax(0, 1fr);
+  }
+  .dx-link-status {
+    grid-column: 2;
+    max-height: none;
+  }
+  .dx-conversations:has(.dx-link-status) aside {
+    grid-row: 1 / -1;
+  }
+}
+@media (width < 64rem) {
+  .dx-inbox-back {
+    display: inline-flex;
+    align-items: center;
+    gap: 8px;
+  }
+  .dx-calls-back {
+    padding: 0 14px;
+    min-height: 44px;
+    color: #255776;
+    font-weight: 650;
+    background: white;
+    border-bottom: 1px solid var(--dx-line);
+  }
+  .dx-conversations[data-detail='true'] aside,
+  .dx-conversations[data-detail='false'] > section {
+    display: none;
+  }
+  .dx-conversations > aside {
+    flex: 1;
+    overflow: auto;
+  }
+  .dx-conversations > aside button[aria-pressed='true'] {
+    box-shadow: none;
+    background: white;
+  }
+  .dx-conversations > aside button:active {
+    background: var(--dx-soft);
+  }
+  .dx-conversations > section header {
+    padding-inline: 8px;
+  }
+  .dx-inbox .dx-conversations :is(.dx-channel button, input, select, form button) {
+    min-height: 44px;
+  }
+  .dx-inbox .dx-conversations :is(.dx-channel button, form button) {
+    min-width: 44px;
+  }
+  .dx-messages {
+    padding-inline: 12px;
+  }
+  .dx-conversations > section header > div {
+    gap: 7px;
+  }
+  .dx-conversations > section form {
+    padding: 6px 10px;
+  }
+  .dx-conversations > section form input {
+    padding-inline: 10px;
+    text-overflow: ellipsis;
+  }
+}
+@media (max-height: 520px) {
+  .dx-conversations > aside > div {
+    flex-shrink: 0;
+  }
+  .dx-conversations > section {
+    overflow: auto;
+  }
+  .dx-conversations > section > div {
+    flex-shrink: 0;
+  }
+  .dx-conversations .dx-messages {
+    min-height: 60px;
+  }
+}

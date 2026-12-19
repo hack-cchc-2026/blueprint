@@ -1,5 +1,5 @@
 import { Injectable, Logger } from '@nestjs/common';
-import { createOpenAI } from '@ai-sdk/openai';
+import { createAppModel } from '../ai/openai-model';
 import { CONTACT_TYPE_LABELS, type ContactType } from '@destraba/shared';
 import { generateObject } from 'ai';
 import { z } from 'zod';
@@ -99,9 +99,7 @@ export class RoleSimulatorService {
   private getModel() {
     const apiKey = (process.env.OPENAI_API_KEY || '').trim();
     if (!apiKey) return null;
-    const baseURL = (process.env.OPENAI_BASE_URL || '').trim() || undefined;
-    const provider = createOpenAI({ apiKey, baseURL });
-    return provider(process.env.OPENAI_MODEL || 'gpt-4o-mini');
+    return createAppModel(apiKey).model;
   }
 
   private async resolveRecipientPersona(

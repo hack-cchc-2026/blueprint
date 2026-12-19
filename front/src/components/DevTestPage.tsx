@@ -1,6 +1,9 @@
-import { useEffect, useState } from 'react';
-import { ArrowLeft, Bot, MessageSquare, PhoneCall, Terminal } from 'lucide-react';
+import { reveal } from '../industrial/motion';
+import { useEffect, useLayoutEffect, useRef, useState } from 'react';
+import { ArrowLeft, ArrowLeftRight, MessageSquare, PhoneCall, Terminal } from 'lucide-react';
 import { api, type AuthUser, type ProjectItem } from '../lib/api';
+import { Brand } from '../industrial/Navigation';
+import '../industrial/dev-test.css';
 import { VoicePanel } from './VoicePanel';
 import { WhatsappPanel } from './WhatsappPanel';
 
@@ -12,21 +15,105 @@ interface DevTestPageProps {
 
 type DevChannelTab = 'voice' | 'whatsapp';
 
+function TransportMode({
+  channel,
+  mode,
+  canSwitch,
+  switching,
+  onChange,
+}: {
+  channel: DevChannelTab;
+  mode?: 'real' | 'sim';
+  canSwitch: boolean;
+  switching: boolean;
+  onChange: (next: 'real' | 'sim') => Promise<void>;
+}) {
+  const voice = channel === 'voice';
+  const name = voice ? 'Voz' : 'WhatsApp';
+  const Icon = voice ? PhoneCall : MessageSquare;
+  const action = mode === 'real' ? 'Usar simulador' : 'Activar modo real';
+  return (
+    <div className="dx-transport" role="group" aria-label={'Modo de ' + name}>
+      <span>
+        <Icon size={15} /> {name}
+      </span>
+      <button
+        type="button"
+        disabled={!canSwitch || switching || !mode}
+        data-mode={mode}
+        title={mode && canSwitch ? action + ' · ' + name : undefined}
+        onClick={() => void onChange(mode === 'real' ? 'sim' : 'real')}
+      >
+        <span>
+          {!mode
+            ? 'Sin verificar'
+            : mode === 'sim'
+              ? 'Simulador IA (LLM)'
+              : voice
+                ? 'Real (Twilio)'
+                : 'Real (WhatsApp)'}
+          {canSwitch && mode && (
+            <small aria-hidden="true" className="block mt-1 font-medium">
+              {action}
+            </small>
+          )}
+        </span>
+        {canSwitch && mode && <ArrowLeftRight size={15} aria-hidden="true" />}
+      </button>
+    </div>
+  );
+}
+
+function SignalDrawing() {
+  const amplitudes = [
+    2, 4, 3, 7, 5, 11, 16, 8, 4, 6, 12, 20, 30, 24, 14, 18, 34, 44, 32, 18, 10, 5, 8, 16, 26, 15, 9, 6, 3, 5,
+    13, 18, 10, 8, 14, 28, 36, 25, 13, 9, 15, 20, 10, 6, 3, 8, 11, 5, 3, 2,
+  ];
+  return (
+    <svg className="dx-signal" viewBox="0 0 340 108" fill="none" aria-hidden="true">
+      <path d="M0 54h340M120 0v108M240 0v108M14 24h312M14 84h312" stroke="#80a8bf" strokeDasharray="3 5" />
+      <path d="M66 12h108M66 7v10M174 7v10M196 96h84m-84-5v10m84-10v10" stroke="#78a3bd" />
+      {amplitudes.map((height, i) => (
+        <path
+          key={i}
+          d={`M${18 + i * 6} ${54 - height}v${2 * height}`}
+          stroke={i === 17 || i === 36 ? '#ed751c' : '#477490'}
+          strokeWidth="2.5"
+          strokeLinecap="round"
+        />
+      ))}
+      <circle cx="120" cy="10" r="4" fill="#f47c22" stroke="white" />
+      <circle cx="234" cy="90" r="4" fill="#f47c22" stroke="white" />
+    </svg>
+  );
+}
+
 export function DevTestPage({ user, projects, onBackToApp }: DevTestPageProps) {
   const [channel, setChannel] = useState<DevChannelTab>('voice');
-  const [voiceMode, setVoiceMode] = useState<'real' | 'sim'>('real');
-  const [waMode, setWaMode] = useState<'real' | 'sim'>('real');
+  const [voiceMode, setVoiceMode] = useState<'real' | 'sim'>();
+  const [waMode, setWaMode] = useState<'real' | 'sim'>();
   const [switching, setSwitching] = useState(false);
   const [error, setError] = useState('');
   const canSwitch = user.tenantRole === 'TENANT_ADMIN';
+  const currentMode = channel === 'voice' ? voiceMode : waMode;
+  const content = useRef<HTMLDivElement>(null);
+  useLayoutEffect(() => {
+    if (currentMode) return reveal(content.current);
+  }, [channel, currentMode]);
 
   useEffect(() => {
-    void api.voiceStatus().then((s) => {
-      if (s.transportMode) setVoiceMode(s.transportMode);
-    }).catch(() => undefined);
-    void api.waStatus().then((s) => {
-      setWaMode(s.transportMode);
-    }).catch(() => undefined);
+    void api
+      .voiceStatus()
+      .then((s) => {
+        if (s.transportMode) setVoiceMode(s.transportMode);
+      })
+      .catch(() => setError('No se pudo consultar el modo de voz. Actualiza la página.'));
+    void api
+      .waStatus()
+      .then((s) => {
+        setWaMode(s.transportMode);
+      })
+      .catch(() => setError('No se pudo consultar el modo de WhatsApp. Actualiza la página.'));
   }, []);
 
   async function toggleVoiceMode(next: 'real' | 'sim') {
@@ -56,108 +143,63 @@ export function DevTestPage({ user, projects, onBackToApp }: DevTestPageProps) {
   }
 
   return (
-    <div className="min-h-screen bg-[#F6F5F1] flex flex-col">
-      <header className="bg-[#132347] text-[#F1F5F9] border-b border-[#24407D] px-6 py-3.5 flex flex-wrap items-center justify-between gap-4">
-        <div className="flex items-center gap-3">
-          <div className="w-8 h-8 rounded-[6px] bg-[#24407D] flex items-center justify-center">
-            <Terminal className="w-4 h-4 text-[#93C5FD]" />
-          </div>
-          <div>
-            <div className="flex items-center gap-2">
-              <h1 className="text-[15px] font-semibold tracking-[-0.01em]">
-                Destraba · Dev Test Omnicanal
-              </h1>
-              <span className="px-2 py-0.5 rounded-full text-[11px] font-mono bg-[#1C3263] text-[#93C5FD]">
-                /dev-test
-              </span>
-            </div>
-            <p className="text-[12px] text-[#9FB0CE]">
-              Consola interna de pruebas y depuración para Twilio Voice + WhatsApp ({user.tenant.name})
-            </p>
-          </div>
-        </div>
-
-        <div className="flex flex-wrap items-center gap-3">
-          <div className="flex items-center gap-1.5 bg-[#1C3263] px-2.5 py-1.5 rounded-[6px] text-[12px]">
-            <Bot className="w-3.5 h-3.5 text-[#93C5FD]" />
-            <span className="text-[#9FB0CE]">Voz:</span>
-            <button
-              type="button"
-              disabled={!canSwitch || switching}
-              onClick={() => void toggleVoiceMode(voiceMode === 'real' ? 'sim' : 'real')}
-              className={`px-2 py-0.5 rounded-[4px] font-medium ${
-                voiceMode === 'sim'
-                  ? 'bg-[#FEF3C7] text-[#92400E]'
-                  : 'bg-[#DCFCE7] text-[#166534]'
-              }`}
-            >
-              {voiceMode === 'sim' ? 'Simulador IA (LLM)' : 'Real (Twilio)'}
-            </button>
-          </div>
-
-          <div className="flex items-center gap-1.5 bg-[#1C3263] px-2.5 py-1.5 rounded-[6px] text-[12px]">
-            <Bot className="w-3.5 h-3.5 text-[#93C5FD]" />
-            <span className="text-[#9FB0CE]">WA:</span>
-            <button
-              type="button"
-              disabled={!canSwitch || switching}
-              onClick={() => void toggleWaMode(waMode === 'real' ? 'sim' : 'real')}
-              className={`px-2 py-0.5 rounded-[4px] font-medium ${
-                waMode === 'sim'
-                  ? 'bg-[#FEF3C7] text-[#92400E]'
-                  : 'bg-[#DCFCE7] text-[#166534]'
-              }`}
-            >
-              {waMode === 'sim' ? 'Simulador IA (LLM)' : 'Real (WhatsApp)'}
-            </button>
-          </div>
-
-          <button
-            type="button"
-            onClick={onBackToApp}
-            className="h-9 px-3.5 rounded-[6px] bg-[#1C3263] hover:bg-[#24407D] text-[#F1F5F9] text-[13px] font-medium inline-flex items-center gap-2 transition-colors"
-          >
-            <ArrowLeft className="w-4 h-4" />
-            <span>Volver a Destraba</span>
-          </button>
-        </div>
+    <div className="industrial dx-dev">
+      <header className="dx-header">
+        <Brand />
+        <span className="dx-company">{user.tenant.name}</span>
+        <button type="button" className="dx-back" onClick={onBackToApp}>
+          <ArrowLeft size={17} /> Volver a dextraba
+        </button>
       </header>
-
-      <div className="bg-white border-b border-[#E2E0D8] px-6">
-        <div className="max-w-[1280px] mx-auto flex gap-2 pt-2">
-          <button
-            type="button"
-            onClick={() => setChannel('voice')}
-            className={`px-4 py-2.5 text-[13px] font-medium border-b-2 inline-flex items-center gap-2 transition-colors ${
-              channel === 'voice'
-                ? 'border-[#132347] text-[#132347]'
-                : 'border-transparent text-[#6B7280] hover:text-[#17191C]'
-            }`}
-          >
-            <PhoneCall className="w-4 h-4" />
-            <span>Twilio Voice (OpenAI Realtime)</span>
+      <main>
+        <div className="dx-card dx-dev-banner">
+          <div className="dx-blueprint">
+            <div>
+              <code>
+                <Terminal size={16} /> /dev-test
+              </code>
+              <h1 className="dx-title">Dev Test Omnicanal</h1>
+              <p>{user.tenant.name}</p>
+            </div>
+            <SignalDrawing />
+          </div>
+          <div className="dx-transports">
+            <TransportMode
+              channel="voice"
+              mode={voiceMode}
+              canSwitch={canSwitch}
+              switching={switching}
+              onChange={toggleVoiceMode}
+            />
+            <TransportMode
+              channel="whatsapp"
+              mode={waMode}
+              canSwitch={canSwitch}
+              switching={switching}
+              onChange={toggleWaMode}
+            />
+          </div>
+        </div>
+        <div className="dx-channels" role="group" aria-label="Canal de prueba">
+          <button type="button" onClick={() => setChannel('voice')} aria-pressed={channel === 'voice'}>
+            <PhoneCall size={17} />
+            Twilio Voice (GPT Live)
           </button>
-
-          <button
-            type="button"
-            onClick={() => setChannel('whatsapp')}
-            className={`px-4 py-2.5 text-[13px] font-medium border-b-2 inline-flex items-center gap-2 transition-colors ${
-              channel === 'whatsapp'
-                ? 'border-[#132347] text-[#132347]'
-                : 'border-transparent text-[#6B7280] hover:text-[#17191C]'
-            }`}
-          >
-            <MessageSquare className="w-4 h-4" />
-            <span>WhatsApp de obra</span>
+          <button type="button" onClick={() => setChannel('whatsapp')} aria-pressed={channel === 'whatsapp'}>
+            <MessageSquare size={17} />
+            WhatsApp de obra
           </button>
         </div>
-      </div>
-
-      <main className="flex-1 px-6 py-7 max-w-[1280px] w-full mx-auto">
-        {error && <p role="alert" className="text-sm text-red-800">{error}</p>}
-        {channel === 'voice'
-          ? <VoicePanel key={voiceMode} projects={projects} mode={voiceMode} />
-          : <WhatsappPanel key={waMode} mode={waMode} />}
+        {error && (
+          <p role="alert" className="text-sm text-red-800">
+            {error}
+          </p>
+        )}
+        <div ref={content} className="min-w-0">
+          {channel === 'voice'
+            ? voiceMode && <VoicePanel key={voiceMode} projects={projects} mode={voiceMode} />
+            : waMode && <WhatsappPanel key={waMode} mode={waMode} projects={projects} />}
+        </div>
       </main>
     </div>
   );

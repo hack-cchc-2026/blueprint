@@ -52,6 +52,22 @@ export type MaterialReceipt = {
     | { kind: 'existing'; resourceId: string };
 };
 
+export interface InternalDispatch {
+  id: string;
+  resourceId: string;
+  front: string;
+  unit: string;
+  quantity: number;
+  fulfilledQty: number;
+  remainingQty: number;
+  version: number;
+  folio: string;
+  status: 'PENDING' | 'PARTIAL' | 'FULFILLED';
+  updatedAt: string;
+}
+
+type WarehouseMovement = { idempotencyKey: string; quantity: number; unit: string };
+
 type BuildingInput = { code: string; name: string; floors: number };
 
 export interface ErpPreview {
@@ -83,6 +99,8 @@ export interface ErpPreview {
 export interface ProjectItem {
   id: string;
   erpName?: string;
+  erpReadOnly?: boolean;
+  warehouse?: { receive: boolean; fulfill: boolean; request: boolean; read: boolean; catalog: boolean };
   updatedAt: string;
   code: string;
   name: string;
@@ -104,6 +122,7 @@ export interface ProjectItem {
     onHandQty: number;
     reservedQty: number;
     availableQty: number;
+    pendingErpReceiptQty?: number;
     resource: { id: string; sku: string; name: string; resourceType: string; unit: string };
   }>;
   purchaseOrders: Array<{
@@ -143,6 +162,8 @@ export interface WaStatusResponse {
   status: string;
   canLink: boolean;
   canSend: boolean;
+  readyToSend: boolean;
+  blockedReason?: string | null;
   qrDataUrl: string | null;
   info: { pushname?: string; number?: string; reason?: string } | null;
   updatedAt: string | null;
@@ -168,6 +189,7 @@ export interface WaMessageItem {
     chatName?: string;
     chatId?: string;
     direction?: 'inbound' | 'outbound';
+    delivered?: boolean;
     simulated?: boolean;
     to?: string;
     media?: WaMediaInfo;
@@ -308,7 +330,7 @@ async function fetchAuthorized(path: string, options: RequestInit = {}, defaultH
 
 // Native EventSource cannot set an Authorization header. Reconnect through
 // fetchAuthorized so a stream ending at JWT expiry uses the normal token rotation.
-export function subscribeToEvents(onMessage: (data: string) => void) {
+export function subscribeToEvents(onMessage: (data: string) => void, onOpen?: () => void) {
   const controller = new AbortController();
   const signal = AbortSignal.any([controller.signal, lifetime.signal]);
   let retry: ReturnType<typeof setTimeout> | undefined;
@@ -321,6 +343,7 @@ export function subscribeToEvents(onMessage: (data: string) => void) {
         throw new Error('No se pudo abrir el canal de eventos.');
       }
       const reader = res.body.pipeThrough(new TextDecoderStream()).getReader();
+      if (!signal.aborted) onOpen?.();
       let pending = '';
       while (!signal.aborted) {
         const { value, done } = await reader.read();
@@ -349,7 +372,7 @@ export class ApiError extends Error {
   }
 }
 
-async function request<T>(path: string, options: RequestInit = {}): Promise<T> {
+export async function request<T>(path: string, options: RequestInit = {}): Promise<T> {
   // The browser sets the multipart boundary when sending FormData.
   const headers = options.body instanceof FormData ? undefined : { 'Content-Type': 'application/json' };
   const { res, signal } = await fetchAuthorized(path, options, headers);
@@ -430,8 +453,18 @@ export const api = {
   addBuilding: (projectId: string, payload: BuildingInput) =>
     request('/projects/' + projectId + '/buildings', { method: 'POST', body: JSON.stringify(payload) }),
   receiveMaterial: (projectId: string, payload: MaterialReceipt, idempotencyKey?: string) =>
-    request(`/projects/${projectId}/material-receipts`, {
+    request<{ folio: string }>(`/projects/${projectId}/material-receipts`, {
       method: 'POST', body: JSON.stringify({ ...payload, idempotencyKey }),
+    }),
+  internalDispatches: (projectId: string, signal: AbortSignal) =>
+    request<InternalDispatch[]>(`/projects/${projectId}/internal-dispatches?includeCompleted=true`, { signal }),
+  requestFromWarehouse: (projectId: string, data: WarehouseMovement & { resourceId: string; front: string }) =>
+    request<{ id: string; folio: string }>(`/projects/${projectId}/internal-dispatches`, {
+      method: 'POST', body: JSON.stringify(data),
+    }),
+  issueMaterial: (projectId: string, requestId: string, data: WarehouseMovement & { version: number }) =>
+    request<{ id: string; folio: string }>(`/projects/${projectId}/internal-dispatches/${requestId}`, {
+      method: 'PATCH', body: JSON.stringify(data),
     }),
   dispatchPreview: (projectId: string, orderId: string) =>
     request<DispatchPreview>(`/projects/${projectId}/purchase-orders/${orderId}/dispatch-preview`),
@@ -485,7 +518,7 @@ export const api = {
   waMediaBlob: (eventId: string, signal?: AbortSignal) =>
     requestBlob(`/whatsapp/messages/${encodeURIComponent(eventId)}/media`, { signal }),
   waSendStatus: (jobId: string, signal?: AbortSignal) =>
-    request<{ status: 'SENT' | 'FAILED' | 'PENDING' }>(`/whatsapp/send/${jobId}`, { signal }),
+    request<{ status: 'SENT' | 'FAILED' | 'PENDING' | 'UNKNOWN'; delivered?: boolean }>(`/whatsapp/send/${jobId}`, { signal }),
   waSend: (to: string, message: string, projectId?: string, transportMode?: 'real' | 'sim') =>
     request<{ queued: boolean; jobId: string }>('/whatsapp/send', {
       method: 'POST',
@@ -500,7 +533,7 @@ export const api = {
       citations?: Array<{
         label: string;
         path: string;
-        section: 'planning' | 'decisions' | 'control';
+        section: 'planning' | 'decisions' | 'projects';
         detail: string;
       }>;
       vectorMatches?: Array<{
@@ -526,20 +559,23 @@ export const api = {
       method: 'POST',
       body: JSON.stringify({ text }),
     }),
-  voiceStatus: () =>
+  voiceStatus: (trialKey?: string) =>
     request<{
       configured: boolean;
-      transportMode?: 'real' | 'sim';
+      canCall: boolean;
+      requiresTrialKey: boolean;
+      blockedReason: string | null;
+      missingFields?: string[];
+      transportMode: 'real' | 'sim';
       openaiConfigured: boolean;
-      accountSid: string | null;
-      twimlAppSid: string | null;
       phoneNumber: string | null;
       publicBaseUrl: string | null;
-      incomingWebhookUrl: string;
-      mediaStreamUrl: string;
+      incomingWebhookUrl: string | null;
+      mediaStreamUrl: string | null;
       realtimeModel: string;
       recentCalls: Array<{
         id: string;
+        requestId?: string;
         tenantName: string;
         projectName?: string;
         objective?: string;
@@ -566,14 +602,15 @@ export const api = {
           detail?: string;
         }>;
       }>;
-    }>('/voice/status'),
+    }>('/voice/status', { headers: trialKey ? { 'X-Voice-Trial-Key': trialKey } : {} }),
   voiceCall: (payload: {
     transportMode?: 'real' | 'sim';
+    requestId?: string;
     to: string;
     projectId?: string;
     objective?: string;
     voice?: string;
-  }) =>
+  }, trialKey?: string) =>
     request<{
       id: string;
       callSid?: string;
@@ -583,11 +620,13 @@ export const api = {
       createdAt: string;
     }>('/voice/call', {
       method: 'POST',
+      headers: trialKey ? { 'X-Voice-Trial-Key': trialKey } : {},
       body: JSON.stringify(payload),
     }),
-  voiceHangup: (id: string) =>
+  voiceHangup: (id: string, trialKey?: string) =>
     request<{ id: string; status: string }>(`/voice/calls/${id}/hangup`, {
       method: 'POST',
+      headers: trialKey ? { 'X-Voice-Trial-Key': trialKey } : {},
     }),
   voiceSetMode: (mode: 'real' | 'sim') =>
     request<{ transportMode: 'real' | 'sim' }>('/voice/mode', {
@@ -605,52 +644,18 @@ export const api = {
     ),
   listLookaheadTemplates: () =>
     request<LookaheadChecklistTemplate[]>('/planning/lookahead/templates'),
-  getLookaheadSampleCsv: (startDate?: string) =>
-    request<{ filename: string; csv: string }>(
-      `/planning/lookahead/sample-csv${startDate ? `?startDate=${encodeURIComponent(startDate)}` : ''}`,
+  listLookaheadPlans: (projectId?: string) =>
+    request<LookaheadPlanRecord[]>(
+      `/planning/lookahead/plans${projectId ? `?projectId=${encodeURIComponent(projectId)}` : ''}`,
     ),
-  getLookaheadDirectory: (projectId: string) =>
-    request<LookaheadDirectoryResponse>(
-      `/planning/lookahead/directory?projectId=${encodeURIComponent(projectId)}`,
-    ),
-  listLookaheadPlans: (projectId?: string, buildingId?: string) => {
-    const qs = new URLSearchParams();
-    if (projectId) qs.set('projectId', projectId);
-    if (buildingId) qs.set('buildingId', buildingId);
-    const suffix = qs.toString() ? `?${qs.toString()}` : '';
-    return request<LookaheadPlanRecord[]>(`/planning/lookahead/plans${suffix}`);
-  },
-  getLookaheadPlan: (planId: string) =>
-    request<LookaheadPlanRecord>(`/planning/lookahead/plans/${encodeURIComponent(planId)}`),
-  getLookaheadControlSummary: (params: {
-    projectId: string;
-    buildingId?: string;
-    planId?: string;
-  }) => {
-    const qs = new URLSearchParams({ projectId: params.projectId });
-    if (params.buildingId) qs.set('buildingId', params.buildingId);
-    if (params.planId) qs.set('planId', params.planId);
-    return request<LookaheadControlSummary>(`/planning/lookahead/control?${qs.toString()}`);
-  },
-  createBathroomDemoPlan: (
-    projectId: string,
-    options?: { buildingId?: string; startDate?: string; endDate?: string; title?: string },
-  ) =>
+  createBathroomDemoPlan: (projectId: string) =>
     request<LookaheadPlanRecord>('/planning/lookahead/demo-bathroom', {
       method: 'POST',
-      body: JSON.stringify({ projectId, ...options }),
+      body: JSON.stringify({ projectId }),
     }),
-  uploadLookaheadPlan: async (
-    projectId: string,
-    file: File,
-    options?: { buildingId?: string; startDate?: string; endDate?: string; title?: string },
-  ) => {
+  uploadLookaheadPlan: async (projectId: string, file: File) => {
     const form = new FormData();
     form.append('projectId', projectId);
-    if (options?.buildingId) form.append('buildingId', options.buildingId);
-    if (options?.startDate) form.append('startDate', options.startDate);
-    if (options?.endDate) form.append('endDate', options.endDate);
-    if (options?.title) form.append('title', options.title);
     form.append('file', file);
     const { res, signal } = await fetchAuthorized('/planning/lookahead/upload', {
       method: 'POST',
@@ -671,19 +676,6 @@ export const api = {
     void signal;
     return (await res.json()) as LookaheadPlanRecord;
   },
-  activateLookaheadPlan: (planId: string) =>
-    request<{ plan: LookaheadPlanRecord; launchedCount: number }>(
-      `/planning/lookahead/plans/${encodeURIComponent(planId)}/activate`,
-      { method: 'POST' },
-    ),
-  triggerLookaheadWeeklyCheckin: (planId: string, weekNumber?: number) =>
-    request<{ plan: LookaheadPlanRecord; messageSent: string; targetName: string }>(
-      `/planning/lookahead/plans/${encodeURIComponent(planId)}/weekly-checkin`,
-      {
-        method: 'POST',
-        body: JSON.stringify({ weekNumber }),
-      },
-    ),
   updateLookaheadTaskMode: (
     planId: string,
     taskId: string,
@@ -694,112 +686,6 @@ export const api = {
       {
         method: 'PATCH',
         body: JSON.stringify({ executionMode }),
-      },
-    ),
-  updateLookaheadTaskCompletion: (
-    planId: string,
-    taskId: string,
-    body: {
-      completionStatus: LookaheadTaskCompletionStatus;
-      delayReason?: string;
-      moveToNextWeek?: boolean;
-    },
-  ) =>
-    request<LookaheadPlanRecord>(
-      `/planning/lookahead/plans/${encodeURIComponent(planId)}/tasks/${encodeURIComponent(taskId)}/completion`,
-      {
-        method: 'PATCH',
-        body: JSON.stringify(body),
-      },
-    ),
-  createLookaheadTaskAutomation: (
-    planId: string,
-    taskId: string,
-    body: {
-      constraintId?: string;
-      name?: string;
-      objectivePrompt?: string;
-      channels?: LookaheadTaskAutomationChannel[];
-      targetType?: 'ROLE' | 'CONTACT';
-      targetRole?: string;
-      targetContactId?: string;
-      targetName?: string;
-      targetRoleLabel?: string;
-      targetPhone?: string;
-      targetEmail?: string;
-      expectedFields?: string[];
-      executionOwner?: LookaheadTaskAutomationOwner;
-      generateWithAi?: boolean;
-    },
-  ) =>
-    request<LookaheadPlanRecord>(
-      `/planning/lookahead/plans/${encodeURIComponent(planId)}/tasks/${encodeURIComponent(taskId)}/automations`,
-      {
-        method: 'POST',
-        body: JSON.stringify(body),
-      },
-    ),
-  updateLookaheadTaskAutomation: (
-    planId: string,
-    taskId: string,
-    autoId: string,
-    body: {
-      name?: string;
-      description?: string;
-      enabled?: boolean;
-      executionOwner?: LookaheadTaskAutomationOwner;
-      channels?: LookaheadTaskAutomationChannel[];
-      targetType?: 'ROLE' | 'CONTACT';
-      targetRole?: string;
-      targetContactId?: string;
-      targetName?: string;
-      targetRoleLabel?: string;
-      targetPhone?: string;
-      targetEmail?: string;
-      objectivePrompt?: string;
-      expectedFields?: string[];
-      schedulePolicy?: LookaheadTaskAutomationSchedule;
-    },
-  ) =>
-    request<LookaheadPlanRecord>(
-      `/planning/lookahead/plans/${encodeURIComponent(planId)}/tasks/${encodeURIComponent(taskId)}/automations/${encodeURIComponent(autoId)}`,
-      {
-        method: 'PATCH',
-        body: JSON.stringify(body),
-      },
-    ),
-  runLookaheadTaskAutomation: (planId: string, taskId: string, autoId: string) =>
-    request<LookaheadPlanRecord>(
-      `/planning/lookahead/plans/${encodeURIComponent(planId)}/tasks/${encodeURIComponent(taskId)}/automations/${encodeURIComponent(autoId)}/run`,
-      { method: 'POST' },
-    ),
-  advanceLookaheadTaskAutomation: (
-    planId: string,
-    taskId: string,
-    autoId: string,
-    body: {
-      action: 'SIMULATE_CONTACT_REPLY' | 'NO_ANSWER_NEXT_CHANNEL';
-      replyText?: string;
-    },
-  ) =>
-    request<LookaheadPlanRecord>(
-      `/planning/lookahead/plans/${encodeURIComponent(planId)}/tasks/${encodeURIComponent(taskId)}/automations/${encodeURIComponent(autoId)}/advance`,
-      {
-        method: 'POST',
-        body: JSON.stringify(body),
-      },
-    ),
-  resolveLookaheadConstraint: (
-    planId: string,
-    taskId: string,
-    constraintId: string,
-    released = true,
-  ) =>
-    request<LookaheadPlanRecord>(
-      `/planning/lookahead/plans/${encodeURIComponent(planId)}/tasks/${encodeURIComponent(taskId)}/constraints/${encodeURIComponent(constraintId)}/resolve`,
-      {
-        method: 'POST',
-        body: JSON.stringify({ released }),
       },
     ),
   suggestLookaheadConstraints: (planId: string, taskId: string) =>
@@ -818,8 +704,6 @@ export const api = {
       requiredQty?: number;
       unit?: string;
       saveToTemplate?: boolean;
-      createAutomation?: boolean;
-      generateAutomationWithAi?: boolean;
     },
   ) =>
     request<LookaheadPlanRecord>(
@@ -909,11 +793,6 @@ export const api = {
       `/planning/projects/${encodeURIComponent(projectId)}/decisions`,
       { method: 'POST', body: JSON.stringify(payload) },
     ),
-  recentHseAlerts: () => request<LiveHseEvent[]>('/events/hse'),
-  dismissHseAlert: (id: string) =>
-    request<{ ok: boolean }>(`/events/hse/${encodeURIComponent(id)}/dismiss`, {
-      method: 'POST',
-    }),
   contactTypes: () =>
     request<Array<{ value: string; label: string; category4m: string }>>('/contacts/types'),
   listContacts: (params?: { projectId?: string; contactType?: string; search?: string }) => {
@@ -1428,6 +1307,8 @@ export interface StepExecutionTraceItem {
 }
 
 export interface AutomationRunResult {
+  projectRuns?: Array<Pick<AutomationRunHistoryItem, 'projectId' | 'projectName' | 'itemsEvaluated' |
+    'itemsMatched' | 'mode' | 'status' | 'missionsCreated' | 'summary'> & { runId: string }>;
   runId: string;
   mode: 'DRY_RUN' | 'LIVE';
   status: string;
@@ -1628,7 +1509,8 @@ export interface AlertActionLog {
   action: 'call_warehouse' | 'whatsapp_manager' | 'call_manager';
   targetName: string;
   targetPhone: string;
-  status: 'ok' | 'error';
+  status: 'ok' | 'error' | 'pending';
+  deliveryState?: 'SIMULATED' | 'PENDING' | 'SENT' | 'DELIVERED' | 'UNKNOWN' | 'FAILED';
   detail: string;
   summary?: string;
   replyText?: string;
@@ -1755,64 +1637,16 @@ export interface LookaheadErpSnapshot {
   summary: string;
 }
 
-export type LookaheadTaskAutomationChannel = 'WHATSAPP' | 'CALL' | 'EMAIL';
-
-export type LookaheadTaskAutomationOwner = 'AGENT' | 'FIELD_CHIEF_REMINDER';
-
-export type LookaheadTaskAutomationSchedule =
-  | 'ON_PLAN_ACTIVATE'
-  | 'DAILY_FOLLOWUP'
-  | 'WEEKLY_THU_FRI_CHECKIN';
-
-export type LookaheadTaskAutomationStatus =
-  | 'DRAFT'
-  | 'READY'
-  | 'IN_PROGRESS'
-  | 'WAITING_REPLY'
-  | 'ACHIEVED'
-  | 'ESCALATED'
-  | 'SKIPPED';
-
-export type LookaheadTaskCompletionStatus = 'PENDING' | 'COMPLETED' | 'DELAYED';
-
-export type LookaheadPlanStatus = 'DRAFT' | 'ACTIVE' | 'COMPLETED';
-
 export interface LookaheadAutomationLog {
   id: string;
-  action: LookaheadUnblockAction | string;
-  channel: 'ERP' | 'WHATSAPP' | 'CALL' | 'EMAIL' | 'MANUAL';
+  action: LookaheadUnblockAction;
+  channel: 'ERP' | 'WHATSAPP' | 'CALL' | 'MANUAL';
   targetName: string;
   targetPhone?: string;
   status: 'OK' | 'FALLBACK' | 'ERROR';
   detail: string;
   replyText?: string;
   timestamp: string;
-}
-
-export interface LookaheadTaskAutomation {
-  id: string;
-  constraintId?: string;
-  origin: 'TEMPLATE' | 'AI_GENERATED' | 'MANUAL';
-  name: string;
-  description: string;
-  enabled: boolean;
-  executionOwner: LookaheadTaskAutomationOwner;
-  channels: LookaheadTaskAutomationChannel[];
-  targetType: 'ROLE' | 'CONTACT';
-  targetRole?: string;
-  targetContactId?: string;
-  targetName: string;
-  targetRoleLabel: string;
-  targetPhone?: string;
-  targetEmail?: string;
-  objectivePrompt: string;
-  expectedFields: string[];
-  schedulePolicy: LookaheadTaskAutomationSchedule;
-  status: LookaheadTaskAutomationStatus;
-  linkedMissionId?: string;
-  lastOutcome?: string;
-  lastReplyText?: string;
-  updatedAt: string;
 }
 
 export interface LookaheadConstraintItem {
@@ -1827,9 +1661,6 @@ export interface LookaheadConstraintItem {
   materialQuery?: string;
   requiredQty?: number;
   unit?: string;
-  riskDays: number;
-  riskClp: number;
-  automationId?: string;
   recommendedAction: LookaheadUnblockAction;
   erp?: LookaheadErpSnapshot;
   automationLogs: LookaheadAutomationLog[];
@@ -1837,26 +1668,20 @@ export interface LookaheadConstraintItem {
 }
 
 export interface LookaheadTask {
+  owner?: string;
   id: string;
   wbsCode: string;
-  weekNumber: number;
-  calendarWeekNumber: number;
+  weekNumber: 1 | 2 | 3;
   name: string;
   zone: string;
   plannedStart: string;
   plannedEnd: string;
   executionMode: LookaheadExecutionMode;
-  completionStatus: LookaheadTaskCompletionStatus;
-  completedAt?: string;
-  delayReason?: string;
-  riskDays: number;
-  riskClp: number;
   subcontractorName?: string;
   subcontractorPhone?: string;
   templateKey?: string;
   templateMatched: boolean;
   constraints: LookaheadConstraintItem[];
-  automations: LookaheadTaskAutomation[];
 }
 
 export interface LookaheadErpProjectSummary {
@@ -1871,148 +1696,21 @@ export interface LookaheadErpProjectSummary {
 }
 
 export interface LookaheadPlanRecord {
+  version?: number;
+  updatedBy?: string;
+  updatedAt?: string;
   id: string;
   tenantId: string;
   projectId: string;
   projectName: string;
   projectCode: string;
-  buildingId: string | null;
-  buildingName: string | null;
   title: string;
   sourceFilename: string;
-  startDate: string;
-  endDate: string;
-  startWeekNumber: number;
-  endWeekNumber: number;
   horizonWeeks: number;
-  status: LookaheadPlanStatus;
   uploadedBy: string;
   uploadedAt: string;
   erpSummary: LookaheadErpProjectSummary;
   tasks: LookaheadTask[];
-}
-
-export interface LookaheadDirectoryResponse {
-  roles: Array<{
-    role: string;
-    roleLabel: string;
-    userId?: string;
-    userName: string;
-    phone?: string;
-    email?: string;
-  }>;
-  contacts: Array<{
-    id: string;
-    name: string;
-    company: string | null;
-    contactType: string;
-    roleLabel: string;
-    phone: string | null;
-    email: string | null;
-    preferredChannel: LookaheadTaskAutomationChannel;
-  }>;
-}
-
-export interface LookaheadControlRestrictionRow {
-  planId: string;
-  planTitle: string;
-  taskId: string;
-  taskWbs: string;
-  taskName: string;
-  weekNumber: number;
-  calendarWeekNumber: number;
-  executionMode: LookaheadExecutionMode;
-  constraint: LookaheadConstraintItem;
-  automation?: LookaheadTaskAutomation;
-  mission?: {
-    id: string;
-    status: string;
-    currentChannel: string;
-    targetName: string;
-    targetRoleOrType: string;
-    outcomeSummary: string | null;
-    updatedAt: string;
-    attempts: Array<{
-      id: string;
-      channel: string;
-      recipient: string;
-      outboundPayload: string;
-      status: string;
-      responseSummary: string | null;
-      createdAt: string;
-    }>;
-  };
-}
-
-export interface LookaheadControlSummary {
-  projectId: string;
-  projectName: string;
-  buildingId: string | null;
-  buildingName: string | null;
-  siteFixedDailyClp: number;
-  activePlan: LookaheadPlanRecord | null;
-  plansHistory: Array<{
-    id: string;
-    title: string;
-    status: LookaheadPlanStatus;
-    startDate: string;
-    endDate: string;
-    startWeekNumber: number;
-    endWeekNumber: number;
-    horizonWeeks: number;
-    uploadedAt: string;
-    tasksCount: number;
-  }>;
-  openRestrictions: {
-    agentManaged: LookaheadControlRestrictionRow[];
-    humanManaged: LookaheadControlRestrictionRow[];
-    unassigned: LookaheadControlRestrictionRow[];
-    releasedCount: number;
-    totalCount: number;
-  };
-  financialImpact: {
-    siteFixedDailyClp: number;
-    preventiveRiskDays: number;
-    preventiveRiskClp: number;
-    actualDelayDays: number;
-    actualDelayClp: number;
-    protectedClp: number;
-    delayedTasksCount: number;
-    blockedRestrictionsCount: number;
-    cpmDecisions: Array<{
-      id: string;
-      folio: string;
-      wbsCode: string;
-      title: string;
-      costClp: string;
-      recoverDays: number;
-      projectedBenefitClp: string;
-      status: string;
-      createdAt: string;
-    }>;
-  };
-  weeklyProgress: Array<{
-    weekNumber: number;
-    calendarWeekNumber: number;
-    calendarWeekLabel: string;
-    startDate: string;
-    endDate: string;
-    plannedTasks: number;
-    completedTasks: number;
-    delayedTasks: number;
-    pendingTasks: number;
-    restrictionsTotal: number;
-    restrictionsReleased: number;
-  }>;
-  weeklyCheckins: Array<{
-    missionId: string;
-    title: string;
-    targetName: string;
-    channel: string;
-    status: string;
-    outcomeSummary: string | null;
-    createdAt: string;
-  }>;
 }
 
 export interface LookaheadChecklistTemplate {

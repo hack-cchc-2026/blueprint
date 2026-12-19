@@ -44,12 +44,17 @@ test('operations managers cannot create administrator accounts to obtain pairing
 test('a project-specific question cannot pull events from unassigned projects', async () => {
   const queries = [];
   const service = new AiService({
-    project: { findMany: async ({ where }) => { queries.push(where); return [{ id: 'one' }]; } },
+    project: { findMany: async ({ where }) => { queries.push(where); return [{ id: 'one', name: 'Obra', code: 'A1' }]; } },
+    planVersion: { findMany: async ({ where }) => { queries.push(where); return []; } },
     siteEvent: { findMany: async ({ where }) => { queries.push(where); throw Error('stop before model'); } },
   });
   service.getModel = () => ({});
   const user = { tenantId: 'a', tenantRole: 'MEMBER', projectRoles: [{projectId:'one'}, {projectId:'two'}] };
   await assert.rejects(service.ask(user, { question: 'Avisos', projectId: 'one' }), /stop before model/);
-  assert.deepEqual(queries, [{ tenantId: 'a', id: 'one' }, { tenantId: 'a', projectId: 'one' }]);
+  assert.deepEqual(queries, [
+    { tenantId: 'a', id: 'one', status: 'ACTIVE' },
+    { tenantId: 'a', projectId: { in: ['one'] }, kind: 'WEEKLY_UPLOAD' },
+    { tenantId: 'a', projectId: { in: ['one'] } },
+  ]);
   await assert.rejects(service.ask(user, { question: 'Avisos', projectId: 'foreign' }), { status: 403 });
 });

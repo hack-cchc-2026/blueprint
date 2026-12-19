@@ -1,0 +1,743 @@
+{
+  "image": "atlas.png",
+  "width": 768,
+  "height": 2688,
+  "frameWidth": 96,
+  "frameHeight": 96,
+  "columns": 8,
+  "rows": 28,
+  "anchor": {
+    "x": 48,
+    "y": 86
+  },
+  "animations": {
+    "idle": {
+      "row": 0,
+      "loop": true,
+      "posterFrame": 0,
+      "durationsMs": [
+        540,
+        200,
+        380,
+        280,
+        170,
+        490,
+        240,
+        400
+      ],
+      "animated": "animated/idle.png",
+      "files": [
+        "frames/idle/00.png",
+        "frames/idle/01.png",
+        "frames/idle/02.png",
+        "frames/idle/03.png",
+        "frames/idle/04.png",
+        "frames/idle/05.png",
+        "frames/idle/06.png",
+        "frames/idle/07.png"
+      ]
+    },
+    "blink": {
+      "row": 1,
+      "loop": false,
+      "posterFrame": 2,
+      "durationsMs": [
+        180,
+        60,
+        90,
+        60,
+        170,
+        50,
+        80,
+        80
+      ],
+      "animated": "animated/blink.png",
+      "files": [
+        "frames/blink/00.png",
+        "frames/blink/01.png",
+        "frames/blink/02.png",
+        "frames/blink/03.png",
+        "frames/blink/04.png",
+        "frames/blink/05.png",
+        "frames/blink/06.png",
+        "frames/blink/07.png"
+      ]
+    },
+    "wave": {
+      "row": 2,
+      "loop": false,
+      "posterFrame": 3,
+      "durationsMs": [
+        110,
+        100,
+        130,
+        150,
+        120,
+        150,
+        110,
+        150
+      ],
+      "animated": "animated/wave.png",
+      "files": [
+        "frames/wave/00.png",
+        "frames/wave/01.png",
+        "frames/wave/02.png",
+        "frames/wave/03.png",
+        "frames/wave/04.png",
+        "frames/wave/05.png",
+        "frames/wave/06.png",
+        "frames/wave/07.png"
+      ]
+    },
+    "listen": {
+      "row": 3,
+      "loop": true,
+      "posterFrame": 3,
+      "durationsMs": [
+        160,
+        220,
+        190,
+        280,
+        130,
+        170,
+        130,
+        180
+      ],
+      "animated": "animated/listen.png",
+      "files": [
+        "frames/listen/00.png",
+        "frames/listen/01.png",
+        "frames/listen/02.png",
+        "frames/listen/03.png",
+        "frames/listen/04.png",
+        "frames/listen/05.png",
+        "frames/listen/06.png",
+        "frames/listen/07.png"
+      ]
+    },
+    "think": {
+      "row": 4,
+      "loop": true,
+      "posterFrame": 2,
+      "durationsMs": [
+        240,
+        240,
+        240,
+        320,
+        200,
+        220,
+        160,
+        180
+      ],
+      "animated": "animated/think.png",
+      "files": [
+        "frames/think/00.png",
+        "frames/think/01.png",
+        "frames/think/02.png",
+        "frames/think/03.png",
+        "frames/think/04.png",
+        "frames/think/05.png",
+        "frames/think/06.png",
+        "frames/think/07.png"
+      ]
+    },
+    "speak": {
+      "row": 5,
+      "loop": true,
+      "posterFrame": 2,
+      "durationsMs": [
+        100,
+        100,
+        140,
+        80,
+        110,
+        90,
+        120,
+        120
+      ],
+      "animated": "animated/speak.png",
+      "files": [
+        "frames/speak/00.png",
+        "frames/speak/01.png",
+        "frames/speak/02.png",
+        "frames/speak/03.png",
+        "frames/speak/04.png",
+        "frames/speak/05.png",
+        "frames/speak/06.png",
+        "frames/speak/07.png"
+      ]
+    },
+    "nod": {
+      "row": 6,
+      "loop": false,
+      "posterFrame": 3,
+      "durationsMs": [
+        120,
+        100,
+        90,
+        160,
+        90,
+        110,
+        120,
+        170
+      ],
+      "animated": "animated/nod.png",
+      "files": [
+        "frames/nod/00.png",
+        "frames/nod/01.png",
+        "frames/nod/02.png",
+        "frames/nod/03.png",
+        "frames/nod/04.png",
+        "frames/nod/05.png",
+        "frames/nod/06.png",
+        "frames/nod/07.png"
+      ]
+    },
+    "shake": {
+      "row": 7,
+      "loop": false,
+      "posterFrame": 2,
+      "durationsMs": [
+        90,
+        80,
+        160,
+        90,
+        120,
+        110,
+        140,
+        160
+      ],
+      "animated": "animated/shake.png",
+      "files": [
+        "frames/shake/00.png",
+        "frames/shake/01.png",
+        "frames/shake/02.png",
+        "frames/shake/03.png",
+        "frames/shake/04.png",
+        "frames/shake/05.png",
+        "frames/shake/06.png",
+        "frames/shake/07.png"
+      ]
+    },
+    "point-left": {
+      "row": 8,
+      "loop": true,
+      "posterFrame": 3,
+      "durationsMs": [
+        130,
+        160,
+        230,
+        120,
+        190,
+        110,
+        130,
+        180
+      ],
+      "animated": "animated/point-left.png",
+      "files": [
+        "frames/point-left/00.png",
+        "frames/point-left/01.png",
+        "frames/point-left/02.png",
+        "frames/point-left/03.png",
+        "frames/point-left/04.png",
+        "frames/point-left/05.png",
+        "frames/point-left/06.png",
+        "frames/point-left/07.png"
+      ]
+    },
+    "point-right": {
+      "row": 9,
+      "loop": true,
+      "posterFrame": 3,
+      "durationsMs": [
+        130,
+        160,
+        230,
+        120,
+        190,
+        110,
+        130,
+        180
+      ],
+      "animated": "animated/point-right.png",
+      "files": [
+        "frames/point-right/00.png",
+        "frames/point-right/01.png",
+        "frames/point-right/02.png",
+        "frames/point-right/03.png",
+        "frames/point-right/04.png",
+        "frames/point-right/05.png",
+        "frames/point-right/06.png",
+        "frames/point-right/07.png"
+      ]
+    },
+    "type": {
+      "row": 10,
+      "loop": true,
+      "posterFrame": 2,
+      "durationsMs": [
+        110,
+        110,
+        110,
+        110,
+        110,
+        110,
+        110,
+        110
+      ],
+      "animated": "animated/type.png",
+      "files": [
+        "frames/type/00.png",
+        "frames/type/01.png",
+        "frames/type/02.png",
+        "frames/type/03.png",
+        "frames/type/04.png",
+        "frames/type/05.png",
+        "frames/type/06.png",
+        "frames/type/07.png"
+      ]
+    },
+    "write": {
+      "row": 11,
+      "loop": true,
+      "posterFrame": 5,
+      "durationsMs": [
+        130,
+        140,
+        130,
+        130,
+        130,
+        140,
+        200,
+        320
+      ],
+      "animated": "animated/write.png",
+      "files": [
+        "frames/write/00.png",
+        "frames/write/01.png",
+        "frames/write/02.png",
+        "frames/write/03.png",
+        "frames/write/04.png",
+        "frames/write/05.png",
+        "frames/write/06.png",
+        "frames/write/07.png"
+      ]
+    },
+    "blueprint": {
+      "row": 12,
+      "loop": true,
+      "posterFrame": 2,
+      "durationsMs": [
+        280,
+        200,
+        160,
+        310,
+        120,
+        180,
+        180,
+        230
+      ],
+      "animated": "animated/blueprint.png",
+      "files": [
+        "frames/blueprint/00.png",
+        "frames/blueprint/01.png",
+        "frames/blueprint/02.png",
+        "frames/blueprint/03.png",
+        "frames/blueprint/04.png",
+        "frames/blueprint/05.png",
+        "frames/blueprint/06.png",
+        "frames/blueprint/07.png"
+      ]
+    },
+    "inspect": {
+      "row": 13,
+      "loop": true,
+      "posterFrame": 2,
+      "durationsMs": [
+        140,
+        150,
+        220,
+        130,
+        160,
+        160,
+        200,
+        150
+      ],
+      "animated": "animated/inspect.png",
+      "files": [
+        "frames/inspect/00.png",
+        "frames/inspect/01.png",
+        "frames/inspect/02.png",
+        "frames/inspect/03.png",
+        "frames/inspect/04.png",
+        "frames/inspect/05.png",
+        "frames/inspect/06.png",
+        "frames/inspect/07.png"
+      ]
+    },
+    "hammer": {
+      "row": 14,
+      "loop": true,
+      "posterFrame": 1,
+      "durationsMs": [
+        150,
+        130,
+        180,
+        80,
+        60,
+        100,
+        90,
+        150
+      ],
+      "animated": "animated/hammer.png",
+      "files": [
+        "frames/hammer/00.png",
+        "frames/hammer/01.png",
+        "frames/hammer/02.png",
+        "frames/hammer/03.png",
+        "frames/hammer/04.png",
+        "frames/hammer/05.png",
+        "frames/hammer/06.png",
+        "frames/hammer/07.png"
+      ]
+    },
+    "idea": {
+      "row": 15,
+      "loop": false,
+      "posterFrame": 5,
+      "durationsMs": [
+        140,
+        120,
+        120,
+        120,
+        140,
+        360,
+        280,
+        130
+      ],
+      "animated": "animated/idea.png",
+      "files": [
+        "frames/idea/00.png",
+        "frames/idea/01.png",
+        "frames/idea/02.png",
+        "frames/idea/03.png",
+        "frames/idea/04.png",
+        "frames/idea/05.png",
+        "frames/idea/06.png",
+        "frames/idea/07.png"
+      ]
+    },
+    "question": {
+      "row": 16,
+      "loop": true,
+      "posterFrame": 3,
+      "durationsMs": [
+        200,
+        180,
+        240,
+        240,
+        160,
+        130,
+        220,
+        220
+      ],
+      "animated": "animated/question.png",
+      "files": [
+        "frames/question/00.png",
+        "frames/question/01.png",
+        "frames/question/02.png",
+        "frames/question/03.png",
+        "frames/question/04.png",
+        "frames/question/05.png",
+        "frames/question/06.png",
+        "frames/question/07.png"
+      ]
+    },
+    "alert": {
+      "row": 17,
+      "loop": true,
+      "posterFrame": 2,
+      "durationsMs": [
+        130,
+        130,
+        130,
+        120,
+        110,
+        120,
+        130,
+        130
+      ],
+      "animated": "animated/alert.png",
+      "files": [
+        "frames/alert/00.png",
+        "frames/alert/01.png",
+        "frames/alert/02.png",
+        "frames/alert/03.png",
+        "frames/alert/04.png",
+        "frames/alert/05.png",
+        "frames/alert/06.png",
+        "frames/alert/07.png"
+      ]
+    },
+    "success": {
+      "row": 18,
+      "loop": false,
+      "posterFrame": 4,
+      "durationsMs": [
+        110,
+        100,
+        120,
+        130,
+        380,
+        220,
+        130,
+        120
+      ],
+      "animated": "animated/success.png",
+      "files": [
+        "frames/success/00.png",
+        "frames/success/01.png",
+        "frames/success/02.png",
+        "frames/success/03.png",
+        "frames/success/04.png",
+        "frames/success/05.png",
+        "frames/success/06.png",
+        "frames/success/07.png"
+      ]
+    },
+    "error": {
+      "row": 19,
+      "loop": false,
+      "posterFrame": 3,
+      "durationsMs": [
+        90,
+        130,
+        130,
+        190,
+        430,
+        300,
+        160,
+        110
+      ],
+      "animated": "animated/error.png",
+      "files": [
+        "frames/error/00.png",
+        "frames/error/01.png",
+        "frames/error/02.png",
+        "frames/error/03.png",
+        "frames/error/04.png",
+        "frames/error/05.png",
+        "frames/error/06.png",
+        "frames/error/07.png"
+      ]
+    },
+    "celebrate": {
+      "row": 20,
+      "loop": false,
+      "posterFrame": 3,
+      "durationsMs": [
+        100,
+        80,
+        110,
+        150,
+        160,
+        110,
+        90,
+        180
+      ],
+      "animated": "animated/celebrate.png",
+      "files": [
+        "frames/celebrate/00.png",
+        "frames/celebrate/01.png",
+        "frames/celebrate/02.png",
+        "frames/celebrate/03.png",
+        "frames/celebrate/04.png",
+        "frames/celebrate/05.png",
+        "frames/celebrate/06.png",
+        "frames/celebrate/07.png"
+      ]
+    },
+    "wait": {
+      "row": 21,
+      "loop": true,
+      "posterFrame": 3,
+      "durationsMs": [
+        180,
+        180,
+        180,
+        200,
+        190,
+        180,
+        180,
+        200
+      ],
+      "animated": "animated/wait.png",
+      "files": [
+        "frames/wait/00.png",
+        "frames/wait/01.png",
+        "frames/wait/02.png",
+        "frames/wait/03.png",
+        "frames/wait/04.png",
+        "frames/wait/05.png",
+        "frames/wait/06.png",
+        "frames/wait/07.png"
+      ]
+    },
+    "sleep": {
+      "row": 22,
+      "loop": true,
+      "posterFrame": 5,
+      "durationsMs": [
+        300,
+        280,
+        280,
+        300,
+        280,
+        300,
+        290,
+        300
+      ],
+      "animated": "animated/sleep.png",
+      "files": [
+        "frames/sleep/00.png",
+        "frames/sleep/01.png",
+        "frames/sleep/02.png",
+        "frames/sleep/03.png",
+        "frames/sleep/04.png",
+        "frames/sleep/05.png",
+        "frames/sleep/06.png",
+        "frames/sleep/07.png"
+      ]
+    },
+    "wake": {
+      "row": 23,
+      "loop": false,
+      "posterFrame": 4,
+      "durationsMs": [
+        280,
+        190,
+        120,
+        160,
+        140,
+        130,
+        130,
+        220
+      ],
+      "animated": "animated/wake.png",
+      "files": [
+        "frames/wake/00.png",
+        "frames/wake/01.png",
+        "frames/wake/02.png",
+        "frames/wake/03.png",
+        "frames/wake/04.png",
+        "frames/wake/05.png",
+        "frames/wake/06.png",
+        "frames/wake/07.png"
+      ]
+    },
+    "walk-left": {
+      "row": 24,
+      "loop": true,
+      "posterFrame": 2,
+      "durationsMs": [
+        120,
+        120,
+        120,
+        120,
+        120,
+        120,
+        120,
+        120
+      ],
+      "animated": "animated/walk-left.png",
+      "files": [
+        "frames/walk-left/00.png",
+        "frames/walk-left/01.png",
+        "frames/walk-left/02.png",
+        "frames/walk-left/03.png",
+        "frames/walk-left/04.png",
+        "frames/walk-left/05.png",
+        "frames/walk-left/06.png",
+        "frames/walk-left/07.png"
+      ]
+    },
+    "walk-right": {
+      "row": 25,
+      "loop": true,
+      "posterFrame": 2,
+      "durationsMs": [
+        120,
+        120,
+        120,
+        120,
+        120,
+        120,
+        120,
+        120
+      ],
+      "animated": "animated/walk-right.png",
+      "files": [
+        "frames/walk-right/00.png",
+        "frames/walk-right/01.png",
+        "frames/walk-right/02.png",
+        "frames/walk-right/03.png",
+        "frames/walk-right/04.png",
+        "frames/walk-right/05.png",
+        "frames/walk-right/06.png",
+        "frames/walk-right/07.png"
+      ]
+    },
+    "fly-left": {
+      "row": 26,
+      "loop": true,
+      "posterFrame": 2,
+      "durationsMs": [
+        90,
+        90,
+        90,
+        90,
+        90,
+        90,
+        90,
+        90
+      ],
+      "animated": "animated/fly-left.png",
+      "files": [
+        "frames/fly-left/00.png",
+        "frames/fly-left/01.png",
+        "frames/fly-left/02.png",
+        "frames/fly-left/03.png",
+        "frames/fly-left/04.png",
+        "frames/fly-left/05.png",
+        "frames/fly-left/06.png",
+        "frames/fly-left/07.png"
+      ]
+    },
+    "fly-right": {
+      "row": 27,
+      "loop": true,
+      "posterFrame": 2,
+      "durationsMs": [
+        90,
+        90,
+        90,
+        90,
+        90,
+        90,
+        90,
+        90
+      ],
+      "animated": "animated/fly-right.png",
+      "files": [
+        "frames/fly-right/00.png",
+        "frames/fly-right/01.png",
+        "frames/fly-right/02.png",
+        "frames/fly-right/03.png",
+        "frames/fly-right/04.png",
+        "frames/fly-right/05.png",
+        "frames/fly-right/06.png",
+        "frames/fly-right/07.png"
+      ]
+    }
+  }
+}

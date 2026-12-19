@@ -58,7 +58,19 @@ try {
   });
   token = login.accessToken;
   const scope = { tenantId, projectId };
-  assert.equal((await request('whatsapp/status')).info?.pushname, 'QA Test');
+  const channel = await request('whatsapp/status');
+  assert.equal(channel.info?.pushname, 'QA Test');
+  assert.equal(channel.readyToSend, true);
+  const delivery = await request('whatsapp/send', {
+    transportMode: 'real', projectId, to: '+56900000000', message: 'QA ' + tag,
+  });
+  let receipt;
+  for (let i = 0; i < 40; i++) {
+    receipt = await request('whatsapp/send/' + delivery.jobId);
+    if (receipt.status !== 'PENDING') break;
+    await delay(250);
+  }
+  assert.deepEqual(receipt, { status: 'SENT', delivered: false });
   assert.equal((await request('voice/status')).phoneNumber, null);
   // Ingest test bytes without invoking a model. The web request reads actual protected files.
   const { WhatsappService } = require('./api/dist/whatsapp/whatsapp.service');

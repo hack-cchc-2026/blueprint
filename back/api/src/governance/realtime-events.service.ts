@@ -1,4 +1,7 @@
-import { Injectable } from '@nestjs/common';
+import { randomUUID } from 'node:crypto';
+import { Injectable, Logger, OnModuleDestroy, OnModuleInit } from '@nestjs/common';
+import { getWaConfig } from '@destraba/shared';
+import Redis from 'ioredis';
 import { Observable, Subject, filter, map } from 'rxjs';
 
 export interface DomainStreamEvent {
@@ -12,6 +15,8 @@ export interface DomainStreamEvent {
     | 'notifications_dispatched'
     | 'mission_updated';
   folio?: string;
+  alertId?: string;
+  status?: string;
   title: string;
   detail: string;
   projectName?: string;
@@ -84,38 +89,48 @@ export function reportedDelay<T extends { wbsCode: string }>(text: string, tasks
 }
 
 @Injectable()
-export class RealtimeEventsService {
+export class RealtimeEventsService implements OnModuleInit, OnModuleDestroy {
   private readonly subject = new Subject<DomainStreamEvent>();
-  private readonly recentHseByTenant = new Map<string, DomainStreamEvent[]>();
+  private readonly replica = randomUUID();
+  private readonly log = new Logger(RealtimeEventsService.name);
+  private readonly channel = 'destraba:hse:' + getWaConfig().clientId;
+  private publisher?: Redis;
+  private receiver?: Redis;
+
+  async onModuleInit() {
+    this.publisher = new Redis(getWaConfig().redisUrl, { enableOfflineQueue: false, maxRetriesPerRequest: 1 });
+    this.receiver = this.publisher.duplicate({ enableOfflineQueue: true });
+    const unavailable = () => this.log.warn('Sin sincronización HSE entre réplicas. La consulta persistente sigue disponible.');
+    this.publisher.on('error', unavailable);
+    this.receiver.on('error', unavailable);
+    this.receiver.on('message', (channel, raw) => {
+      if (channel !== this.channel) return;
+      try {
+        const { sender, event } = JSON.parse(raw);
+        if (sender !== this.replica && event?.type === 'hse_alert' && event.tenantId) {
+          this.subject.next(event);
+        }
+      } catch {
+        this.log.warn('Evento HSE no válido en Redis.');
+      }
+    });
+    await this.receiver.subscribe(this.channel).catch(unavailable);
+  }
+
+  onModuleDestroy() {
+    this.receiver?.disconnect();
+    this.publisher?.disconnect();
+    this.subject.complete();
+  }
 
   emit(event: Omit<DomainStreamEvent, 'id' | 'createdAt'>): DomainStreamEvent {
-    const full: DomainStreamEvent = {
-      ...event,
-      id: `evt_${Date.now()}_${Math.random().toString(36).slice(2, 7)}`,
-      createdAt: new Date().toISOString(),
-    };
-
-    if (full.type === 'hse_alert') {
-      const list = this.recentHseByTenant.get(full.tenantId) || [];
-      list.unshift(full);
-      this.recentHseByTenant.set(full.tenantId, list.slice(0, 10));
-    }
-
+    const full = { ...event, id: randomUUID(), createdAt: new Date().toISOString() };
     this.subject.next(full);
+    if (event.type === 'hse_alert') {
+      void this.publisher?.publish(this.channel, JSON.stringify({ sender: this.replica, event: full }))
+        .catch(() => this.log.warn('No se pudo distribuir el evento HSE entre réplicas.'));
+    }
     return full;
-  }
-
-  getRecentHse(tenantId: string): DomainStreamEvent[] {
-    return this.recentHseByTenant.get(tenantId) || [];
-  }
-
-  dismissHse(tenantId: string, eventId: string) {
-    const list = this.recentHseByTenant.get(tenantId) || [];
-    this.recentHseByTenant.set(
-      tenantId,
-      list.filter((e) => e.id !== eventId),
-    );
-    return { ok: true };
   }
 
   streamForTenant(tenantId: string): Observable<{ data: DomainStreamEvent }> {

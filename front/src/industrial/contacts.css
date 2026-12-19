@@ -1,0 +1,158 @@
+.dx-contact-toolbar,
+.dx-contact-result {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding-inline: var(--dx-pad);
+}
+.dx-contact-toolbar {
+  flex-wrap: wrap;
+  padding-block: var(--dx-pad) 6px;
+}
+.dx-contact-toolbar > div {
+  flex: 1 1 100%;
+  min-width: 0;
+}
+.dx-contact-toolbar input::placeholder {
+  color: var(--dx-muted);
+}
+.dx-contact-toolbar button,
+.dx-contact-result button {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  min-height: 44px;
+  font-size: 13px;
+  font-weight: 650;
+  flex: none;
+}
+.dx-contact-toolbar button:not(.dx-action) {
+  border: 1px solid var(--dx-line);
+  border-radius: 7px;
+  padding: 0 10px;
+}
+.dx-contact-toolbar button:is(:hover, [aria-expanded='true']):not(.dx-action) {
+  background: #e9f1f7;
+  border-color: #a0bbcc;
+}
+.dx-contact-toolbar .dx-action {
+  margin-left: auto;
+}
+.dx-contact-filters:not([hidden]) {
+  display: grid;
+  gap: 10px;
+  background: var(--dx-soft);
+  border-block: 1px solid var(--dx-line);
+  margin-top: 6px;
+  padding: 12px var(--dx-pad);
+}
+.dx-contact-filters label {
+  display: block;
+  font-weight: 600;
+  font-size: 13px;
+  margin-bottom: 4px;
+}
+.dx-contact-result {
+  justify-content: space-between;
+  min-height: 44px;
+  padding-block: 4px;
+  font-size: 13px;
+  color: var(--dx-muted);
+  border-bottom: 1px solid var(--dx-line);
+}
+.dx-contact-result strong {
+  color: var(--dx-ink);
+}
+.dx-contact-result button {
+  color: #255776;
+}
+.dx-contact-result button:hover {
+  text-decoration: underline;
+}
+.dx-contacts button[aria-haspopup='dialog'] {
+  outline-offset: -1px;
+}
+.dx-contacts tr:focus-within {
+  background: var(--dx-soft);
+}
+@media (pointer: coarse) {
+  .dx-contacts button[title] {
+    min-width: 44px;
+    min-height: 44px;
+  }
+}
+.dx-contact-drawer {
+  margin: 0 0 0 auto;
+  width: min(100%, 510px);
+  height: 100dvh;
+  max-height: none;
+  max-width: none;
+  background: white;
+  color: var(--dx-ink);
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  box-shadow: -8px 0 24px #1323471f;
+}
+.dx-contact-drawer::backdrop {
+  background: #253e5366;
+  backdrop-filter: blur(3px);
+}
+body:has(.dx-contact-drawer[open]) {
+  overflow: hidden;
+}
+.dx-contact-drawer .sticky button,
+.dx-contact-actions button {
+  min-width: 44px;
+  min-height: 44px;
+  border-radius: 7px;
+}
+.dx-contact-drawer h3 {
+  font: 600 24px/1.1 var(--dx-display);
+}
+.dx-contact-drawer form :is(input, textarea, button) {
+  scroll-margin-block: 78px;
+}
+.dx-contact-actions {
+  position: sticky;
+  bottom: 0;
+  background: white;
+  border-top: 1px solid var(--dx-line);
+  padding: 12px 16px calc(12px + env(safe-area-inset-bottom));
+  margin-inline: -16px;
+}
+@media (min-width: 701px) {
+  .dx-contact-toolbar > div {
+    flex-basis: 220px;
+  }
+  .dx-contact-filters:not([hidden]) {
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+  }
+}
+@media (max-width: 420px) {
+  .dx-contact-toolbar {
+    gap: 6px;
+  }
+  .dx-contact-toolbar button,
+  .dx-contact-toolbar button:not(.dx-action) {
+    padding-inline: 7px;
+    font-size: 12px;
+    gap: 4px;
+  }
+  .dx-contact-toolbar button[aria-label] svg {
+    display: none;
+  }
+}
+@media (max-width: 359px) {
+  .dx-contact-toolbar button:not(.dx-action) svg {
+    display: none;
+  }
+  .dx-contacts td:last-child {
+    max-width: 100px;
+  }
+}
+@media (max-height: 420px) {
+  .dx-contact-drawer .sticky,
+  .dx-contact-actions {
+    position: static;
+  }
+}

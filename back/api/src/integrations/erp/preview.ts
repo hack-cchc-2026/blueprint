@@ -14,6 +14,7 @@ export function evaluateErpPlan(rows: WeeklyPlanRow[], batch: ErpBatch) {
   // Never guess an external SKU from a partial material name.
   const balances = weeklyBalances(rows, resources, 'exact');
   return {
+    balances,
     shortages: balances.filter(entry => entry.matchedSku && entry.shortageQty > 0),
     covered: balances.filter(entry => entry.matchedSku && entry.shortageQty === 0),
     unmatched: balances.filter(entry => !entry.matchedSku)

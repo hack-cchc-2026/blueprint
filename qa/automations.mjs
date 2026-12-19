@@ -124,6 +124,7 @@ try {
   await run(shared, { projectId: a }, auditor, 403);
   await run(shared, { projectId: b, dryRun: true }, auditor, 403);
   const dry = await run(shared, { dryRun: true }, auditor);
+  check(dry.projectRuns.length === 1 && dry.projectRuns[0].projectId === a, 'Simulation scope by project');
   check(dry.itemsMatched === 1 && !JSON.stringify(dry).includes('Unassigned'), 'Global preview restricted to assigned site');
   check(!await db.actionItem.count({ where: { tenantId } }), 'Rejected live requests created no tasks');
   const timed = await api(admin, 'automations', { ...create('Site hours', null), respectWorkingHours: true });

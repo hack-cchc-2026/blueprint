@@ -1,4 +1,4 @@
-import { Injectable, Logger, Optional, ServiceUnavailableException } from '@nestjs/common';
+import { ForbiddenException, Injectable, Logger, Optional, ServiceUnavailableException } from '@nestjs/common';
 import { EventChannel, type Prisma } from '@destraba/database';
 import { PrismaService } from '../prisma/prisma.service';
 import { RoleSimulatorService } from './role-simulator.service';
@@ -47,9 +47,9 @@ export class EmailChannelService {
 
   getStatus() {
     return {
-      configured: this.transportMode === 'sim' ? true : this.isRealConfigured,
+      configured: this.transportMode === 'sim' || (this.isRealConfigured && process.env.NODE_ENV !== 'demo'),
       transportMode: this.transportMode,
-      provider: this.isRealConfigured ? 'Resend HTTP API' : 'Bandeja Simulada / Local',
+      provider: this.transportMode === 'real' ? 'Resend HTTP API' : 'Bandeja Simulada / Local',
       fromAddress: process.env.EMAIL_FROM || 'Destraba Obras <onboarding@resend.dev>',
     };
   }
@@ -65,6 +65,9 @@ export class EmailChannelService {
     // A simulation is chosen before attempting delivery. A failed provider
     // request must never turn into a successful synthetic conversation.
     if (!input.forceSim && this.transportMode === 'real') {
+      if (process.env.NODE_ENV === 'demo') {
+        throw new ForbiddenException('El correo real está restringido en la demo. Usa el simulador.');
+      }
       if (!resendKey) throw new ServiceUnavailableException('Correo sin configurar.');
       const res = await fetch('https://api.resend.com/emails', {
         method: 'POST',

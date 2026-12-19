@@ -88,6 +88,10 @@ export class LocalClient implements Client {
     this.entries = projects.flatMap(project => {
       const roles = user.projectRoles.filter(r => r.projectId === project.id).map(r => r.role);
       if (user.tenantRole === 'MEMBER' && !roles.length) return [];
+      if (user.tenant.slug === 'andes') {
+        if (project.code === 'CORD-01') return [{ id: 'norte', name: 'Torre Norte', roles }];
+        if (project.code === 'PON-02') return [{ id: 'sur', name: 'Torre Sur', roles }];
+      }
       if (user.tenant.slug === 'cordillera') {
         if (project.code === 'AROM-01') return [{ id: 'norte', name: project.name, roles }];
         if (project.code === 'BOLD-01') return [{ id: 'sur', name: project.name, roles }];

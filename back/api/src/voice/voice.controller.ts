@@ -5,6 +5,8 @@ import {
   ForbiddenException,
   Get,
   Header,
+  Headers,
+  HttpCode,
   Param,
   Post,
   Query,
@@ -25,8 +27,8 @@ export class VoiceController {
   @Get('status')
   @UseGuards(JwtAuthGuard)
   @Header('Cache-Control', 'no-store')
-  status(@CurrentUser() user: AuthUserContext) {
-    return this.voiceService.getStatus(user);
+  status(@CurrentUser() user: AuthUserContext, @Headers('x-voice-trial-key') key?: string) {
+    return this.voiceService.getStatus(user, key);
   }
 
   @Post('mode')
@@ -38,14 +40,23 @@ export class VoiceController {
 
   @Post('call')
   @UseGuards(JwtAuthGuard)
-  createCall(@CurrentUser() user: AuthUserContext, @Body() body: unknown) {
-    return this.voiceService.createOutboundCall(user, body);
+  createCall(@CurrentUser() user: AuthUserContext, @Body() body: unknown, @Headers('x-voice-trial-key') trialKey?: string) {
+    return this.voiceService.createOutboundCall(user, body, { trialKey });
   }
 
   @Post('calls/:id/hangup')
   @UseGuards(JwtAuthGuard)
-  hangupCall(@CurrentUser() user: AuthUserContext, @Param('id') id: string) {
-    return this.voiceService.hangupByContextId(user, id);
+  hangupCall(@CurrentUser() user: AuthUserContext, @Param('id') id: string, @Headers('x-voice-trial-key') key?: string) {
+    return this.voiceService.hangupByContextId(user, id, key);
+  }
+
+  @Post('callback')
+  @HttpCode(204)
+  callback(@Req() req: Request, @Query('contextId') contextId?: string) {
+    if (!this.voiceService.verifyTwilioWebhook(req)) {
+      throw new ForbiddenException('Firma de webhook Twilio inválida.');
+    }
+    this.voiceService.acceptStatus(req.body, contextId);
   }
 
   @All('incoming')

@@ -38,6 +38,7 @@ import { TransportModes } from '../omnichannel/transport-mode';
 import { RoleSimulatorService } from '../omnichannel/role-simulator.service';
 import { NotificationDispatcherService } from '../omnichannel/notification-dispatcher.service';
 import { AutomationsService } from '../automations/automations.service';
+import { HseAlertsService } from '../governance/hse-alerts.service';
 import { GovernanceService } from '../governance/governance.service';
 import {
   RealtimeEventsService,
@@ -49,6 +50,13 @@ import { PrismaService } from '../prisma/prisma.service';
 import type { AuthUserContext } from '../common/tenant-context';
 
 export class QueueAcceptanceUnknown extends ServiceUnavailableException {}
+
+// Only these worker errors prove the client never tried to send the message.
+const BEFORE_SEND_FAILURES = new Set([
+  'El número no está registrado en WhatsApp.',
+  'La sesión de WhatsApp ya no está conectada.',
+  'La sesión de WhatsApp cambió.',
+]);
 
 interface StoredMediaMetadata extends WaMediaMetadata {
   storageKey: string;
@@ -107,6 +115,7 @@ export class WhatsappService implements OnModuleInit, OnModuleDestroy {
     @Inject(forwardRef(() => AutomationsService))
     private readonly automationsService?: AutomationsService,
     @Optional() private readonly vectorStore?: VectorStoreService,
+    @Optional() private readonly hse?: HseAlertsService,
   ) {}
 
   private async evaluateOperationalSignal(params: {
@@ -115,6 +124,7 @@ export class WhatsappService implements OnModuleInit, OnModuleDestroy {
     senderName: string;
     text: string;
     sourceRef: string;
+    siteEventId?: string;
     actorEmail?: string;
   }) {
     const { tenantId, senderName, text, sourceRef, actorEmail } = params;
@@ -142,28 +152,12 @@ export class WhatsappService implements OnModuleInit, OnModuleDestroy {
       : null;
 
     if (isHse) {
-      const audit = this.governance
-        ? await this.governance
-            .appendAuditEntry(this.prisma, {
-              tenantId,
-              projectId: targetProject?.id ?? null,
-              actorEmail: actorEmail || senderName,
-              folioPrefix: 'HSE',
-              action: 'HSE_PRIORITY_ALERT',
-              payload: { senderName, sourceRef, text: text.slice(0, 300) },
-            })
-            .catch(() => null)
-        : null;
-
-      this.realtimeEvents?.emit({
-        tenantId,
-        projectId: targetProject?.id ?? null,
-        projectName: targetProject?.name,
-        type: 'hse_alert',
-        folio: audit?.folio ?? undefined,
-        title: `Alerta de Seguridad (HSE) · ${senderName}`,
-        detail: text.slice(0, 240),
+      if (!this.hse || !params.siteEventId) throw new ServiceUnavailableException('No se pudo guardar la alerta HSE.');
+      const { alert: audit, created } = await this.hse.signal({
+        tenantId, projectId: targetProject?.id ?? null, source: 'WHATSAPP',
+        eventKey: 'SITE_EVENT:' + params.siteEventId, reporterName: senderName, description: text,
       });
+      if (!created) return { isHseCritical: true };
 
       // Notify every configured person (WhatsApp / Call) for HSE_CRITICAL
       void this.notificationDispatcher
@@ -357,11 +351,7 @@ export class WhatsappService implements OnModuleInit, OnModuleDestroy {
         Date.now() - job.timestamp < 15 * 60_000) return;
     // Only the worker's exact pre-send errors permit another attempt. An expired
     // job, stalled send or ambiguous provider error keeps the order claimed.
-    const beforeSend = job && state === 'failed' && [
-      'El número no está registrado en WhatsApp.',
-      'La sesión de WhatsApp ya no está conectada.',
-      'La sesión de WhatsApp cambió.',
-    ].includes(job.failedReason);
+    const beforeSend = job && state === 'failed' && BEFORE_SEND_FAILURES.has(job.failedReason);
     const status = state === 'completed' ? 'SENT' : beforeSend ? 'FAILED' : 'UNKNOWN';
     if (alreadyUnknown && status === 'UNKNOWN') return;
     await this.prisma.$transaction(async tx => {
@@ -378,7 +368,7 @@ export class WhatsappService implements OnModuleInit, OnModuleDestroy {
       });
       if (!count) return;
       if (job && status === 'SENT') {
-        await this.saveSentMessage(tx, jobId, job.data, job.finishedOn);
+        await this.saveSentMessage(tx, jobId, job.data, job.finishedOn, job.returnvalue?.delivered === true);
       }
       await this.governance?.appendAuditEntry(tx, {
         tenantId, projectId, actorUserId: job?.data.requestedByUserId,
@@ -390,10 +380,10 @@ export class WhatsappService implements OnModuleInit, OnModuleDestroy {
   private async recordSentMessage(jobId: string) {
     const job = await this.outboundQueue.getJob(jobId);
     if (!job || job.name !== 'send-wa') return;
-    await this.saveSentMessage(this.prisma, jobId, job.data, job.finishedOn);
+    await this.saveSentMessage(this.prisma, jobId, job.data, job.finishedOn, job.returnvalue?.delivered === true);
   }
 
-  private async saveSentMessage(tx: Prisma.TransactionClient, jobId: string, data: WaOutboundJob, finishedOn?: number) {
+  private async saveSentMessage(tx: Prisma.TransactionClient, jobId: string, data: WaOutboundJob, finishedOn?: number, delivered = false) {
     const { tenantId, projectId, sessionId, message, to } = data;
     const channel = EventChannel.WHATSAPP_DM;
     const externalId = `out_${sessionId}_${jobId}`;
@@ -406,7 +396,7 @@ export class WhatsappService implements OnModuleInit, OnModuleDestroy {
         senderRef: 'Destraba (Saliente)',
         senderName: `Destraba → +${to}`,
         rawText: message,
-        extractedJson: { direction: 'outbound', to },
+        extractedJson: { direction: 'outbound', to, delivered },
       },
     });
   }
@@ -442,9 +432,16 @@ export class WhatsappService implements OnModuleInit, OnModuleDestroy {
     if (typeof this.prisma.siteEvent.findUnique === 'function') {
       const existing = await this.prisma.siteEvent.findUnique({
         where: { tenantId_channel_externalId: { tenantId, channel, externalId: msg.externalId } },
-        select: { id: true },
+        select: { id: true, isHseCritical: true, rawText: true, projectId: true, senderName: true },
       });
-      if (existing) return;
+      if (existing) {
+        // Recover an interrupted ingest between storing the message and committing its alert.
+        if (existing.isHseCritical) await this.evaluateOperationalSignal({
+          tenantId, projectId: existing.projectId, senderName: existing.senderName || 'WhatsApp',
+          text: existing.rawText, sourceRef: 'WA-' + msg.externalId.slice(-6), siteEventId: existing.id,
+        });
+        return;
+      }
     }
 
     let rawText = msg.body || '';
@@ -557,6 +554,14 @@ export class WhatsappService implements OnModuleInit, OnModuleDestroy {
         .catch(() => false);
     }
 
+    await this.evaluateOperationalSignal({
+      tenantId,
+      projectId,
+      senderName: resolvedSenderName,
+      text: rawText, siteEventId: savedEvent?.id,
+      sourceRef: `WA-${msg.externalId.slice(-6)}`,
+    }).catch(error => { if (isHse) throw error; });
+
     if (savedEvent?.id && projectId) {
       void this.automationsService
         ?.triggerByEvent({
@@ -568,20 +573,12 @@ export class WhatsappService implements OnModuleInit, OnModuleDestroy {
         .catch(() => []);
     }
 
-    await this.evaluateOperationalSignal({
-      tenantId,
-      projectId,
-      senderName: resolvedSenderName,
-      text: rawText,
-      sourceRef: `WA-${msg.externalId.slice(-6)}`,
-    }).catch(() => undefined);
-
     this.logger.log(
-      `Mensaje WA guardado (${channel}) de ${senderRef}` +
+      `Mensaje WA guardado (${channel})` +
         (storedMedia ? ` [${storedMedia.kind}, IA=${storedMedia.aiStatus}]` : ' [texto]'),
     );
 
-    if (process.env.WA_ECHO_AI_TEST === 'true') {
+    if (process.env.WA_ECHO_AI_TEST === 'true' && process.env.NODE_ENV !== 'demo') {
       const state = await this.readStatus().catch(() => null);
       if (state?.status === 'CONNECTED' && state.sessionId) {
         const echoPrefix = storedMedia
@@ -606,8 +603,8 @@ export class WhatsappService implements OnModuleInit, OnModuleDestroy {
               }
             : {}),
           requestedByUserId: 'wa-echo-test',
-        }).catch((err: Error) => {
-          this.logger.warn(`No se pudo encolar eco WA para ${msg.from}: ${err.message}`);
+        }).catch(() => {
+          this.logger.warn('No se pudo encolar el eco de WhatsApp.');
         });
       }
     }
@@ -634,7 +631,7 @@ export class WhatsappService implements OnModuleInit, OnModuleDestroy {
   async getStatus(ctx: AuthUserContext) {
     const configured = ctx.tenantSlug === this.config.tenantSlug;
     const transportMode = this.getTransportMode(ctx.tenantId);
-    const canLink = configured && ctx.tenantRole === 'TENANT_ADMIN';
+    const canLink = configured && ctx.tenantRole === 'TENANT_ADMIN' && process.env.NODE_ENV !== 'demo';
     if (configured && transportMode === 'sim') {
       return {
         status: 'CONNECTED' as const,
@@ -642,19 +639,25 @@ export class WhatsappService implements OnModuleInit, OnModuleDestroy {
         qrDataUrl: null,
         info: { pushname: 'Destraba (Simulador LLM)', phone: 'simulado' },
         updatedAt: new Date().toISOString(),
-        canLink,
+        canLink: false,
         canSend: this.canSend(ctx),
+        readyToSend: this.canSend(ctx),
       };
     }
+    const demo = process.env.NODE_ENV === 'demo';
     const state = configured ? await this.readStatus() : null;
+    const connected = state?.status === 'CONNECTED' && !!state.sessionId;
     return {
-      status: configured ? state?.status ?? 'OFFLINE' : 'NOT_CONFIGURED',
+      status: !configured ? 'NOT_CONFIGURED' : state?.status === 'CONNECTED' && !connected
+        ? 'DISCONNECTED' : state?.status ?? 'OFFLINE',
       transportMode,
       qrDataUrl: canLink && state?.status === 'QR_READY' ? state.qrDataUrl : null,
-      info: state?.status === 'CONNECTED' && this.canSend(ctx) ? state.info : null,
+      info: connected && this.canSend(ctx) && !demo ? state.info : null,
       updatedAt: state?.updatedAt ?? null,
       canLink,
-      canSend: this.canSend(ctx),
+      canSend: this.canSend(ctx) && !demo,
+      readyToSend: this.canSend(ctx) && connected && !demo,
+      blockedReason: configured && demo ? 'WhatsApp real está restringido en la demo. Usa el simulador.' : null,
     };
   }
 
@@ -662,6 +665,7 @@ export class WhatsappService implements OnModuleInit, OnModuleDestroy {
     if (!this.canSend(ctx)) return null;
     const transportMode = this.getTransportMode(ctx.tenantId);
     if (transportMode === 'sim') return { transportMode, sessionId: undefined };
+    if (process.env.NODE_ENV === 'demo') return null;
     const state = await this.readStatus();
     if (state?.status !== 'CONNECTED' || !state.sessionId) return null;
     return { transportMode, sessionId: state.sessionId };
@@ -674,6 +678,9 @@ export class WhatsappService implements OnModuleInit, OnModuleDestroy {
   ) {
     if (!this.canSend(ctx)) throw new ForbiddenException('No tienes permiso para enviar por WhatsApp.');
     const transportMode = this.modes.forRequest(ctx.tenantId, input, opts?.forceSim);
+    if (transportMode === 'real' && process.env.NODE_ENV === 'demo') {
+      throw new ForbiddenException('WhatsApp real está restringido en la demo. Usa el simulador.');
+    }
     const parsed = WaSendSchema.safeParse(input);
     if (!parsed.success) {
       throw new BadRequestException('Ingresa un número con código de país y un mensaje de hasta 2000 caracteres.');
@@ -744,8 +751,10 @@ export class WhatsappService implements OnModuleInit, OnModuleDestroy {
 
     const state = await this.readStatus();
     if (state?.status !== 'CONNECTED' || !state.sessionId) {
-      throw new ServiceUnavailableException('WhatsApp no está conectado. Verifica el vínculo antes de enviar.');
+      throw new ServiceUnavailableException(state?.status === 'QR_READY'
+        ? 'Falta vincular WhatsApp.' : 'WhatsApp no está conectado. Verifica el vínculo antes de enviar.');
     }
+    if (!projectId) throw new BadRequestException('Selecciona la obra del mensaje.');
     if (opts?.dispatchJobId && (opts.dispatchSessionId !== state.sessionId ||
         this.getTransportMode(ctx.tenantId) !== transportMode)) {
       throw new ConflictException('Cambió la conexión de WhatsApp. Vuelve a abrir la solicitud.');
@@ -790,7 +799,13 @@ export class WhatsappService implements OnModuleInit, OnModuleDestroy {
       throw new NotFoundException('Envío de WhatsApp no encontrado.');
     }
     const state = await job.getState();
-    return { status: state === 'completed' ? 'SENT' : state === 'failed' ? 'FAILED' : 'PENDING' } as const;
+    if (state === 'completed') {
+      return { status: 'SENT' as const, delivered: job.returnvalue?.delivered === true };
+    }
+    if (state === 'failed') {
+      return { status: BEFORE_SEND_FAILURES.has(job.failedReason) ? 'FAILED' : 'UNKNOWN' } as const;
+    }
+    return { status: state === 'unknown' ? 'UNKNOWN' : 'PENDING' } as const;
   }
 
   async waitForSend(ctx: AuthUserContext, jobId: string, timeoutMs = 10_000) {

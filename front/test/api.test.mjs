@@ -137,12 +137,14 @@ test('event stream rotates bearer credentials, decodes split frames and stops on
     return new Response(body, { headers: { 'content-type': 'text/event-stream; charset=utf-8' } });
   });
   const messages = [];
-  const stop = tab.subscribeToEvents(data => messages.push(data));
+  let synchronizations = 0;
+  const stop = tab.subscribeToEvents(data => messages.push(data), () => synchronizations++);
   t.after(stop);
   await new Promise(resolve => setImmediate(resolve));
   assert.deepEqual(messages, ['á\nb', 'c']);
   assert.deepEqual(calls.map(([url]) => url), ['/api/v1/events/stream', '/api/v1/auth/refresh', '/api/v1/events/stream']);
   assert.equal(calls.at(-1)[1], 'Bearer new');
+  assert.equal(synchronizations, 1, 'synchronize pending alerts after stream renewal');
   tab.clearTokens();
   assert.equal(signal.aborted, true);
 });

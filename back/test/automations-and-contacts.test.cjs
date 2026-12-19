@@ -259,6 +259,42 @@ test('Resend errors never fabricate replies and a force-simulated email never ca
   assert.equal(fetchMock.mock.callCount(), 1);
   assert.equal(events.length, 2);
   assert.ok(events.every(event => event.extractedJson.simulated));
+  const env = process.env.NODE_ENV;
+  t.after(() => { if (env === undefined) delete process.env.NODE_ENV; else process.env.NODE_ENV = env; });
+  process.env.NODE_ENV = 'demo';
+  await assert.rejects(svc.sendMissionEmail(message), { status: 403 });
+  assert.equal(fetchMock.mock.callCount(), 1);
+});
+
+test('validate both contact channels after merging edits, normalize Chilean numbers and prefer the only channel', async () => {
+  const ctx = { tenantId: 'qa', tenantRole: 'TENANT_ADMIN', projectRoles: [] };
+  let row;
+  const service = new ContactsService({ externalContact: {
+    create: async ({ data }) => row = { id: 'one', ...data },
+    update: async ({ data }) => row = { ...row, ...data },
+    findFirst: async () => row,
+    findMany: async () => [row],
+  } });
+  const base = { name: 'QA Test', email: 'qa@example.test' };
+  for (const phone of ['abc', '+569', '9 1234', '+5691234567', '+56 9 1234 5678 9', '+01234567890']) {
+    await assert.rejects(service.create(ctx, { ...base, phone }), { status: 400 });
+  }
+  assert.equal(row, undefined);
+  await assert.rejects(service.create(ctx, { ...base, email: 'abc@', phone: '912345678' }), { status: 400 });
+  assert.equal((await service.create(ctx, base)).preferredChannel, 'EMAIL');
+  const patch = change => service.update(ctx, row.id, change);
+  await assert.rejects(patch({ phone: 'abc' }), { status: 400 });
+  await assert.rejects(patch({ email: '' }), { status: 400 });
+  assert.equal(row.phone, null);
+  assert.equal((await patch({ phone: '9 1234-5678', email: '' })).phone, '+56912345678');
+  assert.equal(row.preferredChannel, 'CALL');
+  await assert.rejects(patch({ email: 'bad' }), { status: 400 });
+  assert.equal((await patch({ phone: '+56 (2) 2345 6789' })).phone, '+56223456789');
+  assert.equal((await patch({ phone: '+1 (202) 555-0123' })).phone, '+12025550123');
+  row.phone = 'abc';
+  await assert.rejects(patch({ email: base.email }), { status: 400 });
+  assert.equal(await service.resolveBestExternalContact({ tenantId: 'qa', contactId: row.id }), null);
+  assert.equal((await patch({ phone: null, email: base.email })).preferredChannel, 'EMAIL');
 });
 
 test('contacts service enforces contact channel presence, RBAC and matches PO supplier automatically', async () => {

@@ -29,7 +29,8 @@ export interface DispatchedDelivery {
   userName: string;
   phone: string;
   channel: 'WHATSAPP' | 'CALL';
-  status: 'ok' | 'error';
+  status: 'ok' | 'error' | 'pending';
+  deliveryState?: 'SIMULATED' | 'PENDING' | 'SENT' | 'DELIVERED' | 'UNKNOWN' | 'FAILED';
   detail: string;
   summary?: string;
   replyText?: string;
@@ -167,6 +168,7 @@ export class NotificationDispatcherService {
             phone,
             channel: 'CALL',
             status: 'ok',
+            deliveryState: callMode === 'sim' ? 'SIMULATED' : undefined,
             detail: call.summary
               ? `Llamada completada · ${call.summary}`
               : `Llamada iniciada (${call.callSid || call.id})`,
@@ -200,21 +202,23 @@ export class NotificationDispatcherService {
           );
           const reply = (res as { simulatedReply?: { senderName: string; text: string } })
             .simulatedReply;
-          if (!reply) {
-            const { status } = await this.whatsappService.waitForSend(authCtx, res.jobId);
-            if (status !== 'SENT') throw new Error(status === 'FAILED'
-              ? 'Falló el envío por WhatsApp.'
-              : 'WhatsApp aún no ha confirmado el envío.');
-          }
+          const receipt = reply || whatsappMode === 'sim' ? null :
+            await this.whatsappService.waitForSend(authCtx, res.jobId).catch(() => ({ status: 'UNKNOWN' as const }));
+          const deliveryState = !receipt ? 'SIMULATED' : receipt.status === 'SENT' && receipt.delivered
+            ? 'DELIVERED' : receipt.status;
+          const detail = {
+            SIMULATED: 'Simulación sin envío externo.',
+            UNKNOWN: 'Sin confirmación de WhatsApp. Verifica antes de reintentar.',
+            PENDING: 'WhatsApp aún no ha confirmado el envío.',
+            FAILED: 'Falló el envío por WhatsApp.',
+            SENT: 'WhatsApp confirmó el envío. Entrega por verificar.',
+            DELIVERED: 'WhatsApp confirmó la entrega al dispositivo.',
+          }[deliveryState];
           return {
-            userId: rule.user.id,
-            userName: rule.user.fullName,
-            phone,
-            channel: 'WHATSAPP',
-            status: 'ok',
-            detail: reply
-              ? `WhatsApp enviado y respondido por ${reply.senderName}`
-              : 'WhatsApp confirmó el envío.',
+            userId: rule.user.id, userName: rule.user.fullName, phone, channel: 'WHATSAPP',
+            status: deliveryState === 'FAILED' ? 'error'
+              : deliveryState === 'UNKNOWN' || deliveryState === 'PENDING' ? 'pending' : 'ok',
+            deliveryState, detail,
             replyText: reply?.text,
             timestamp: new Date().toISOString(),
           };
@@ -262,7 +266,7 @@ export class NotificationDispatcherService {
                 recipients: deliveries.map((d) => ({
                   user: d.userName,
                   channel: d.channel,
-                  status: d.status,
+                  status: d.status, deliveryState: d.deliveryState ?? null,
                 })),
               },
             })

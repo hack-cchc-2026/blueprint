@@ -60,6 +60,7 @@ enum EventChannel {
 }
 
 model Tenant {
+  lookaheadLibrary LookaheadLibrary?
   id                         String   @id @default(cuid())
   slug                       String   @unique
   name                       String
@@ -95,6 +96,7 @@ model Tenant {
   lookaheadPlans      LookaheadPlan[]
   lookaheadTemplates  LookaheadTemplate[]
   vectorDocuments     VectorDocument[]
+  hseAlerts           HseAlert[]
 }
 
 model User {
@@ -116,6 +118,11 @@ model User {
   refreshTokens     RefreshToken[]
   notificationRules NotificationRule[]
 
+  hseReports          HseAlert[] @relation("HseReporter")
+  hseAssignments      HseAlert[] @relation("HseAssignee")
+  hseAcknowledgements HseAlert[] @relation("HseAcknowledgement")
+  hseResolutions      HseAlert[] @relation("HseResolution")
+
   @@unique([tenantId, id])
   @@index([tenantId])
 }
@@ -134,6 +141,7 @@ model RefreshToken {
 }
 
 model Project {
+  lookaheadState LookaheadState?
   id                String   @id @default(cuid())
   tenantId          String
   demoKey           String?
@@ -168,6 +176,7 @@ model Project {
   agentMissions       AgentMission[]
   lookaheadPlans      LookaheadPlan[]
   vectorDocuments     VectorDocument[]
+  hseAlerts           HseAlert[]
 
   @@unique([tenantId, code])
   @@unique([tenantId, id])
@@ -215,9 +224,9 @@ model BudgetAccount {
   projectId    String
   code         String
   accountType  BudgetAccountType
-  budgetClp    Float?
-  committedClp Float?
-  spentClp     Float?
+  budgetClp    Int?
+  committedClp Int?
+  spentClp     Int?
   updatedAt    DateTime          @updatedAt
 
   tenant  Tenant  @relation(fields: [tenantId], references: [id], onDelete: Cascade)
@@ -241,6 +250,7 @@ model ResourceItem {
   project        Project          @relation(fields: [tenantId, projectId], references: [tenantId, id], onDelete: Cascade)
   stocks         InventoryStock[]
   purchaseOrders PurchaseOrder[]
+  internalDispatches InternalDispatch[]
 
   @@unique([projectId, sku])
   @@unique([tenantId, projectId, id])
@@ -255,6 +265,7 @@ model InventoryStock {
   onHandQty    Float    @default(0)
   reservedQty  Float    @default(0)
   availableQty Float    @default(0)
+  pendingErpReceiptQty Float @default(0)
   syncedAt     DateTime @default(now())
 
   tenant   Tenant       @relation(fields: [tenantId], references: [id], onDelete: Cascade)
@@ -381,6 +392,7 @@ model QrPoint {
 }
 
 model PlanVersion {
+  supplyJson        Json?
   id                String   @id @default(cuid())
   tenantId          String
   projectId         String
@@ -469,6 +481,7 @@ model PlanningConstraint {
   tenant    Tenant             @relation(fields: [tenantId], references: [id], onDelete: Cascade)
   project   Project            @relation(fields: [tenantId, projectId], references: [tenantId, id], onDelete: Cascade)
   decisions PlanningDecision[]
+  hseAlerts HseAlert[]
 
   @@unique([tenantId, projectId, id])
   @@index([tenantId, projectId, status])
@@ -751,4 +764,80 @@ model VectorDocument {
   @@unique([tenantId, sourceType, sourceId])
   @@index([tenantId, sourceType])
   @@index([tenantId, projectId])
+}
+
+// A request from a work front to the local warehouse, independent of supplier orders.
+model InternalDispatch {
+  id           String   @id @default(cuid())
+  tenantId     String
+  projectId    String
+  resourceId   String
+  front        String
+  unit         String
+  quantity     Decimal  @db.Decimal(15, 3)
+  fulfilledQty Decimal  @default(0) @db.Decimal(15, 3)
+  version      Int      @default(1)
+  createdAt    DateTime @default(now())
+  updatedAt    DateTime @updatedAt
+  lastFolio    String
+
+  resource ResourceItem @relation(fields: [tenantId, projectId, resourceId], references: [tenantId, projectId, id], onDelete: Cascade)
+
+  @@index([tenantId, projectId, createdAt])
+}
+
+model HseAlert {
+  id                 String    @id @default(cuid())
+  tenantId           String
+  projectId          String?
+  projectName        String?
+  constraintId       String?
+  lookaheadConstraintId String?
+  requestId          String
+  source             String
+  folio              String
+  front              String
+  description        String
+  reporterId         String?
+  reporterName       String
+  assigneeId         String?
+  assigneeName       String?
+  status             String    @default("OPEN")
+  createdAt          DateTime  @default(now())
+  acknowledgedById   String?
+  acknowledgedByName String?
+  acknowledgedAt     DateTime?
+  resolvedById       String?
+  resolvedByName     String?
+  resolvedAt         DateTime?
+  resolution         String?
+
+  tenant       Tenant              @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+  project      Project?            @relation(fields: [tenantId, projectId], references: [tenantId, id], onDelete: Cascade)
+  constraint   PlanningConstraint? @relation(fields: [tenantId, projectId, constraintId], references: [tenantId, projectId, id], onDelete: NoAction)
+  reporter     User?               @relation("HseReporter", fields: [tenantId, reporterId], references: [tenantId, id], onDelete: NoAction)
+  assignee     User?               @relation("HseAssignee", fields: [tenantId, assigneeId], references: [tenantId, id], onDelete: NoAction)
+  acknowledged User?               @relation("HseAcknowledgement", fields: [tenantId, acknowledgedById], references: [tenantId, id], onDelete: NoAction)
+  resolved     User?               @relation("HseResolution", fields: [tenantId, resolvedById], references: [tenantId, id], onDelete: NoAction)
+
+  @@unique([tenantId, projectId, requestId])
+  @@index([tenantId, projectId, status, createdAt])
+}
+
+model LookaheadState {
+  tenantId String
+  projectId String
+  planId String
+  version Int @default(1)
+  payload Json
+  project Project @relation(fields: [tenantId, projectId], references: [tenantId, id], onDelete: Cascade)
+  @@id([tenantId, projectId])
+  @@unique([tenantId, planId])
+}
+
+model LookaheadLibrary {
+  tenantId String @id
+  version Int @default(1)
+  payload Json
+  tenant Tenant @relation(fields: [tenantId], references: [id], onDelete: Cascade)
 }

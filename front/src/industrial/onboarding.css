@@ -1,0 +1,657 @@
+.dx-auth {
+  color-scheme: only light;
+  color: #162e3e;
+  background: white;
+  min-height: 100dvh;
+  font:
+    16px/1.45 'DM Sans',
+    system-ui,
+    sans-serif;
+  --line: #cddae1;
+  --muted: #506979;
+  --orange: #ff923e;
+  --rust: #a14000;
+  --display: 'Barlow Condensed', Impact, sans-serif;
+}
+.dx-auth button,
+.dx-auth input {
+  font: inherit;
+  color: inherit;
+}
+.dx-auth button {
+  border: none;
+  background: none;
+  display: inline-flex;
+  justify-content: center;
+  align-items: center;
+  cursor: pointer;
+  gap: 8px;
+  transition:
+    background-color 0.15s,
+    transform 0.13s,
+    box-shadow 0.15s;
+  padding: 0;
+  min-height: 44px;
+  font-weight: 650;
+  touch-action: manipulation;
+}
+.dx-auth button:active:not(:disabled) {
+  transform: translateY(1px);
+}
+.dx-auth button:disabled {
+  cursor: default;
+}
+.dx-auth button:focus-visible {
+  outline: 3px solid #2484bf;
+  outline-offset: 3px;
+}
+.dx-auth button svg {
+  width: 19px;
+  height: 19px;
+  flex: none;
+  stroke-width: 1.9;
+}
+.dx-auth header,
+.dx-auth .dx-brand,
+.dx-auth nav,
+.dx-auth nav span,
+.dx-auth .entry,
+.dx-auth label,
+.dx-auth .actions,
+.dx-auth .success,
+.dx-auth .summary > div,
+.dx-auth .stamp {
+  display: flex;
+  align-items: center;
+}
+.dx-auth header {
+  height: 60px;
+  border-bottom: 1px solid var(--line);
+  padding: 0 14px;
+  gap: 9px;
+}
+.dx-auth .dx-brand {
+  font-weight: 850;
+  letter-spacing: -0.065em;
+  font-size: 23px;
+  gap: 4px;
+  line-height: 1;
+}
+.dx-auth .dx-brand svg {
+  width: 1.16em;
+}
+.dx-auth .demoTag {
+  border: 1px solid #c9d7e0;
+  font-size: 11px;
+  background: #f2f6f9;
+  color: #4f6676;
+  border-radius: 4px;
+  padding: 2px 6px;
+  font-weight: 700;
+}
+.dx-auth .art {
+  position: relative;
+  isolation: isolate;
+  overflow: hidden;
+  border-bottom: 1px solid #c4d7e3;
+  background: #eaf4fa;
+  display: grid;
+  place-items: center;
+  height: clamp(154px, 23svh, 222px);
+  transition: height 0.32s ease;
+}
+.dx-auth .paper {
+  position: absolute;
+  inset: 0;
+  background-image:
+    linear-gradient(#91bdda36 1px, transparent 1px), linear-gradient(90deg, #91bdda36 1px, transparent 1px),
+    linear-gradient(#89b5d21c 1px, transparent 1px), linear-gradient(90deg, #89b5d21c 1px, transparent 1px);
+  background-size:
+    20px 20px,
+    20px 20px,
+    100px 100px,
+    100px 100px;
+  background-position: center;
+}
+.dx-auth .cross {
+  position: absolute;
+  height: 13px;
+  width: 13px;
+  background:
+    linear-gradient(#79a1b9, #79a1b9) center/1px 100% no-repeat,
+    linear-gradient(#79a1b9, #79a1b9) center/100% 1px no-repeat;
+}
+.dx-auth .a,
+.dx-auth .b {
+  top: 14px;
+}
+.dx-auth .c,
+.dx-auth .d {
+  bottom: 14px;
+}
+.dx-auth .a,
+.dx-auth .c {
+  left: 14px;
+}
+.dx-auth .b,
+.dx-auth .d {
+  right: 14px;
+}
+.dx-auth .scene {
+  width: 100%;
+  position: absolute;
+  top: 2%;
+  overflow: visible;
+}
+.dx-auth .stamp {
+  display: none;
+}
+.dx-auth section {
+  padding: 21px clamp(20px, 6vw, 44px) max(20px, env(safe-area-inset-bottom));
+}
+.dx-auth .auth-panel {
+  margin: auto;
+  max-width: 420px;
+  overflow-wrap: anywhere;
+}
+.dx-auth nav {
+  font-size: 14px;
+  gap: 14px;
+  margin: 0 0 14px;
+  color: #657a88;
+  font-weight: 600;
+}
+.dx-auth nav span {
+  gap: 8px;
+}
+.dx-auth nav b {
+  font: 600 16px var(--display);
+  display: grid;
+  place-items: center;
+  border: 1px solid #bccdd7;
+  border-radius: 50%;
+  width: 26px;
+  height: 26px;
+  background: #f4f8fa;
+}
+.dx-auth nav b svg {
+  width: 16px;
+  stroke-width: 2.6;
+}
+.dx-auth nav .current,
+.dx-auth nav .done {
+  color: #162e3e;
+}
+.dx-auth .current b {
+  background: var(--orange);
+  border-color: #f98128;
+  box-shadow: inset 0 1px #ffc493;
+}
+.dx-auth .done b {
+  background: #19394d;
+  color: white;
+  border-color: #19394d;
+}
+.dx-auth .track {
+  height: 1px;
+  background: #b9ccd6;
+  flex: 1;
+}
+.dx-auth .account .track {
+  background: #e0792b;
+  height: 2px;
+}
+.dx-auth h1 {
+  margin: 0;
+  font: 600 36px/1.08 var(--display);
+  letter-spacing: -0.02em;
+  outline: 0;
+  text-wrap: balance;
+}
+.dx-auth p {
+  color: var(--muted);
+  margin: 7px 0 24px;
+  font-size: 15px;
+  line-height: 1.48;
+}
+.dx-auth p strong {
+  color: #25465e;
+}
+.dx-auth .field + .field {
+  margin-top: 18px;
+}
+.dx-auth label {
+  justify-content: space-between;
+  font-size: 14px;
+  font-weight: 700;
+  margin-bottom: 7px;
+}
+.dx-auth small,
+.dx-auth .hint,
+.dx-auth .error {
+  font-size: 13px;
+  color: var(--muted);
+  font-weight: 450;
+}
+.dx-auth .hint,
+.dx-auth .error {
+  margin: 8px 0 0;
+}
+.dx-auth .hint svg {
+  display: inline-block;
+  width: 15px;
+  height: 15px;
+  color: #187455;
+  vertical-align: middle;
+  margin-right: 6px;
+}
+.dx-auth .error {
+  color: #a02e14;
+  font-weight: 550;
+}
+.dx-auth .entry {
+  border: 1px solid #afc3cf;
+  box-shadow: 0 2px 3px #213c5210;
+  border-radius: 7px;
+  height: 50px;
+  padding-left: 14px;
+  gap: 11px;
+  color: #526f84;
+  transition:
+    box-shadow 0.18s,
+    border-color 0.18s;
+}
+.dx-auth .entry:focus-within {
+  box-shadow: 0 0 0 3px #1c6d9c20;
+  border-color: #286790;
+  color: #234960;
+}
+.dx-auth .entry[data-error='true'] {
+  border-color: #c15436;
+}
+.dx-auth .entry svg {
+  flex: none;
+  stroke-width: 1.75;
+}
+.dx-auth fieldset {
+  min-width: 0;
+}
+.dx-auth input {
+  min-width: 0;
+  flex: 1;
+  background: transparent;
+  border: none;
+  outline: none;
+  padding: 0 10px 0 0;
+  color: #162e3e;
+  height: 100%;
+}
+.dx-auth input::placeholder {
+  color: #728593;
+  opacity: 1;
+}
+.dx-auth .entry button {
+  width: 46px;
+}
+.dx-auth .code,
+.dx-auth .editor button {
+  font-size: 13px;
+  color: #496473;
+  gap: 6px;
+  text-align: left;
+}
+.dx-auth .code {
+  margin: 0 0 5px;
+  display: flex;
+  align-items: center;
+  justify-content: flex-start;
+  width: 100%;
+  font-size: 13px;
+  min-height: 43px;
+}
+.dx-auth .code svg {
+  width: 14px;
+  color: var(--rust);
+  flex: none;
+}
+.dx-auth .editor {
+  margin: 12px 0 6px;
+}
+.dx-auth .editor button {
+  color: var(--rust);
+}
+.dx-auth .actions {
+  gap: 10px;
+  margin-top: 26px;
+}
+.dx-auth .primary,
+.dx-auth .back {
+  min-height: 51px;
+  border-radius: 7px;
+  font-size: 16px;
+}
+.dx-auth .primary {
+  width: 100%;
+  background: #ff923e;
+  box-shadow:
+    inset 0 1px #ffc99b,
+    0 2px 3px #94400718;
+  border: 1px solid #f77e23;
+  font-weight: 750;
+  gap: 12px;
+}
+.dx-auth .primary svg {
+  width: 21px;
+  height: 21px;
+  stroke-width: 2.2;
+  transition: transform 0.18s;
+}
+.dx-auth fieldset:disabled .primary {
+  opacity: 0.56;
+}
+.dx-auth .back {
+  min-width: 54px;
+  border: 1px solid #b6c9d4;
+}
+.dx-auth .switch {
+  text-align: center;
+  margin-top: 14px;
+  font-size: 14px;
+  color: var(--muted);
+}
+.dx-auth .switch button {
+  color: var(--rust);
+  font-weight: 700;
+}
+.dx-auth .roles {
+  margin-top: 16px;
+  border: 1px solid var(--line);
+  border-radius: 7px;
+}
+.dx-auth .roles button {
+  width: 100%;
+  padding: 10px 14px;
+  font-size: 14px;
+  gap: 12px;
+  text-align: left;
+  justify-content: start;
+}
+.dx-auth .roles button > svg:last-child {
+  margin-left: auto;
+}
+.dx-auth .roles button[aria-expanded='true'] svg:last-child {
+  transform: rotate(180deg);
+}
+.dx-auth .role {
+  overflow-wrap: anywhere;
+  border-top: 1px solid var(--line);
+}
+.dx-auth .role small,
+.dx-auth .summary strong {
+  display: block;
+}
+.dx-auth .success {
+  gap: 7px;
+  font-size: 14px;
+  color: #15664e;
+  font-weight: 700;
+  margin-bottom: 20px;
+}
+.dx-auth .success svg {
+  width: 25px;
+  height: 25px;
+  background: #ddf4e8;
+  border-radius: 50%;
+  padding: 4px;
+  stroke-width: 2.5;
+}
+.dx-auth .summary {
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  margin-bottom: 24px;
+}
+.dx-auth .summary > div {
+  gap: 15px;
+  padding: 12px 16px;
+  font-size: 16px;
+}
+.dx-auth .summary svg {
+  flex: none;
+  color: #4e7289;
+}
+.dx-auth .summary > div + div {
+  border-top: 1px solid #dce7ed;
+}
+.dx-auth .code strong {
+  display: block;
+  font-weight: 600;
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+@media (max-width: 849px) {
+  .dx-auth .account .art {
+    height: clamp(100px, 15svh, 150px);
+  }
+  .dx-auth .scene {
+    height: 111%;
+    top: 2%;
+    mask-image: linear-gradient(90deg, transparent, black 18%, black 82%, transparent);
+  }
+  .dx-auth .account .scene {
+    mask-image: linear-gradient(90deg, transparent 16%, black 28%, black 72%, transparent 84%);
+  }
+}
+@media (hover: hover) {
+  .dx-auth .primary:hover {
+    background: #ff9f55;
+  }
+  .dx-auth .primary:hover svg {
+    transform: translateX(4px);
+  }
+  .dx-auth .back:hover,
+  .dx-auth .roles button:hover {
+    background: #eff5f9;
+  }
+  .dx-auth .switch button:hover,
+  .dx-auth .code:hover,
+  .dx-auth .done:hover {
+    text-decoration: underline;
+    text-underline-offset: 3px;
+  }
+}
+@media (max-width: 365px) {
+  .dx-auth header {
+    padding: 0 9px;
+  }
+  .dx-auth .dx-brand {
+    font-size: 21px;
+  }
+  .dx-auth nav {
+    gap: 9px;
+  }
+  .dx-auth .switch {
+    font-size: 13px;
+  }
+  .dx-auth .code {
+    font-size: 12px;
+  }
+}
+@media (max-height: 730px) and (max-width: 849px) {
+  .dx-auth .company .art,
+  .dx-auth .login .art {
+    height: 125px;
+  }
+  .dx-auth .account .art {
+    display: none;
+  }
+  .dx-auth section {
+    padding-top: 12px;
+  }
+  .dx-auth nav {
+    margin-bottom: 8px;
+  }
+  .dx-auth p {
+    margin-bottom: 18px;
+  }
+  .dx-auth .actions {
+    margin-top: 18px;
+  }
+  .dx-auth .art {
+    transition: none;
+  }
+}
+@media (min-width: 850px) {
+  .dx-auth header {
+    height: 76px;
+    padding: 0 3.3vw;
+    gap: 16px;
+  }
+  .dx-auth .dx-brand {
+    font-size: 29px;
+  }
+  .dx-auth .demoTag {
+    font-size: 12px;
+  }
+  .dx-auth main {
+    display: grid;
+    grid-template-columns: 49% 51%;
+    min-height: calc(100dvh - 76px);
+  }
+  .dx-auth main .art {
+    height: calc(100dvh - 76px);
+    min-height: 480px;
+    position: sticky;
+    top: 0;
+    border-bottom: none;
+    border-right: 1px solid #c2d5e1;
+  }
+  .dx-auth .art {
+    --edge: clamp(22px, 2.5vw, 50px);
+  }
+  .dx-auth .scene {
+    width: 99%;
+    height: calc(100% - 132px);
+    top: 20px;
+  }
+  .dx-auth .login .scene {
+    top: 50%;
+    transform: translateY(-50%);
+  }
+  .dx-auth .cross.a,
+  .dx-auth .cross.b {
+    top: var(--edge);
+  }
+  .dx-auth .cross.a {
+    left: var(--edge);
+  }
+  .dx-auth .cross.b {
+    right: var(--edge);
+  }
+  .dx-auth .cross.c,
+  .dx-auth .cross.d {
+    display: none;
+  }
+  .dx-auth .paper {
+    background-size:
+      26px 26px,
+      26px 26px,
+      130px 130px,
+      130px 130px;
+  }
+  .dx-auth .stamp {
+    display: grid;
+    grid-template-columns: 1fr 1fr auto;
+    align-items: stretch;
+    position: absolute;
+    bottom: var(--edge);
+    left: var(--edge);
+    right: var(--edge);
+    border: 1px solid #95b4c8;
+    border-radius: 3px;
+    background: #f4faffdf;
+    line-height: 1.3;
+  }
+  .dx-auth .stamp div {
+    padding: 10px 1.1vw;
+    min-width: 0;
+  }
+  .dx-auth .stamp div + div {
+    border-left: 1px solid #95b4c8;
+  }
+  .dx-auth .stamp span {
+    color: #47677c;
+    font-size: 12px;
+    display: block;
+    margin-bottom: 3px;
+  }
+  .dx-auth .stamp strong {
+    font: 600 clamp(17px, 1.5vw, 22px) var(--display);
+    display: block;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+  .dx-auth section {
+    display: flex;
+    padding: 50px 5vw;
+  }
+  .dx-auth .auth-panel {
+    width: 100%;
+    max-width: 430px;
+  }
+  .dx-auth nav {
+    margin: 0 0 28px;
+    font-size: 15px;
+    gap: 18px;
+  }
+  .dx-auth nav b {
+    width: 29px;
+    height: 29px;
+    font-size: 18px;
+  }
+  .dx-auth h1 {
+    font-size: clamp(42px, 3.6vw, 56px);
+  }
+  .dx-auth p {
+    font-size: 16px;
+    margin: 10px 0 33px;
+  }
+  .dx-auth label {
+    font-size: 15px;
+    margin-bottom: 9px;
+  }
+  .dx-auth .field + .field {
+    margin-top: 24px;
+  }
+  .dx-auth .entry {
+    height: 53px;
+  }
+  .dx-auth .actions {
+    margin-top: 32px;
+  }
+  .dx-auth .primary,
+  .dx-auth .back {
+    min-height: 54px;
+  }
+  .dx-auth .switch {
+    margin-top: 21px;
+    font-size: 15px;
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .dx-auth * {
+    transition: none;
+  }
+}
+@media (max-height: 680px) and (max-width: 849px) {
+  .dx-auth .company .art {
+    height: 108px;
+  }
+  .dx-auth .company nav {
+    margin-bottom: 5px;
+  }
+  .dx-auth .company p {
+    margin-bottom: 14px;
+  }
+}

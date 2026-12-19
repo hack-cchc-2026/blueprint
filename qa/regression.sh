@@ -13,8 +13,12 @@ compose run --rm --no-deps checks
 compose down
 compose up -d --wait web model worker erp
 compose exec -T api npm run db:seed
+compose exec -T -e HSE_PHASE=publish api node --input-type=module < qa/hse-restart.mjs
+compose restart api
+compose up -d --wait api
+compose exec -T -e HSE_PHASE=verify api node --input-type=module < qa/hse-restart.mjs
 compose exec -T api node < qa/d03-scope.cjs
-for suite in d03 projects decisions weekly erp automations dispatch-browser-fixture; do
+for suite in d03 projects warehouse decisions weekly erp automations dispatch-browser-fixture; do
   compose exec -T api node --input-type=module < "qa/$suite.mjs"
 done
 QA_ERP_ORIGIN="http://$(compose port erp 3910)" node qa/regression-browser.mjs "http://$(compose port web 80)"

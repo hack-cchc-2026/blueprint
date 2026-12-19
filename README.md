@@ -109,6 +109,12 @@ docker compose --env-file /dev/null -p blueprint-erp-qa -f qa/compose.yaml -f qa
 docker compose --env-file /dev/null -f erp/compose.yaml down
 ```
 
+## Crear una automatización con tus palabras
+
+En **Automatizaciones → Describir regla**, selecciona la obra y escribe qué debe pasar y qué acción quieres. Por ejemplo, «Cuando una OC lleve 3 días de atraso, avisa por WhatsApp a Adquisiciones». Los ejemplos se interpretan en el navegador. Para otras instrucciones, la API usa el modelo configurado con `OPENAI_API_KEY`. Evita incluir credenciales.
+
+Pulsa **Generar vista previa**. Puedes editar cada paso, cambiar la obra y el horario en **Ajustes** o volver a **Editar instrucción** para generar otro borrador. **Simular** permite revisar las coincidencias sin enviar mensajes ni registrar una ejecución. **Descartar** vuelve a la galería sin crear la regla. **Guardar** la deja pausada hasta que decidas activarla.
+
 ## Solicitar despacho por WhatsApp
 
 1. En **Contactos**, vincula un proveedor activo con teléfono internacional. El nombre del proveedor en el ERP (o la empresa si no hay nombre ERP) debe coincidir con el de la orden. Se da prioridad a los contactos de la obra. Ante coincidencias ambiguas, corrige el directorio antes de enviar.
@@ -143,7 +149,15 @@ En una base vacía se aplican todas las migraciones de [Prisma](back/packages/da
 
 La migración `0005_qa_integrity` conserva los importes históricos. Si dos decisiones usaron el mismo folio, guarda el folio anterior en `PlanningDecision.legacyFolio` y asigna una referencia distinta a la segunda. Revisa las decisiones marcadas antes de conciliar los costos. También pausa copias duplicadas de reglas iniciales y cancela gestiones activas duplicadas. La migración `0007_mission_delivery` guarda el identificador del envío pendiente y deja las nuevas reglas en pausa hasta su activación.
 
-Para llamadas reales configura `TWILIO_AUTH_TOKEN` y una `PUBLIC_BASE_URL` HTTPS que coincida con los callbacks de Twilio. Para recibir llamadas, indica la constructora en `VOICE_DEFAULT_TENANT_SLUG`. Los cambios de modo en la interfaz son por constructora y se restablecen al reiniciar la API.
+### Configurar y comprobar la voz
+
+Las llamadas reales usan `OPENAI_LIVE_MODEL=gpt-live-1.2` en el WebSocket de OpenAI Live (`/v1/live/sessions`). La voz predeterminada sigue siendo `OPENAI_REALTIME_VOICE=coral`. El resumen y la herramienta de cierre `end_call` se delegan a `OPENAI_LIVE_BACKEND_MODEL=gpt-6-luna` mediante Responses. La clave debe tener acceso a ambos modelos. El uso del modelo delegado se factura por separado. Al actualizar, sustituye `OPENAI_REALTIME_MODEL` por las dos variables de modelo de `.env.example` y reinicia la API. El modo `sim` conserva el simulador de texto.
+
+1. En el **servicio API** configura `VOICE_TRANSPORT=real`, `TWILIO_ACCOUNT_SID` (AC…), `TWILIO_API_KEY_SID` (SK…), `TWILIO_API_KEY_SECRET`, `TWILIO_AUTH_TOKEN`, `TWILIO_PHONE_NUMBER` en E.164 y `OPENAI_API_KEY`. La clave de API y el número emisor deben pertenecer a la misma cuenta de Twilio. El token de esa cuenta valida la firma de los webhooks. `TWILIO_TWIML_APP_SID` es opcional.
+2. Usa como `PUBLIC_BASE_URL` el origen HTTPS público, sin ruta ni parámetros. El proxy debe conservar la firma de Twilio, la consulta y la ruta al reenviar los POST a `/api/v1/voice/incoming` y `/api/v1/voice/callback`, y permitir WSS en `/api/v1/voice/media-stream`. Para recibir llamadas externas indica la constructora en `VOICE_DEFAULT_TENANT_SLUG`. Los cambios de modo en la interfaz son por constructora y se restablecen al reiniciar la API.
+3. **Solo para un ensayo autorizado** en una instalación con cuentas demo, configura en la API `VOICE_ALLOWED_DESTINATION` con el destino E.164 y `VOICE_TRIAL_KEY` con una llave aleatoria privada de al menos 32 caracteres. En una instalación privada deja ambos campos vacíos para el uso habitual. Si defines cualquiera de ellos, se activa la restricción del ensayo. La administración puede verificar la llave en **Llamadas** o `/dev-test`. La pantalla la conserva en memoria hasta salir del panel. La API la recibe en el encabezado `X-Voice-Trial-Key`, nunca como parámetro de URL.
+4. Comprueba el modo y los campos de configuración en `GET /api/v1/voice/status`. Solo `canCall=true` permite iniciar un intento desde esa pantalla. En el ensayo, conversa sobre una obra ficticia. El asistente pregunta por el avance, profundiza en los bloqueos según las respuestas y contrasta el próximo paso. Puedes corregir el resumen, hacer preguntas y despedirte cuando quieras. Cada llave habilita **un solo intento**, de hasta tres minutos, incluso si se pierde la respuesta o Twilio rechaza la llamada. La reserva queda en PostgreSQL y la aplicación rechaza un segundo intento con la misma llave. Retira los dos valores al concluir el ensayo.
+5. Ante un corte de red consulta el historial antes de repetir la llamada. `call.created` acredita la aceptación, `stream.start` y `ws.open` el establecimiento de las conexiones. `audio.received` y `audio.sent` registran el primer paquete en cada sentido. Comprueba además las dos voces en la transcripción, el acuse del interlocutor y el estado de cierre. Para las trazas, monta un volumen privado y persistente para `VOICE_LOG_PATH`. El historial guarda hasta 50 intentos por instancia y la vista devuelve los últimos 20 del modo y alcance permitidos. Los callbacks y el audio necesitan llegar a la misma instancia.
 
 [Pruebas de aislamiento y actualización](qa/README.md#d03) · [Captura de una publicación de prueba](qa/evidence/d03-publication.png)
 
@@ -208,7 +222,8 @@ Cada despliegue vincula **una cuenta de WhatsApp de trabajo a una constructora**
 1. Configura `WA_DEFAULT_TENANT_SLUG` con el identificador de una constructora activa. La semilla usa `andes`. El identificador configurado queda reservado y no puede solicitarse desde el registro público. El teléfono del remitente solo identifica a una persona dentro de esa constructora.
 2. Si el teléfono corresponde a una obra, configura `WA_PROJECT_CODE` con su código exacto, por ejemplo `CORD-01`. Los integrantes ven solo los mensajes de sus obras asignadas. Si el código queda vacío, los mensajes nuevos quedan en la bandeja de administración y operaciones. Si el código es incorrecto, el trabajo falla y se reintenta sin reasignarlo a otra obra.
 3. Inicia sesión como administrador de la constructora, abre **WhatsApp de obra** y escanea el QR desde **Dispositivos vinculados** en el teléfono. Solo administración puede ver el QR. La sesión se conserva en el volumen `wwebjs_auth`.
-4. Con la cuenta conectada, administración y operaciones pueden enviar texto a números con código de país. La interfaz consulta el resultado de la cola. `SENT` indica que WhatsApp aceptó el envío. La entrega y la lectura del destinatario quedan fuera de este estado.
+4. Con la cuenta conectada, administración y operaciones eligen la obra del mensaje y un número con código de país. `PENDING` indica que el trabajo sigue en cola. `SENT` acredita aceptación y solo `delivered=true` indica un acuse del dispositivo disponible al enviar. Ante `UNKNOWN` revisa la conversación antes de repetir el envío. `FAILED` identifica un rechazo previo al envío. Si se pierde la conexión, el borrador queda en la pantalla para esa conversación, obra y modo.
+5. Con `NODE_ENV=demo` la API restringe la vinculación de WhatsApp y los envíos reales de WhatsApp y correo. Usa `WA_TRANSPORT=sim` y `EMAIL_TRANSPORT=sim`. Para probar entregas reales, usa una instalación de acceso privado, cuentas autorizadas y un teléfono de trabajo dedicado.
 
 El estado de conexión vence a los 30 segundos si el worker deja de actualizarlo. Ante una desconexión, el worker intenta iniciar de nuevo el cliente. Para diagnosticar problemas usa `docker compose logs -f worker-wa api`.
 

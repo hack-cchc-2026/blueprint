@@ -11,7 +11,9 @@ Use Docker Compose, Node.js 22, the installed backend and frontend workspaces, a
 sh qa/d03-upgrade.sh
 FROM_MAIN=1 sh qa/d03-upgrade.sh
 sh qa/dispatch-upgrade.sh
+FROM_0008=1 sh qa/dispatch-upgrade.sh
 sh qa/regression.sh
+sh qa/preproduction.sh
 ```
 
 The [regression script](regression.sh) builds the current checkout and runs the original [HTTP suite](checks.mjs) on its own seed. It starts a second database for the domain and browser tests, assigns a temporary loopback port and tears down both stacks. The web proxy and disposable ERP console use separate loopback ports. The worker and model use local fixtures. The API has no production credentials. The [browser runner](regression-browser.mjs) uses a new context for every walkthrough and checks the event subscription headers. Screenshots go to a temporary directory.
@@ -26,6 +28,7 @@ The [regression script](regression.sh) builds the current checkout and runs the 
 | Construction ERP | [Read-only order and stock preview, building-scoped WC creation](erp.mjs), [two browser apps and reload](erp-browser.mjs) |
 | Automation and contacts | [Scope, recipients, simulated delivery, de-duplication, deadlines and reopening](automations.mjs), [editor and directory](automation-editor.mjs) |
 | Voice, WhatsApp and safety | [Signed upgrade, transport separation, attachment controls, drafts and errors](communications-browser.mjs), [BullMQ reports, media authorization and five recipients](communications-signals.mjs) |
+| Field operations | [Internal requests, receipts and stock](warehouse-browser.mjs), [safety lifecycle](hse-browser.mjs), [recovery after restart](hse-restart.mjs), [three mobile profiles at 320, 390 and 768 px](field-mobile.mjs) |
 
 The automation tests move database deadlines into the past and wait for the actual polling worker. The browser and HTTP checks exercise authenticated provider fixtures. Real delivery, live call audio, carrier behavior and model quality require separate provider testing.
 
@@ -125,3 +128,18 @@ docker compose -p destraba-d03-qa -f qa/compose.yaml down
 [Scope checks](d03-scope.cjs) exercise the Prisma extension and database constraints. [HTTP checks](d03.mjs) verify the three seeded projects, tenant separation, concurrent publication, exact amounts, version history, weekly approvals, delay calculations across revisions and role changes with the original token. Use a fresh stack for these checks, since the other walkthroughs create additional projects.
 
 For the [browser check](d03-browser.mjs), use the isolated browser stack described above. Import `projectQA` from `./qa/d03-browser.mjs` and run `await projectQA(await browser.newPage(), 'http://127.0.0.1:55174')` in a fresh browser. The walkthrough creates a separate synthetic company, checks the editor and published view at five viewport widths, reloads the schedule, checks that a live refresh cannot overwrite a concurrent publication and verifies role edits and revocation. [Published schedule](evidence/d03-publication.png)
+
+## Ensayo de una jornada completa
+
+`sh qa/preproduction.sh` crea una instalación local con Docker Compose, redes internas, bases desechables y canales simulados. Usa una versión de Compose compatible con `!override`. El [recorrido](preproduction.mjs) empieza con los cinco accesos de prueba y pasa por el proxy web. Compara el ERP, registra la recepción y la entrega, modifica el Lookahead y comprueba que la Gantt siga intacta. Continúa con una alerta en vivo, consulta al asistente, seguimiento simulado de la OC y accesos de Litoral. Al final comprueba los folios en PostgreSQL y desmonta el entorno.
+
+La [prueba de ERP](erp-browser.mjs) mide la navegación automatizada desde Obras hasta ver cantidades, orden y proveedor. La [prueba de terreno](field-mobile.mjs) reduce la altura disponible a 400 px al editar y revisa el foco y las zonas táctiles. Ambas pruebas usan Chromium. El tiempo de lectura de una persona, el teclado del dispositivo y las entregas a destinatarios reales quedan fuera de estas mediciones.
+
+## Actualización desde la revisión 0008
+
+- `FROM_0008=1 sh qa/dispatch-upgrade.sh` crea el esquema 0008 con una obra y dos órdenes ficticias. Restaura un archivo de `pg_dump` en otra base, ejecuta dos veces las migraciones hasta 0012 y verifica las columnas y saldos. Requiere Docker. La prueba usa PostgreSQL 16 y datos sintéticos.
+- Para ensayar con datos anonimizados, usar `sh qa/anonymous-upgrade.sh /ruta/privada/postgres.dump` con un respaldo confiable de 0008 en formato `pg_dump -Fc`, guardado fuera del repositorio. La [prueba](anonymous-upgrade.sh) restaura en PostgreSQL 18 sin red externa, verifica las ocho migraciones y [proyecta diez tablas](anonymize-0008.sql) a una segunda base en memoria. Descarta la primera antes de ejecutar la imagen de API. Compara recuentos y filas de inventario, órdenes, planes y tareas después de cada una de dos ejecuciones. El respaldo original permanece en su ubicación privada.
+- `sh qa/railway-contexts.sh HEAD` imprime el directorio temporal con los contextos Docker de `api`, `worker-wa` y `web`. Extrae una revisión de Git, sin incluir la configuración local. El contexto web incluye el paquete compartido que Docker Compose suministra por separado. Solo se debe construir o enviar el subdirectorio de cada servicio. El script no publica cambios.
+- Antes de migrar, comprobar las sumas de los archivos SQL y restaurar un respaldo reciente de producción en una base aislada de la misma versión. Conservar también los planes y la biblioteca de Lookahead, la bitácora de voz y los adjuntos fuera del sistema de archivos efímero. La API lee el fichero anterior de Lookahead al iniciar si se monta en la ruta configurada. Evita sobrescribir un plan ya migrado.
+- Verificar en ensayo las variables del entorno, los límites de voz, los proveedores simulados y las colas. Revisar el puerto de la API y el origen `API_UPSTREAM` de nginx. Aplicar las migraciones con `npm run db:migrate` en la imagen de API, comprobar los datos y actualizar API, worker y web en ese orden. Verificar salud, permisos, SSE y el proxy WSS. No repetir llamadas automáticamente.
+- Para revertir, detener las escrituras del flujo afectado, preservar los eventos posteriores al respaldo y recuperar las imágenes compatibles. Revisar el arranque de cualquier versión previa para evitar un reinicio de la base ante un fallo de migración. Reconciliar los comprobantes antes de reanudar las operaciones.
