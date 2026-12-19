@@ -15,6 +15,7 @@ import { snapshot } from '@destraba/database';
 import { projectScenario } from '../planning/projection';
 import { PrismaService } from '../prisma/prisma.service';
 import type { AuthUserContext } from '../common/tenant-context';
+import { planAutomation } from './automation-plan';
 
 export interface AnswerCitation {
   label: string;
@@ -59,7 +60,7 @@ export class AiService {
 
   constructor(private readonly prisma: PrismaService, private readonly governance: GovernanceService) {}
 
-  private getModel() {
+  private getModel(structuredOutputs = false) {
     const apiKey = process.env.OPENAI_API_KEY?.trim();
     if (!apiKey) {
       throw new ServiceUnavailableException(
@@ -75,7 +76,7 @@ export class AiService {
       ...(baseURL ? { baseURL } : {}),
     });
 
-    return { model: openai(modelName), modelName };
+    return { model: openai(modelName, structuredOutputs ? { structuredOutputs: true } : {}), modelName };
   }
 
   getStatus() {
@@ -85,6 +86,10 @@ export class AiService {
       provider: 'vercel-ai-sdk (@ai-sdk/openai)',
       model: process.env.OPENAI_MODEL?.trim() || 'gpt-4o-mini',
     };
+  }
+
+  draftAutomation(body: unknown) {
+    return planAutomation(body, () => this.getModel(true).model);
   }
 
   async ask(ctx: AuthUserContext, input: unknown) {

@@ -218,3 +218,5 @@ export * from './automations/catalog';
 export * from './automations/evaluator';
 export * from './contact-phone';
 export * from './voice-trial';
+
+export { assistantCredential } from './assistant';

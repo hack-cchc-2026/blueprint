@@ -109,6 +109,12 @@ docker compose --env-file /dev/null -p blueprint-erp-qa -f qa/compose.yaml -f qa
 docker compose --env-file /dev/null -f erp/compose.yaml down
 ```
 
+## Crear una automatización con tus palabras
+
+En **Automatizaciones → Describir regla**, selecciona la obra y escribe qué debe pasar y qué acción quieres. Por ejemplo, «Cuando una OC lleve 3 días de atraso, avisa por WhatsApp a Adquisiciones». Los ejemplos se interpretan en el navegador. Para otras instrucciones, la API usa el modelo configurado con `OPENAI_API_KEY`. Evita incluir credenciales.
+
+Pulsa **Generar vista previa**. Puedes editar cada paso, cambiar la obra y el horario en **Ajustes** o volver a **Editar instrucción** para generar otro borrador. **Simular** permite revisar las coincidencias sin enviar mensajes ni registrar una ejecución. **Descartar** vuelve a la galería sin crear la regla. **Guardar** la deja pausada hasta que decidas activarla.
+
 ## Solicitar despacho por WhatsApp
 
 1. En **Contactos**, vincula un proveedor activo con teléfono internacional. El nombre del proveedor en el ERP (o la empresa si no hay nombre ERP) debe coincidir con el de la orden. Se da prioridad a los contactos de la obra. Ante coincidencias ambiguas, corrige el directorio antes de enviar.

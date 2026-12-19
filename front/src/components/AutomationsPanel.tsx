@@ -53,8 +53,10 @@ import {
   type MissionChannelType,
   type ProjectItem,
   type StarterTemplateItem,
+  type UpsertAutomationPayload,
   type StepExecutionTraceItem,
 } from '../lib/api';
+import { AutomationPrompt } from './AutomationPrompt';
 import { DropdownSelect, type DropdownOption } from './DropdownSelect';
 
 interface AutomationsPanelProps {
@@ -398,6 +400,8 @@ export function AutomationsPanel({
   const [runs, setRuns] = useState<AutomationRunHistoryItem[]>([]);
 
   const [draft, setDraft] = useState<AutomationRuleItem | null>(null);
+  const [promptOpen, setPromptOpen] = useState(false);
+  const [instruction, setInstruction] = useState('');
   const [isNewDraft, setIsNewDraft] = useState(false);
   const [dirty, setDirty] = useState(false);
   const [settingsOpen, setSettingsOpen] = useState(false);
@@ -586,64 +590,44 @@ export function AutomationsPanel({
     }
   }
 
+  const defaultProjectId = canWriteGlobal ? null : writableProjects[0]?.id ?? null;
+
   function openNewRuleEditor(tpl?: StarterTemplateItem) {
     if (!catalog) return;
     const baseTrigger = catalog.triggers[0];
     const baseAction = catalog.actions[0];
+    startDraft(tpl ? { ...tpl, name: `${tpl.name} (copia)`, projectId: defaultProjectId } : {
+      name: '',
+      projectId: defaultProjectId,
+      trigger: { id: 'trg_1', type: baseTrigger.type, params: baseTrigger.defaultParams },
+      conditions: [],
+      actions: [{ id: 'act_1', type: baseAction.type, params: baseAction.defaultParams }],
+    });
+  }
+
+  function startDraft(rule: UpsertAutomationPayload, source = '') {
     const nowIso = new Date().toISOString();
-
-    const freshDraft: AutomationRuleItem = tpl
-      ? {
-          id: NEW_DRAFT_ID,
-          projectId: null,
-          projectName: null,
-          projectCode: null,
-          name: `${tpl.name} (copia)`,
-          description: tpl.description,
-          enabled: false,
-          isStarter: false,
-          starterKey: null,
-          respectWorkingHours: tpl.respectWorkingHours,
-          trigger: structuredClone(tpl.trigger),
-          conditions: structuredClone(tpl.conditions),
-          actions: structuredClone(tpl.actions),
-          lastRunAt: null,
-          runCount: 0,
-          createdAt: nowIso,
-          updatedAt: nowIso,
-        }
-      : {
-          id: NEW_DRAFT_ID,
-          projectId: null,
-          projectName: null,
-          projectCode: null,
-          name: '',
-          description: '',
-          enabled: false,
-          isStarter: false,
-          starterKey: null,
-          respectWorkingHours: true,
-          trigger: {
-            id: `trg_${Date.now()}`,
-            type: baseTrigger.type,
-            params: structuredClone(baseTrigger.defaultParams),
-          },
-          conditions: [],
-          actions: [
-            {
-              id: `act_${Date.now()}`,
-              type: baseAction.type,
-              params: structuredClone(baseAction.defaultParams),
-            },
-          ],
-          lastRunAt: null,
-          runCount: 0,
-          createdAt: nowIso,
-          updatedAt: nowIso,
-        };
-
-    if (!canWriteGlobal) freshDraft.projectId = writableProjects[0]?.id ?? null;
-    setDraft(freshDraft);
+    setDraft({
+      id: NEW_DRAFT_ID,
+      projectId: rule.projectId ?? null,
+      projectName: null,
+      projectCode: null,
+      name: rule.name,
+      description: rule.description ?? '',
+      enabled: false,
+      isStarter: false,
+      starterKey: null,
+      respectWorkingHours: rule.respectWorkingHours ?? true,
+      trigger: structuredClone(rule.trigger),
+      conditions: structuredClone(rule.conditions),
+      actions: structuredClone(rule.actions),
+      lastRunAt: null,
+      runCount: 0,
+      createdAt: nowIso,
+      updatedAt: nowIso,
+    });
+    setInstruction(source);
+    setPromptOpen(false);
     setIsNewDraft(true);
     setDirty(true);
     resetTestOptions();
@@ -657,6 +641,12 @@ export function AutomationsPanel({
     if (dirty && !window.confirm('Tienes cambios sin guardar en esta regla. ¿Volver a la galería?')) {
       return;
     }
+    discardDraft();
+  }
+
+  function discardDraft() {
+    setInstruction('');
+    setBanner(null);
     setDraft(null);
     setIsNewDraft(false);
     setDirty(false);
@@ -688,6 +678,7 @@ export function AutomationsPanel({
       const created = await api.createAutomation(rulePayload(draft));
       setRules((prev) => [created, ...prev]);
       setDraft(structuredClone(created));
+      setInstruction('');
       setIsNewDraft(false);
       setDirty(false);
       return created;
@@ -734,10 +725,7 @@ export function AutomationsPanel({
   async function handleDeleteCurrentRule() {
     if (!draft) return;
     if (isNewDraft) {
-      setDraft(null);
-      setIsNewDraft(false);
-      setDirty(false);
-      setViewMode('hub');
+      discardDraft();
       return;
     }
     if (!window.confirm(`¿Eliminar la regla "${draft.name}"?`)) return;
@@ -1008,6 +996,7 @@ export function AutomationsPanel({
               <input
                 type="text"
                 disabled={!canEdit}
+                aria-label={tok.label}
                 value={val}
                 placeholder={tok.placeholder}
                 onChange={(e) => onChangeParam(tok.key, e.target.value)}
@@ -1110,6 +1099,7 @@ export function AutomationsPanel({
                   </div>
                 </div>
                 <textarea
+                  aria-label={tok.label}
                   rows={3}
                   disabled={!canEdit}
                   value={val}
@@ -1149,6 +1139,12 @@ export function AutomationsPanel({
       </div>
     );
   }
+
+  const promptDialog = promptOpen && catalog && canEdit && (
+    <AutomationPrompt catalog={catalog} contacts={contacts} projects={writableProjects}
+      canWriteGlobal={canWriteGlobal} initialProjectId={draft ? draft.projectId : defaultProjectId}
+      instruction={instruction} onDismiss={() => setPromptOpen(false)} onPreview={startDraft} />
+  );
 
   /* =========================================================================
      VISTA B: EDITOR DEDICADO (SIN LISTADO LATERAL DE REGLAS — SOLO ESTE FLUJO)
@@ -1276,6 +1272,7 @@ export function AutomationsPanel({
                   <input
                     disabled={!canEdit}
                     aria-label="Nombre de la regla"
+                    maxLength={140}
                     value={draft.name}
                     placeholder="Nombre de la regla"
                     onChange={(e) =>
@@ -1374,9 +1371,10 @@ export function AutomationsPanel({
                     disabled={busyAction}
                     onClick={() => void handleDeleteCurrentRule()}
                     title={isNewDraft ? 'Descartar borrador' : 'Eliminar regla'}
-                    className="h-9 w-9 rounded-[6px] border border-[#E2E0D8] hover:border-[#B42318] text-[#6B7280] hover:text-[#B42318] inline-flex items-center justify-center shrink-0"
+                    className={`h-9 ${instruction ? 'gap-1.5 px-3' : 'w-9'} rounded-[6px] border border-[#E2E0D8] hover:border-[#B42318] text-[#6B7280] hover:text-[#B42318] inline-flex items-center justify-center shrink-0`}
                   >
                     <Trash2 className="w-4 h-4" strokeWidth={1.75} />
+                    {instruction && 'Descartar'}
                   </button>
                 </>
               )}
@@ -1451,6 +1449,12 @@ export function AutomationsPanel({
                 />
               </div>
 
+              <label className="md:col-span-3 text-[12px] font-medium text-[#4B525E]">
+                Descripción de la regla
+                <input type="text" disabled={!canEdit} value={draft.description ?? ''} maxLength={400}
+                  onChange={event => updateDraft(d => { d.description = event.target.value; })}
+                  className="mt-1 w-full block h-10 px-3 bg-white border border-[#C8C5BA] text-sm" />
+              </label>
               <div className="md:col-span-3 flex flex-wrap items-center gap-x-6 gap-y-2 text-[12.5px] text-[#4B525E] py-1">
                 <label className="inline-flex items-center gap-2 cursor-pointer">
                   <input
@@ -1475,6 +1479,20 @@ export function AutomationsPanel({
             </div>
           )}
         </div>
+
+        {promptDialog}
+        {instruction && (
+          <div className="dx-week rounded-lg px-4 py-3 flex flex-wrap items-center gap-x-4 gap-y-1">
+            <div className="min-w-0 flex-1 basis-64" role="status">
+              <strong>Vista previa editable</strong>
+              <p className="text-[var(--dx-muted)]">Puedes ajustar cada paso. La regla se guardará pausada.</p>
+            </div>
+            <button type="button" disabled={busyAction} onClick={() => setPromptOpen(true)}
+              className="inline-flex items-center gap-2 min-h-11 font-semibold text-[#215678]">
+              <Pencil size={15} /> Editar instrucción
+            </button>
+          </div>
+        )}
 
         {/* Banner de resultado de simulación o guardado */}
         {lastTraceResult && (
@@ -1820,7 +1838,7 @@ export function AutomationsPanel({
   return (
     <div className="space-y-5">
       {/* Encabezado limpio estilo Shortcuts */}
-      <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
+      <div className="flex flex-col gap-3 lg:flex-row lg:items-center lg:justify-between">
         <div>
           <h2 className="dx-title">
             Automatizaciones
@@ -1830,17 +1848,22 @@ export function AutomationsPanel({
           </p>
         </div>
 
-        {canEdit && (
-          <button
-            type="button"
-            onClick={() => openNewRuleEditor(undefined)}
-            className="h-10 px-4 rounded-[6px] bg-[#132347] hover:bg-[#1C3263] text-white text-[14px] font-medium inline-flex items-center gap-2 shrink-0 transition-colors"
-          >
-            <Plus className="w-4 h-4" strokeWidth={2} />
-            Nueva regla
-          </button>
+        {canEdit && catalog && (
+          <div className="flex flex-wrap gap-2 shrink-0">
+            <button type="button" onClick={() => setPromptOpen(true)}
+              className="h-10 px-3 rounded-[6px] border border-[#C8C5BA] bg-white hover:bg-[#F6F5F1] font-semibold inline-flex items-center gap-2">
+              <Sparkles size={16} className="text-[var(--dx-rust)]" />
+              Describir regla
+            </button>
+            <button type="button" onClick={() => openNewRuleEditor()}
+              className="h-10 px-3 rounded-[6px] bg-[#132347] hover:bg-[#1C3263] text-white font-medium inline-flex items-center gap-2 transition-colors">
+              <Plus size={16} />
+              Nueva regla
+            </button>
+          </div>
         )}
       </div>
+      {promptDialog}
 
       {/* Barra segmentada de pestañas + métricas compactas a la derecha */}
       <div className="flex flex-col md:flex-row md:items-center justify-between gap-3">

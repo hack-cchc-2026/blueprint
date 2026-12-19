@@ -145,3 +145,19 @@
     --flow-top: calc(var(--dx-offset) + 10px);
   }
 }
+
+.dx-rule-prompt .dx-prompts button {
+  min-height: 44px;
+  padding-block: 9px;
+}
+.dx-rule-prompt .dx-prompts button:last-child {
+  border-bottom: 0;
+}
+.dx-rule-prompt .dx-prompts button:before {
+  color: var(--dx-rust);
+}
+@media (min-width: 600px) {
+  .dx-dialog.dx-rule-prompt {
+    width: min(94vw, 540px);
+  }
+}
