@@ -21,6 +21,12 @@ export default defineConfig({
     host: '0.0.0.0',
     port: 5173,
     proxy: {
+      '^/demo-obra/(status|report|start|pause|retry-busy)$': {
+        target: process.env.PILOT_UPSTREAM || 'http://127.0.0.1:1',
+        changeOrigin: true,
+        rewrite: path => path.slice('/demo-obra'.length),
+        configure: proxy => proxy.on('proxyReq', req => req.removeHeader('cookie')),
+      },
       '/api': {
         target: process.env.VITE_PROXY_TARGET || 'http://localhost:3000',
         changeOrigin: true,

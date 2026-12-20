@@ -1,6 +1,5 @@
 'use strict';
 const { timingSafeEqual } = require('node:crypto');
-const { readFileSync } = require('node:fs');
 const env = process.env;
 
 function authorized(header, key) {
@@ -32,6 +31,34 @@ function decisionComplete(steps) {
       a.stage===s.stage+'_ACK' && ['SENT','DELIVERED'].includes(a.status)));
 }
 
+// Reconcile only the old, completed demo handoff. Preserve the original
+// draft and all messages. No worker, scheduler or provider is invoked here.
+async function reconcileClosedDraft(db, run) {
+  if (!run?.stopped || !run.claimed || run.enabled || env.SUPPLY_ISOLATE_RUN !== 'true') return;
+  const { tenantId, projectId, ruleId, constraintId } = run.plan;
+  if (!tenantId || !projectId || !ruleId || !constraintId || projectId !== env.SUPPLY_PROJECT_ID) return;
+  const scope = { tenantId, projectId };
+  const { draftForReview } = require('../api/dist/automations/supply-chief');
+  return db.$transaction(async tx => {
+    const cases = await tx.supplyCase.findMany({where:{...scope,ruleId,stage:'REVIEW',owner:'Adquisiciones',
+      constraintIds:{equals:[constraintId]},steps:{some:{stage:'CHIEF_DRAFT',status:'DRAFT',channel:'INTERNAL'}}},
+      include:{steps:true},take:2});
+    const [c] = cases;
+    if (cases.length!==1 || c.caseKey.startsWith('sim/') || !decisionComplete(c.steps)) return;
+    const tasks = await tx.actionItem.findMany({where:{...scope,constraintId,ownerRole:'Adquisiciones',status:'PENDING',
+      title:'Preparar propuesta interna sin emitir pedido. Conciliar stock y faltante de '+c.material},take:2});
+    if (tasks.length!==1) return;
+    const task = tasks[0];
+    const changed = await tx.actionItem.updateMany({where:{...scope,id:task.id,updatedAt:task.updatedAt,
+      ownerRole:'Adquisiciones',status:'PENDING'},data:{ownerRole:'Jefatura'}});
+    if (!changed.count) return;
+    const detail = 'Revisión reasignada a Jefatura. '+draftForReview(c);
+    await tx.supplyCase.update({where:{id:c.id,updatedAt:c.updatedAt},data:{owner:'Jefatura',detail}});
+    await tx.supplyStep.create({data:{...scope,caseId:c.id,stage:'CHIEF_REVIEW',channel:'INTERNAL',
+      status:'DRAFT',detail}});
+  });
+}
+
 async function attach(app, stop) {
   const { fixtureOptions, prepare } = require('../qa/private-supply-setup.cjs');
   const service = (path, name) => app.get(require('../api/dist/' + path)[name]);
@@ -40,8 +67,9 @@ async function attach(app, stop) {
   const monitor = service('automations/supply-monitor','SupplyMonitor');
   const voice = service('voice/voice.service','VoiceService');
   const wa = service('whatsapp/whatsapp.service','WhatsappService');
-  const html = readFileSync(__dirname + '/index.html','utf8');
-  const contacts = fixtureOptions(env).people;
+  const config = fixtureOptions(env);
+  const contacts = config.people;
+  const site = config.projects.find(p=>p.code===config.projectCode);
   const {chiefEnabled,followupQuestions} = require('../api/dist/automations/supply-chief');
   const followup = chiefEnabled();
   env.SUPPLY_WAREHOUSE_KEEPER_NAME = contacts.WAREHOUSE_KEEPER.name;
@@ -138,6 +166,7 @@ async function attach(app, stop) {
     try { await fn(); return true; } finally { busy = false; }
   }
   const initial = await read();
+  if (followup) await reconcileClosedDraft(db, initial);
   const active = !expired() && !initial?.stopped;
   // A restart after the last receipt needs only the report, not a fresh QR.
   const completed = active && followup && initial?.claimed && decisionComplete(
@@ -178,7 +207,9 @@ async function attach(app, stop) {
       throw Error('Scope');
     const replies = cases[0].steps.filter(s=>s.status==='REPLIED' && s.evidence &&
       ['FIELD_WORKER','FIELD_CLARIFY','FIELD_CLARIFY_2','WAREHOUSE_KEEPER','WAREHOUSE_CLARIFY','WAREHOUSE_CLARIFY_2','SUPPLIER_CALL','SUPPLIER_CALL_RETRY',...followupQuestions].includes(s.stage));
-    return replies.map(s=>({role:s.stage,text:s.evidence.slice(0,2000)}));
+    const { readQuantity } = require('../api/dist/automations/supply-quantity');
+    return replies.map(s=>({role:s.stage,text:s.evidence.slice(0,2000),
+      quantity:/^(FIELD|WAREHOUSE)_/.test(s.stage) ? readQuantity(s.evidence,cases[0].unit) : undefined}));
   }
   async function status() {
     const run = await read();
@@ -187,9 +218,11 @@ async function attach(app, stop) {
     const finished=!!(run?.claimed && (!followup || cases.some(c=>decisionComplete(c.steps))));
     const state = closed || finished ? {connected:false,status:'OFFLINE',qr:null} : await device();
     const calls = run ? (await voice.getStatus(run.ctx,key)).recentCalls : [];
-    return {...state,people,followup,finished,sender:env.SUPPLY_WHATSAPP_SENDER.slice(-4),expires,closed,voiceReady,model:voice.liveModel,warning,created:run?.created,
+    const work = {name:site.name,material:config.material,task:config.task,unit:'unidad',
+      required:run?.plan.required ?? site.required ?? config.required,stock:run?.plan.stock ?? site.stock ?? config.stock};
+    return {...state,work,people,followup,finished,sender:env.SUPPLY_WHATSAPP_SENDER.slice(-4),expires,closed,voiceReady,model:voice.liveModel,warning,created:run?.created,
       enabled:!!run?.enabled && !closed,claimed:!!run?.claimed,
-      cases:cases.map(c => ({stage:c.stage,steps:c.steps.map(s=>({stage:s.stage.split('/')[0],
+      cases:cases.map(c => ({stage:c.stage,owner:c.owner,steps:c.steps.map(s=>({stage:s.stage.split('/')[0],
         status:s.status,channel:s.channel,at:s.createdAt,evidence:!!s.evidence,
         ...(s.stage.startsWith('CHIEF_') && {detail:s.detail})}))})),
       calls:calls.map(c=>({status:c.status,provider:!!c.callSid,stream:!!c.streamSid,
@@ -200,11 +233,11 @@ async function attach(app, stop) {
   http.disable('x-powered-by');
   http.use(async (req,res,next) => {
     res.set({'Cache-Control':'no-store','X-Frame-Options':'DENY','Referrer-Policy':'no-referrer',
-      'X-Content-Type-Options':'nosniff','Content-Security-Policy':"default-src 'none'; frame-ancestors 'none'; base-uri 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; img-src data:; connect-src 'self'"});
+      'X-Content-Type-Options':'nosniff','Content-Security-Policy':"default-src 'none'; frame-ancestors 'none'; base-uri 'none'"});
     if (req.method === 'POST' && /^\/api\/v1\/voice\/(incoming|callback)$/.test(req.path) &&
         /^call_[a-f0-9-]{36}$/.test(req.query.contextId)) return next();
     if (req.method === 'GET' && req.path === '/health') return res.json({ok:true});
-    if (req.method === 'GET' && req.path === '/') return res.type('html').send(html);
+    if (req.path === '/') return res.sendStatus(404);
     if (!authorized(req.headers.authorization,env.PILOT_OPERATOR_KEY)) return res.sendStatus(401);
     try {
       if (req.method === 'GET' && req.path === '/report') return res.json(await report());
@@ -219,4 +252,4 @@ async function attach(app, stop) {
   });
   return active && !completed && (followup || !initial?.claimed);
 }
-module.exports = {attach,authorized,nextAction,decisionComplete};
+module.exports = {attach,authorized,nextAction,decisionComplete,reconcileClosedDraft};

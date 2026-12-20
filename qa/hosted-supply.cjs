@@ -17,7 +17,8 @@ Object.assign(env,{
   TWILIO_API_KEY_SID:'SK'+'d'.repeat(32),TWILIO_API_KEY_SECRET:'fixture',TWILIO_ACCOUNT_SID:'AC'+'e'.repeat(32),TWILIO_PHONE_NUMBER:'+56900000005'
 });
 const busy = env.QA_BUSY_RETRY === 'true';
-const chief = env.QA_CHIEF === 'true';
+const direct = env.QA_DEMO_REPLIES === 'true';
+const chief = direct || env.QA_CHIEF === 'true';
 if(chief)env.SUPPLY_CHIEF_FOLLOWUP='true';
 if (busy || chief) {
   env.SUPPLY_ISOLATE_RUN = 'true';
@@ -46,19 +47,21 @@ require('node:child_process').spawn = (exe,args) => {
     received.push(data.to);
     console.log('Simulated WhatsApp',data.to);
     assert.match(data.message,/👋 Hola/);
+    if(chief && dials.length && !data.supplyReference && data.to.endsWith('2'))
+      assert.match(data.message,/Registramos 2 cajas de faltante neto.*Gracias/s);
     if(chief && dials.length && data.supplyReference){
       const send = body=>queue.add('reply',{projectCode:'OBRA-01',externalId:crypto.randomUUID(),
         from:data.to+'@c.us',chatName:'QA',isGroup:false,body,timestampIso:new Date().toISOString()});
       const answer = data.to.endsWith('4') ?
-        data.message.includes('Resultado de la verificación') ? 'Preparar una propuesta' :
+        data.message.includes('Resultado de la verificación') ? (direct?'4':'Preparar una propuesta') : direct?'3':
         data.message.includes('¿Qué acción prefieres') ? 'Ambas' : 'Sí' :
-        data.to.endsWith('3')?'Si hay 5':['2 cajas','1 caja','3 cajas'][fieldRecheck++];
-      if(answer==='Sí'){
+        data.to.endsWith('3')?'Si hay 5':'2 cajas';
+      if(answer==='Sí'||answer==='3'){
         assert.match(data.message,/Miguel.*tres días.*8 unidades.*6 unidades.*2 unidades menos.*30 unidades.*42 unidades/s);
         setTimeout(()=>send('¿Cómo va el partido?'),50);
       }
-      if(answer==='1 caja')assert.match(data.message,/total de unidades/);
-      if(answer==='Preparar una propuesta')assert.match(data.message,/5 unidades.*3 unidades menos.*sin confirmar.*2 cajas → 1 caja → 3 cajas/s);
+      if(answer==='2 cajas')assert.equal(++fieldRecheck,1);
+      if(answer==='Preparar una propuesta'||answer==='4')assert.match(data.message,/5 unidades.*3 unidades menos.*faltante neto 2 cajas.*equivalencia en unidades pendiente/s);
       setTimeout(()=>send(answer),650);
       return {delivered:true};
     }
@@ -117,6 +120,7 @@ async function test() {
     if(await call('status').then(r=>r.json()).then(r=>r.connected).catch(()=>false))break;
     await delay(500);
   }
+  assert.equal((await fetch('http://localhost:3000/')).status,404);
   assert.equal((await fetch('http://localhost:3000/status')).status,401);
   assert.equal((await fetch('http://localhost:3000/report')).status,401);
   const r=await Promise.all([call('start','POST'),call('start','POST')]);
@@ -161,6 +165,8 @@ async function test() {
     }
   }
   const final=await (await call('status')).json();
+  assert.equal(final.work.required,42);
+  assert.equal(final.work.stock,8);
   assert.ok(final.cases[0].steps.some(s=>s.stage===(busy?'SUPPLIER_CALL_RETRY':'SUPPLIER_CALL') && s.status==='REPLIED'));
   if(late)assert.ok(final.cases[0].steps.some(s=>s.stage==='AVAILABILITY_REQUEST'));
   assert.equal((await call('retry-busy','POST')).status,409);
@@ -168,16 +174,40 @@ async function test() {
   if(chief){
     assert.ok(final.finished && !final.qr);
     const evidence=await (await call('report')).json();
-    assert.ok(evidence.some(s=>s.role==='CHIEF_CLARIFY' && s.text==='Ambas'));
+    if(direct){
+      assert.ok(evidence.some(s=>s.role==='CHIEF_DECISION' && s.text==='3'));
+      assert.ok(evidence.some(s=>s.role==='CHIEF_RESULT' && s.text==='4'));
+    }else assert.ok(evidence.some(s=>s.role==='CHIEF_CLARIFY' && s.text==='Ambas'));
     assert.ok(!evidence.some(s=>s.text.includes('partido')));
     assert.ok(final.cases[0].steps.some(s=>s.stage==='CHIEF_NEXT_ACK'&&s.status==='SENT'));
     assert.equal(final.cases[0].steps.filter(s=>s.stage==='CHIEF_DECISION').length,1);
-    assert.match(final.cases[0].steps.find(s=>s.stage==='CHIEF_DRAFT').detail,/tres días.*Nuevo conteo · 5 unidades.*Faltante neto informado · pendiente de confirmar.*2 cajas → 1 caja → 3 cajas/s);
-    assert.equal(received.filter(n=>n.endsWith('4')).length,6);
+    assert.match(final.cases[0].steps.find(s=>s.stage==='CHIEF_DRAFT').detail,/tres días.*Nuevo conteo · 5 unidades.*Faltante neto informado · 2 cajas.*equivalencia en unidades pendiente/s);
+    assert.equal(received.filter(n=>n.endsWith('4')).length,direct?5:6);
     const db=new (require('@prisma/client').PrismaClient)();
-    assert.equal(await db.actionItem.count({where:{title:{startsWith:'Preparar propuesta interna'}}}),1);
-    await db.$disconnect();
+    assert.equal(fieldRecheck,1);
+    assert.deepEqual(evidence.find(s=>s.role==='FIELD_RECHECK').quantity,
+      {value:2,unit:'caja',label:'2 cajas',comparable:false});
+    assert.ok(!evidence.some(s=>s.role.startsWith('CHIEF_') && s.quantity));
+    assert.equal(final.cases[0].owner,'Jefatura');
+    assert.equal(await db.actionItem.count({where:{ownerRole:'Adquisiciones'}}),0);
+    assert.equal(await db.userProjectRole.count({where:{role:'PROCUREMENT'}}),0);
     assert.equal((await call('pause','POST')).status,204);
+    // Reconstruct the previous release's draft locally and check restart recovery.
+    const [run]=await db.$queryRaw`SELECT * FROM "PilotRun"`;
+    const {tenantId,projectId,constraintId}=run.plan;
+    const old=await db.supplyCase.findFirstOrThrow({where:{tenantId,projectId}});
+    await db.supplyCase.update({where:{id:old.id},data:{owner:'Adquisiciones'}});
+    const task=await db.actionItem.create({data:{tenantId,projectId,constraintId,ownerRole:'Adquisiciones',
+      title:'Preparar propuesta interna sin emitir pedido. Conciliar stock y faltante de '+old.material,
+      dueDate:'2026-12-20'}});
+    const {reconcileClosedDraft}=require('./pilot/portal.cjs');
+    const count=received.length;
+    await reconcileClosedDraft(db,{...run,enabled:false});
+    await reconcileClosedDraft(db,{...run,enabled:false});
+    assert.equal((await db.actionItem.findUnique({where:{id:task.id}})).ownerRole,'Jefatura');
+    assert.equal(await db.supplyStep.count({where:{stage:'CHIEF_REVIEW'}}),1);
+    assert.equal(received.length,count);
+    await db.$disconnect();
     console.log('PASS hosted pilot chief');
     return;
   }

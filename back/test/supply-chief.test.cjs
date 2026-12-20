@@ -78,24 +78,57 @@ test('after an acknowledged choice only the requested person is contacted and a 
   assert.equal(next(...done, reply('CHIEF_RESULT', '5')).choice, 'PAUSE');
 });
 
-test('package counts prompt for the net total in plan units and are never summed', () => {
-  const asked = [
-    reply('CHIEF_DECISION', '3'),
-    { stage: 'CHIEF_PLAN', status: 'BOTH' },
+const { readQuantity } = require('../api/dist/automations/supply-quantity');
+const { draftForReview } = require('../api/dist/automations/supply-chief');
+test('the first net quantity is acknowledged once in its own unit and passed to the chief', () => {
+  for (const text of ['2 cajas', '1 caja', '3 cajas', '0 cajas', '4 sacos', '2,5 m²']) {
+    const steps = [
+      reply('CHIEF_DECISION', '3'),
+      { stage: 'CHIEF_PLAN', status: 'BOTH' },
+      sent('CHIEF_PLAN_ACK'),
+      reply('WAREHOUSE_RECOUNT', 'si hay 5'),
+      sent('WAREHOUSE_RECOUNT_ACK'),
+      reply('FIELD_RECHECK', text),
+    ];
+    const ack = next(...steps);
+    assert.equal(ack.stage, 'FIELD_RECHECK_ACK');
+    assert.ok(!ack.ask && ack.text.includes(text) && ack.text.includes('Gracias'));
+    const result = next(...steps, sent(ack.stage));
+    assert.equal(result.stage, 'CHIEF_RESULT');
+    assert.match(result.text, /5 unidades \(3 unidades menos que el registro\)/);
+    assert.ok(result.text.includes('faltante neto ' + text + ' (equivalencia en unidades pendiente)'));
+    assert.ok(draftForReview({ ...c, steps }).includes('Faltante neto informado · ' + text));
+    const decision = next(...steps, sent(ack.stage), reply('CHIEF_RESULT', '4'));
+    assert.equal(decision.choice, 'DRAFT');
+    assert.doesNotMatch(decision.text, /Adquisiciones/i);
+  }
+});
+
+test('stock comparisons require the same unit and a single clear quantity', () => {
+  assert.equal(countOf('1 caja', 'cajas'), 1);
+  assert.equal(countOf('2 cajas', 'unidad'), undefined);
+  assert.equal(countOf('1,5 m2', 'm²'), 1.5);
+  assert.equal(countOf('5 kilos', 'kg'), 5);
+  assert.equal(readQuantity('Sí, hay 5', 'unidad').label, '5 unidades');
+  for (const text of [
+    '2 o 3 cajas',
+    '2 cajas de 8',
+    '3 cajas?',
+    '2 entradas',
+    '1,5 cajas',
+    '2 kilos de pizza',
+    '-2 cajas',
+    '4 a 5',
+  ])
+    assert.equal(readQuantity(text, 'unidad'), undefined, text);
+  const steps = [
+    reply('CHIEF_DECISION', '1'),
+    { stage: 'CHIEF_PLAN', status: 'STOCK' },
     sent('CHIEF_PLAN_ACK'),
-    reply('WAREHOUSE_RECOUNT', 'si hay 5'),
+    reply('WAREHOUSE_RECOUNT', 'Hay 2 cajas'),
     sent('WAREHOUSE_RECOUNT_ACK'),
-    reply('FIELD_RECHECK', '2 cajas'),
   ];
-  assert.match(next(...asked).text, /plan está en unidades.*total de unidades/);
-  asked.push(reply('FIELD_RECHECK_CLARIFY', '1 caja'));
-  assert.match(next(...asked).text, /2 cajas → 1 caja.*total de unidades/);
-  const result = next(...asked, reply('FIELD_RECHECK_CLARIFY_2', '3 cajas'), sent('FIELD_RECHECK_ACK'));
-  assert.match(
-    result.text,
-    /5 unidades \(3 unidades menos que el registro\).*faltante neto sin confirmar.*2 cajas → 1 caja → 3 cajas/s,
-  );
-  const verified = next(...asked, reply('FIELD_RECHECK_CLARIFY_2', '24 unidades'), sent('FIELD_RECHECK_ACK'));
-  assert.match(verified.text, /faltante neto 24 unidades/);
-  assert.doesNotMatch(verified.text, /cajas/);
+  const result = next(...steps);
+  assert.match(result.text, /stock físico 2 cajas.*equivalencia/);
+  assert.doesNotMatch(result.text, /menos|más/);
 });

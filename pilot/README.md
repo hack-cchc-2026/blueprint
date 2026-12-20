@@ -1,6 +1,8 @@
 # Piloto privado de obra
 
-El panel del servicio independiente usa la API de obra y un trabajador de WhatsApp en un mismo contenedor de una réplica. Se despliega con `Dockerfile.pilot`. El acceso se entrega mediante un lanzador local privado. El fragmento de la URL se retira al cargar y el navegador guarda la clave en la sesión de la pestaña. No compartas el lanzador, el QR ni la clave.
+El ensayo está en **Automatizaciones → Demo en vivo** de la web de Dextraba (`/automatizaciones?demo=obra`). El servicio de `Dockerfile.pilot` mantiene la API y el trabajador de WhatsApp en una réplica. Su ruta raíz devuelve 404. La interfaz de operador está implementada en React en `front/src/components/LiveDemo.tsx`.
+
+Configurar `PILOT_UPSTREAM` en el servicio web con el origen HTTPS de la API del ensayo, sin barra final. El proxy solo admite las cinco rutas privadas bajo `/demo-obra/`. El navegador omite las cookies y envía la llave con el encabezado de autorización. Sin configurar el origen, el proxy local queda desconectado del ensayo real. Nunca incorporar la llave a la compilación de la web.
 
 ## Puesta en marcha
 
@@ -8,7 +10,7 @@ El panel del servicio independiente usa la API de obra y un trabajador de WhatsA
 - Definir `WA_DEFAULT_TENANT_SLUG` y `VOICE_DEFAULT_TENANT_SLUG` como `piloto-obra`, un `WA_CLIENT_ID` exclusivo, `WA_PROJECT_CODE` y un UUID nuevo en `SUPPLY_PROJECT_ID`. Conservar ese UUID, el identificador de cliente y las claves durante los reinicios.
 - Usar las variables de contactos y escenario de `qa/private-supply-setup.cjs`. Definir `SUPPLY_ADMIN_PASSWORD`, `PILOT_OPERATOR_KEY` y `VOICE_TRIAL_KEY` como secretos independientes de 32 bytes aleatorios en hexadecimal. Tanto `SUPPLY_WHATSAPP_SENDER` como `VOICE_ALLOWED_DESTINATION` deben coincidir con `SUPPLY_SUPPLIER_PHONE`. Fijar un corte UTC en `SUPPLY_PILOT_EXPIRES_AT`. La ventana por defecto de la obra dura una hora desde su creación.
 - El usuario de PostgreSQL de `DATABASE_URL` requiere permiso de creación de bases si no existe `supply_pilot`. El proceso usa exclusivamente esa base para las migraciones y la operación, y el índice 9 de `REDIS_URL` para las colas. No reutilizar una base ajena. Los perfiles del dispositivo son efímeros. Un nuevo despliegue puede requerir vincular otra vez.
-- El lanzador local abre el origen HTTPS seguido de un fragmento con la clave de operador. El servidor solo acepta operación autenticada. Las rutas abiertas sirven la página sin los contactos, salud y webhooks de voz con firma. La sesión de audio usa GPT Live 1.2.
+- Iniciar sesión como administrador de constructora en Dextraba. Ingresar la llave de operador desde la pestaña o abrir el lanzador local privado que apunta a la web principal con el fragmento `#operador=<llave>`. La web retira el fragmento antes de iniciar el enrutador y conserva la llave en memoria hasta ocultar la demo, cerrar sesión o recargar. No compartir el lanzador, la clave ni el QR. El servicio autentica todas las operaciones. Solo quedan abiertos salud y los webhooks de voz con firma. La sesión de audio usa GPT Live 1.2.
 - Vincular el dispositivo correcto, pulsar **Crear empresa y activar seguimiento** una vez y comprobar los eventos. Una discrepancia requiere respuestas de ambos y aviso previo al jefe. Si ambos confirman el faltante, la llamada informativa precede al informe. La llamada nunca autoriza un pedido. No repetir la marcación ante resultado incierto.
 - **Finalizar seguimiento** es definitivo para este ensayo. Al vencer la ventana se detiene el trabajador y se desactiva la regla. Comprobar los dispositivos vinculados en el teléfono. El registro queda disponible para imprimir en el panel.
 
@@ -41,3 +43,8 @@ Las variantes `QA_LATE_REPLY=true sh qa/rehearse-hosted.sh` y `QA_BUSY_RETRY=tru
 En el piloto alojado, activar `SUPPLY_CHIEF_FOLLOWUP=true` solo para una obra autorizada. Conservar el UUID del caso y el vencimiento. El trabajador de WhatsApp sigue disponible después de consumirse la reserva de voz. Si el dispositivo se desvincula, escanear el QR desde el mismo remitente. El primer aviso continúa siendo informativo. Solo la nueva pregunta abre una ventana de respuesta para jefatura.
 
 Consultar el [flujo de decisión y las acciones permitidas](../docs/seguimiento-de-obra.md#decisión-de-jefatura-después-de-la-llamada). Ejecutar `QA_CHIEF=true sh qa/rehearse-hosted.sh` en la red de simulación para verificar la aclaración de jefatura, ambas comprobaciones, el informe, la propuesta interna y una única llamada.
+
+
+### Ensayo reproducible
+
+`QA_DEMO_REPLIES=true sh qa/rehearse-hosted.sh` reproduce la [secuencia de cuatro participantes](../docs/seguimiento-de-obra.md#demo-en-vivo-con-cuatro-personas) en una red aislada. Verifica una sola respuesta en cajas, el acuse, las opciones 3 y 4, el borrador de jefatura y la ausencia de cuentas o tareas de Adquisiciones. `qa/live-demo-browser.mjs` comprueba la interfaz en Chromium contra la web de QA con las solicitudes del ensayo interceptadas. Los simuladores quedan fuera de producción.

@@ -1,3 +1,4 @@
+import { readQuantity } from './supply-quantity';
 import { chiefBrief, chiefEnabled, draftForReview, nextChiefStep } from './supply-chief';
 import { questionStages, supplierQuestions, relatedReply, stopRequested, type CrewRole, type Reply } from './supply-dialogue';
 import { supplyMessage } from './supply-message';
@@ -997,8 +998,10 @@ export class SupplyMonitor {
     const stage = role + (unresolved ? '_UNRESOLVED' : '_ACK');
     const old = stepOf(c, stage);
     if (old) return accepted.includes(old.status);
+    const quantity = !unresolved && report.evidence && readQuantity(report.evidence, c.unit);
     const detail = [
       '✅ Recibimos tu respuesta sobre ' + c.material + '.',
+      quantity ? 'Registramos ' + quantity.label + (role === 'FIELD_WORKER' ? ' de faltante.' : ' en bodega.') : '',
       decision.kind === 'review' ? decision.guide : '',
       decision.kind === 'review' ? 'Jefatura revisará los datos antes de continuar.' : '',
       '¡Gracias por tu ayuda! 🙌',
@@ -1543,13 +1546,14 @@ export class SupplyMonitor {
       if(!reserved.count)return;
       let taskId:string|undefined;
       const draft=action.choice==='DRAFT';
-      const ownerRole=draft?'Adquisiciones':'Jefatura';
-      if(draft || action.choice==='MANUAL'){
+      const ownerRole='Jefatura';
+      if(action.choice==='MANUAL'){
         const task=await tx.actionItem.create({data:{...scope,constraintId:c.constraintIds[0],ownerRole,
-          title:(draft?'Preparar propuesta interna sin emitir pedido. Conciliar stock y faltante de ':'Revisar instrucciones pendientes sobre ')+c.material,
+          title:'Revisar instrucciones pendientes sobre '+c.material,
           dueDate:localDate,status:'PENDING'}});
         taskId=task.id;
-        if(draft)await tx.supplyStep.create({data:{
+      } else if(draft){
+        await tx.supplyStep.create({data:{
           ...scope,caseId:c.id,stage:'CHIEF_DRAFT',channel:'INTERNAL',status:'DRAFT',
           detail:draftForReview(info),createdAt:now,
         }});

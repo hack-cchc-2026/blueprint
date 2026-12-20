@@ -1,4 +1,5 @@
-import { chiefChoice, countOf } from './supply-chief';
+import { readQuantity, describeQuantity } from './supply-quantity';
+import { chiefChoice } from './supply-chief';
 import type { SupplyCase, SupplyStep } from '@destraba/database';
 import { normalized } from '../common/normalized';
 import { assessField, sameUnit, unitLabel } from './supply-policy';
@@ -65,7 +66,7 @@ export function relatedReply(raw: string, stage: string, material: string, unit:
   if (!text) return false;
   if (stopRequested(text)) return true;
   if (stage.startsWith('CHIEF_')) return chiefChoice(text) !== 'UNRELATED' || mentionsMaterial(text,material);
-  if ((stage.startsWith('FIELD_RECHECK') || stage.startsWith('WAREHOUSE_RECOUNT')) && countOf(text,unit)!=null) return true;
+  if ((stage.startsWith('FIELD_') || stage.startsWith('WAREHOUSE_')) && readQuantity(text, unit)) return true;
   if (mentionsMaterial(text, material)) return true;
   if (
     /^(?:si|no|ok|ya|listo|confirmo|no se|no estoy segur[ao]|no entendi|no entiendo|cuanto|cual|correcto|exacto|asi es|tal cual|puede ser|tal vez|quizas?|no lo se|no me queda claro|quedan pocos|varios|algun[oa]s|poc[oa]s|👍)[?!.]*$/.test(
@@ -196,6 +197,9 @@ export function crewDecision(role: CrewRole, c: Need, codes: string[], steps: Ev
       detail: 'Bodega informa una posible guía pendiente. Verifica existencias en la aplicación.',
     };
   if (!unsure.test(text)) {
+    const reported = readQuantity(text, c.unit);
+    if (reported && !reported.comparable)
+      return { kind: 'review', detail: 'Cantidad informada por ' + who + ' · ' + describeQuantity(text, c.unit) + '.' };
     if (field) {
       const result = assessField(
         text.replace(/^(?:en terreno|en obra)[, ]+/, '').replace(/^son /, ''),

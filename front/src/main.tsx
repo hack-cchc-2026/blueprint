@@ -5,6 +5,9 @@ import './index.css';
 import { App } from './App';
 import { ViewBoundary } from './industrial/ViewBoundary';
 
+import { takeDemoLink } from './lib/live-demo';
+
+takeDemoLink();
 createRoot(document.getElementById('root')!).render(
   <StrictMode>
     <ViewBoundary>

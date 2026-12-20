@@ -94,7 +94,7 @@ El plan requiere 42 unidades de cerámicos esmaltados. Terreno informa que falta
 | 1 · Nuevo conteo | Pregunta a bodega cuántas unidades utilizables hay físicamente. | El nuevo conteo queda separado del registro y de la respuesta inicial. |
 | 2 · Faltante neto | Pregunta a terreno cuánto falta después de descontar las existencias. | La respuesta queda identificada como faltante neto. |
 | 3 · Ambas | Solicita las dos comprobaciones y reúne los resultados. | Cada respuesta conserva el rol, la pregunta y su evidencia. |
-| 4 · Preparar propuesta | Genera un borrador y una tarea pendiente de revisión para Adquisiciones. | La tarea, el borrador y la decisión se guardan en la misma transacción. |
+| 4 · Preparar propuesta | Genera un borrador interno para la misma jefatura que respondió. | La decisión y el borrador quedan en el caso sin crear tareas para Adquisiciones. |
 | 5 · Pausar | Agradece la respuesta y detiene las consultas de este caso. | El caso queda en revisión sin cancelar el seguimiento de otras partidas. |
 
 Jefatura puede responder con el número o con sus palabras. Si solicita una comprobación, el agente agradece cada respuesta y vuelve a jefatura con los resultados para elegir entre propuesta y pausa. La segunda decisión cierra la ronda de consultas. Un mensaje de compra solo puede dar lugar a una propuesta interna. El agente no emite órdenes, reserva material, compromete gastos ni modifica el inventario.
@@ -105,4 +105,20 @@ El piloto acepta únicamente mensajes directos del contacto asignado durante la 
 
 Cada pregunta tiene una reserva única en la obra. Tras un reinicio, se conserva la empresa, la llamada y la evidencia. Las decisiones se registran con folio. El panel privado muestra el avance y las respuestas, incluidas las aclaraciones. El registro de cada ensayo con nombres y respuestas reales se mantiene en el informe privado de operación.
 
-Si el plan está en unidades y el equipo responde en cajas, el agente pide el total en unidades del plan y aclara que se necesita el total y no la cantidad por envase. Si sigue sin haber una cifra comparable, se conserva la secuencia de cantidades declaradas, se muestra la diferencia de bodega frente al registro y se marca el faltante neto como pendiente. Las cajas no se suman ni se convierten sin una equivalencia confirmada. Tras el último agradecimiento, el panel conserva el informe sin pedir otra vinculación al reiniciar.
+### Demo en vivo con cuatro personas
+
+Desde **Automatizaciones → Demo en vivo**, un administrador con la llave de operador puede ver el QR, activar el seguimiento y consultar e imprimir el informe. El ensayo usa la obra aislada que aparece en la pestaña. El botón de inicio solicita confirmación antes de cualquier envío. La prueba termina con la decisión de jefatura, sin un quinto participante.
+
+| Turno | Respuesta de ejemplo | Qué hace el agente |
+| --- | --- | --- |
+| Terreno | «30 unidades» | Registra el faltante inicial y agradece. |
+| Bodega | «Si hay todo disponible» y luego «6» | Pide una cifra solo si falta y compara el conteo con el registro de 8 unidades. |
+| Proveedor por voz | «Tengo disponibilidad en tres días, de nueve a doce» | Informa el plazo estimado a jefatura sin pedir una cantidad ni reservar. |
+| Jefatura | «3» | Envía dos consultas de verificación. |
+| Bodega | «si hay 5» | Reconoce 5 unidades y calcula 3 menos que en el registro. |
+| Terreno | «2 cajas» | Confirma 2 cajas en el primer acuse, conserva la unidad y agradece. |
+| Jefatura | «4» | El borrador queda para su revisión. La alternativa «5» deja la gestión en pausa. |
+
+Los ejemplos sirven para el ensayo. El sistema procesa lo que contesta cada persona en vivo. «1 caja», «2 cajas» y «3 cajas» son respuestas completas e independientes. Al recibir una cantidad clara en otra unidad, se registra el valor con su unidad y se deja pendiente solo la equivalencia. El agente nunca suma las respuestas ni resta cajas a unidades. Las decisiones numéricas de jefatura se interpretan como opciones.
+
+Al cerrar, se conserva el historial original y se detienen los envíos. Si el ensayo aislado anterior tenía un borrador final y una única tarea pendiente de Adquisiciones asociada, el servicio reasigna esa revisión a Jefatura y registra la corrección una sola vez. Las conversaciones y sus acuses se conservan intactos.

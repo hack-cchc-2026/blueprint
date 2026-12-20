@@ -1,3 +1,4 @@
+import { describeQuantity, readQuantity } from './supply-quantity';
 import type { SupplyStep } from '@destraba/database';
 import { normalized } from '../common/normalized';
 import { sameUnit, unitLabel, type Role } from './supply-policy';
@@ -116,18 +117,10 @@ export function chiefChoice(raw: string): Choice | 'UNCLEAR' | 'UNRELATED' {
   return stock && field ? 'BOTH' : stock ? 'STOCK' : 'FIELD';
 }
 
-// Only a single explicit count is used. Never infer it from a plan, a range or
-// the difference between two reports. Bare numbers are valid for piece counts.
+// Only comparable amounts can be subtracted from the stock record.
 export function countOf(raw: string, unit: string): number | undefined {
-  const match = clean(raw).match(
-    /^(?:si,? )?(?:confirmo (?:que )?)?(?:hay|son|quedan|faltan?|necesito|necesitamos|tenemos|tengo|conte|hay disponibles)?\s*(\d{1,6}(?:[.,]\d+)?)\s*([a-z²³23]+)?(?: disponibles?| utilizables?| en bodega| netas?)?$/,
-  );
-  if (!match) return;
-  const u = match[2] && !/^disponibles?$/.test(match[2]) ? match[2] : 'unidad';
-  if (!sameUnit(u, unit)) return;
-  const value = Number(match[1].replace(',', '.'));
-  if (sameUnit(unit, 'unidad') && !Number.isInteger(value)) return;
-  return value;
+  const quantity = readQuantity(raw, unit);
+  return quantity?.comparable ? quantity.value : undefined;
 }
 
 export function chiefBrief(c: Context, required: number | null, summary: string) {
@@ -138,7 +131,9 @@ export function chiefBrief(c: Context, required: number | null, summary: string)
   const diff = actual == null ? null : actual - c.available;
   const delta =
     diff == null
-      ? 'conteo por verificar'
+      ? readQuantity(store?.evidence || '', c.unit)
+        ? 'equivalencia pendiente'
+        : 'conteo por verificar'
       : diff === 0
         ? 'sin diferencia'
         : amount(Math.abs(diff)) + (diff < 0 ? ' menos' : ' más');
@@ -168,41 +163,37 @@ export function chiefBrief(c: Context, required: number | null, summary: string)
     '1. Pedir un nuevo conteo a ' + c.keeper + '.',
     '2. Confirmar el faltante neto con ' + c.field + '.',
     '3. Hacer ambas consultas.',
-    '4. Preparar una propuesta para revisión, sin comprar.',
+    '4. Preparar una propuesta para tu revisión, sin comprar.',
     '5. Dejar en pausa.',
     'Puedes responder con el número o con tus palabras.',
   ].join('\n');
 }
 
-// Preserve reported package counts as context, never as plan quantities.
-function packageHistory(steps: Step[], questions: string[], unit: string) {
-  const counts = questions.flatMap((stage) => {
-    const turn = steps.find((s) => s.stage === stage && s.status === 'REPLIED');
-    const match = clean(turn?.evidence || '').match(
-      /^(?:(?:faltan?|quedan?|necesitamos|hay|son|tengo) )?(\d{1,6}) (cajas?|sacos?|paquetes?|pallets?)$/,
-    );
-    if (!match || sameUnit(match[2], unit)) return [];
-    return [match[1] + ' ' + match[2]];
-  });
-  return counts.length ? 'Reportes en envases · ' + counts.join(' → ') + '. Falta confirmar la equivalencia.' : '';
+function stockResult(c: Context, raw: string) {
+  const count = countOf(raw, c.unit);
+  const quantity = describeQuantity(raw, c.unit);
+  if (count == null || count === c.available) return quantity;
+  const diff = Math.abs(count - c.available);
+  return (
+    quantity +
+    ' (' +
+    diff.toLocaleString('es-CL', { maximumFractionDigits: 6 }) +
+    ' ' +
+    unitLabel(diff, c.unit) +
+    (count < c.available ? ' menos' : ' más') +
+    ' que el registro)'
+  );
 }
 
 export function draftForReview(c: Context) {
-  const stock = last(c.steps, [...stockQuestions]);
-  const field = last(c.steps, [...fieldQuestions]);
-  const original = findBrief(c);
-  const quantity = (step?: Step) => {
-    const value = countOf(step?.evidence || '', c.unit);
-    return value == null ? 'pendiente de confirmar' : value + ' ' + unitLabel(value, c.unit);
-  };
+  const stock = last(c.steps, stockQuestions);
+  const field = last(c.steps, fieldQuestions);
   return [
-    'Borrador interno · ' + c.material,
-    original,
-    stock ? 'Nuevo conteo · ' + quantity(stock) : '',
-    stock && countOf(stock.evidence || '', c.unit) == null ? packageHistory(c.steps, stockQuestions, c.unit) : '',
-    field ? 'Faltante neto informado · ' + quantity(field) : '',
-    field && countOf(field.evidence || '', c.unit) == null ? packageHistory(c.steps, fieldQuestions, c.unit) : '',
-    'Conciliar el saldo con bodega y validar el faltante neto antes de cotizar. Confirmar fecha, precio y autorización antes de comprometer la entrega.',
+    'Borrador interno para jefatura · ' + c.material,
+    'Primera ronda · ' + findBrief(c),
+    stock ? 'Nuevo conteo · ' + stockResult(c, stock.evidence || '') : '',
+    field ? 'Faltante neto informado · ' + describeQuantity(field.evidence || '', c.unit) : '',
+    'Jefatura revisará las diferencias. Sin cambios de inventario ni pedidos.',
   ]
     .filter(Boolean)
     .join('\n');
@@ -219,12 +210,11 @@ function findBrief(c: Context) {
 
 export function nextChiefStep(c: Context, now: Date): Output | undefined {
   const find = (stage: string) => c.steps.find((s) => s.stage === stage);
-  const amount = (n: number) => n + ' ' + unitLabel(n, c.unit);
   const instructions: Record<Choice, string> = {
     STOCK: 'Pediré a ' + c.keeper + ' que vuelva a contar las existencias.',
     FIELD: 'Consultaré a ' + c.field + ' cuánto falta después de descontar el stock.',
     BOTH: 'Consultaré a ' + c.keeper + ' y a ' + c.field + ' y te informaré los resultados.',
-    DRAFT: 'Preparé un borrador y dejé la revisión a cargo de Adquisiciones. No se emitió un pedido.',
+    DRAFT: 'Preparé un borrador para tu revisión como jefe de obra. No se emitió un pedido.',
     PAUSE: 'Dejé esta gestión en pausa. No habrá más consultas automáticas en este caso.',
     MANUAL: 'La decisión queda pendiente de revisión humana. No se emitió un pedido.',
   };
@@ -297,52 +287,25 @@ export function nextChiefStep(c: Context, now: Date): Output | undefined {
       } else waiting = true;
       continue;
     }
-    const count = countOf(step.evidence, c.unit);
+    const quantity = readQuantity(step.evidence, c.unit);
     const next = questions[questions.indexOf(step.stage) + 1];
-    const packages = count == null ? packageHistory(c.steps, questions, c.unit) : '';
-    if (count == null && next) {
-      const unit = unitLabel(2, c.unit);
-      const target = stock ? 'disponibles en bodega' : 'que faltan después de descontar las existencias';
-      if (packages) {
-        const context =
-          questions.indexOf(step.stage) === 0
-            ? 'El plan está en ' + unit + '.'
-            : packages + ' Si no sabes el total, responde «no sé».';
-        return message(
-          role,
-          next,
-          context +
-            ' ¿Cuál es el total de ' +
-            unit +
-            ' de ' +
-            c.material +
-            ' ' +
-            target +
-            '? Indica el total, no la cantidad por envase.',
-        );
-      }
-      return message(role, next, prompt + ' Indica el total en ' + unit + '.');
-    }
+    if (!quantity && next) return message(role, next, prompt + ' Indica una sola cantidad y su unidad.');
     const thanks = questions[0] + '_ACK';
+    const kind = stock ? 'stock físico' : 'faltante neto';
     if (!find(thanks))
       return message(
         role,
         thanks,
-        '✅ Recibimos tu respuesta sobre ' + c.material + '. ¡Gracias por tu ayuda! 🙌',
+        '✅ Recibimos tu respuesta sobre ' +
+          c.material +
+          '. ' +
+          (quantity ? 'Registramos ' + quantity.label + ' de ' + kind + '.' : 'La cifra quedó pendiente de revisión.') +
+          ' ¡Gracias por tu ayuda! 🙌',
         false,
       );
     if (!sent.includes(find(thanks)?.status || '')) waiting = true;
-    const delta =
-      stock && count != null && count !== c.available
-        ? ' (' + amount(Math.abs(count - c.available)) + (count < c.available ? ' menos' : ' más') + ' que el registro)'
-        : '';
-    results.push(
-      name +
-        (stock ? ' · stock físico ' : ' · faltante neto ') +
-        (count == null ? 'sin confirmar' : amount(count) + delta) +
-        '.' +
-        (packages ? ' ' + packages : ''),
-    );
+    const result = stock ? stockResult(c, step.evidence) : describeQuantity(step.evidence, c.unit);
+    results.push(name + ' · ' + kind + ' ' + result + '.');
   }
   if (waiting) return;
   if (!find('CHIEF_RESULT'))

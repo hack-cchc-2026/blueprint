@@ -79,9 +79,10 @@ function fixtureOptions(env, now = new Date()) {
   for (const p of projects) check((p.required ?? required) > (p.stock ?? stock), 'Revisa el saldo de cada obra.');
   const secret = z.string().min(16).refine(s => Buffer.byteLength(s) <= 72);
   const password = secret.parse(env.SUPPLY_ADMIN_PASSWORD);
-  const passwords = Object.fromEntries(webRoles.map(role => [role,
+  const roles = env.HOSTED_PILOT === 'true' ? webRoles.filter(role => role !== 'PROCUREMENT') : webRoles;
+  const passwords = Object.fromEntries(roles.map(role => [role,
     secret.parse(env['SUPPLY_' + role + '_PASSWORD'] ?? randomBytes(32).toString('hex'))]));
-  check(new Set([password,...Object.values(passwords)]).size === 1 + webRoles.length,
+  check(new Set([password,...Object.values(passwords)]).size === 1 + roles.length,
     'Cada cuenta necesita su propia clave.');
   return {
     databaseName, people, workingHours, required, stock, shortage: required - stock,
@@ -161,7 +162,7 @@ async function prepareSite(tx, cfg, tenant, admin, site) {
   const assignees = {};
   const labels = { PROCUREMENT:'Adquisiciones', HSE_OFFICER:'Prevención', AUDITOR_ITO:'Auditoría',
     FIELD_WORKER:'Terreno', WAREHOUSE_KEEPER:'Bodega', SITE_CHIEF:'Jefatura' };
-  for (const role of webRoles) {
+  for (const role of Object.keys(cfg.passwords)) {
     const person = selected && people[role];
     const email = role.toLowerCase() + (selected ? '' : '-' + project.id) + '@piloto.example.test';
     const user = await member(role, person?.name || labels[role], email, person?.phone || null,

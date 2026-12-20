@@ -1,0 +1,208 @@
+.industrial .dx-demo {
+  border: 1px solid var(--dx-line);
+  background: white;
+  border-radius: 9px;
+  --inset: clamp(14px, 2vw, 24px);
+  overflow-wrap: anywhere;
+}
+.dx-demo-access,
+.dx-demo-heading,
+.dx-demo-footer,
+.dx-demo-actions,
+.dx-demo-person,
+.dx-demo :is(h2, button),
+.dx-demo-call b,
+.dx-demo-channel p {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+.dx-demo-access {
+  align-items: flex-start;
+  padding: var(--inset);
+  gap: 16px;
+  flex-wrap: wrap;
+}
+.dx-demo-access label {
+  display: grid;
+  gap: 5px;
+  margin: 18px 0 12px;
+  font-weight: 600;
+}
+.dx-demo-access input {
+  max-width: 400px;
+  min-height: 44px;
+  border: 1px solid #94acbb;
+  padding: 8px;
+}
+.dx-demo-access p,
+.dx-demo-heading p,
+.dx-demo aside p,
+.dx-demo small,
+.dx-demo-person span,
+.dx-demo-footer,
+.dx-demo-stock span {
+  color: var(--dx-muted);
+  font-size: 13px;
+  margin-top: 4px;
+}
+.dx-demo-heading,
+.dx-demo-footer,
+.dx-demo-person {
+  justify-content: space-between;
+  flex-wrap: wrap;
+}
+.dx-demo-heading,
+.dx-demo-footer,
+.dx-demo-log {
+  padding: 14px var(--inset);
+}
+.dx-demo-heading {
+  border-bottom: 1px solid var(--dx-line);
+}
+.dx-demo-actions {
+  flex-wrap: wrap;
+}
+.dx-demo-actions span {
+  padding: 5px 9px;
+  background: var(--dx-soft);
+  border-radius: 5px;
+  font-weight: 650;
+  font-size: 13px;
+}
+.dx-demo-layout {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(305px, 32%);
+}
+.dx-demo-layout > * {
+  padding: var(--inset);
+  min-width: 0;
+}
+.dx-demo aside {
+  border-left: 1px solid var(--dx-line);
+}
+.dx-demo aside > p {
+  margin: 13px 0;
+}
+.dx-demo-person {
+  border-bottom: 1px solid var(--dx-line);
+  padding: 11px 0;
+  font-size: 13px;
+}
+.dx-demo-call,
+.dx-demo-draft,
+.dx-demo-channel {
+  padding: 14px;
+  background: var(--dx-soft);
+  border-radius: 6px;
+  margin-bottom: 16px;
+}
+.dx-demo-channel img {
+  display: block;
+  margin: 12px auto;
+  max-width: 100%;
+  height: auto;
+}
+.dx-demo-channel button {
+  margin-top: 14px;
+  width: 100%;
+}
+.dx-demo-stock {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 12px;
+  margin-bottom: 22px;
+  padding-bottom: 16px;
+  border-bottom: 1px solid var(--dx-line);
+}
+.dx-demo-stock strong {
+  display: block;
+  font: 600 23px/1.3 var(--dx-display);
+}
+.dx-demo-stock small {
+  color: var(--dx-rust);
+  font-weight: 600;
+}
+.dx-demo .dx-supply-steps {
+  margin-top: 16px;
+}
+.dx-demo .dx-supply-steps li p {
+  margin: 2px 0;
+  white-space: pre-wrap;
+}
+.dx-demo details summary {
+  font-weight: 650;
+}
+.dx-demo-draft {
+  margin: 20px 0 0;
+  border-left: 3px solid var(--dx-accent);
+}
+.dx-demo-draft p {
+  white-space: pre-line;
+  line-height: 1.55;
+  margin-top: 12px;
+}
+.dx-demo-log,
+.dx-demo-footer {
+  border-top: 1px solid var(--dx-line);
+}
+.dx-demo-log div {
+  display: grid;
+  grid-template-columns: minmax(110px, 1fr) 2fr 1fr;
+  gap: 10px;
+  padding: 9px 0;
+  font-size: 13px;
+  border-bottom: 1px solid var(--dx-line);
+}
+.dx-demo-log div time {
+  color: var(--dx-muted);
+}
+.dx-demo > [role='alert'] {
+  padding: 12px var(--inset);
+  background: #fff4e8;
+}
+@media (max-width: 1100px) {
+  .dx-demo-stock {
+    grid-template-columns: 1fr 1fr;
+  }
+}
+@media (max-width: 850px) {
+  .dx-demo-layout {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .dx-demo aside {
+    border: 0;
+    border-top: 1px solid var(--dx-line);
+  }
+  .dx-demo aside:has(.dx-demo-channel) {
+    grid-row: 1;
+    border-bottom: 1px solid var(--dx-line);
+  }
+  .dx-demo-log div {
+    grid-template-columns: 1.4fr 1fr;
+  }
+  .dx-demo-log div time {
+    grid-column: 1/-1;
+  }
+  .dx-demo-actions button {
+    font-size: 13px;
+  }
+}
+@media print {
+  body:has(.dx-demo) #root :not(:has(.dx-demo), .dx-demo, .dx-demo *) {
+    display: none !important;
+  }
+  .dx-demo button,
+  .dx-demo-channel {
+    display: none !important;
+  }
+  .dx-demo-layout {
+    display: block;
+  }
+  .dx-demo aside {
+    border: 0;
+  }
+  .dx-demo :is(li, .dx-demo-call, .dx-demo-stock, .dx-demo-draft) {
+    break-inside: avoid;
+  }
+}

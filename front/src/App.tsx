@@ -1,3 +1,4 @@
+import { setDemoOperator } from './lib/live-demo';
 import { Brand, Navigation, type NavItemConfig } from './industrial/Navigation';
 import './industrial/industrial.css';
 import { QuickFind } from './industrial/QuickFind';
@@ -236,6 +237,7 @@ export function App() {
 
   const clearWorkspace = useCallback(() => {
     ++workspaceVersion.current;
+    setDemoOperator('');
     clearTokens();
     setUser(null);
     setLiveToast(null);

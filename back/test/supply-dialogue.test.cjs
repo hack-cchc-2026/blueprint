@@ -152,3 +152,14 @@ test('only acknowledge timed-out clarifications when someone actually answered',
   await run();
   assert.equal(sent.length, 1);
 });
+
+test('package reports are understood on the first question without confirming the planned balance', () => {
+  for (const role of [field, store]) {
+    for (const text of ['2 cajas', '1 caja', '3 cajas', '4 rollos']) {
+      assert.ok(related(role, text));
+      const decision = decide(role, text);
+      assert.equal(decision.kind, 'review');
+      assert.ok(!decision.unresolved && decision.detail.includes(text));
+    }
+  }
+});
