@@ -1,6 +1,13 @@
 import { useEffect, useState } from 'react';
 import {
   Building2,
+  CheckCheck,
+  MessageCircle,
+  MessagesSquare,
+  Sparkles,
+  Terminal,
+  AudioLines,
+  Truck,
   CheckCircle2,
   KeyRound,
   MessageSquare,
@@ -19,6 +26,7 @@ import {
   demoRequest,
   setDemoOperator,
   type DemoStatus,
+  type DemoStep,
   type DemoAction,
   type DemoReply,
 } from '../lib/live-demo';
@@ -83,13 +91,151 @@ function label(stage: string): string {
 function participant(role: string) {
   if (role.startsWith('FIELD_')) return 'field';
   if (role.startsWith('WAREHOUSE_')) return 'store';
-  if (role.startsWith('CHIEF_')) return 'chief';
+  if (role.startsWith('CHIEF_') || role === 'REPORT_REVIEW') return 'chief';
   return 'supplier';
 }
-const icons = { field: HardHat, store: Warehouse, chief: ClipboardCheck, supplier: PhoneCall };
+const icons = { field: HardHat, store: Warehouse, chief: ClipboardCheck, supplier: Truck };
 const secondary =
   'inline-flex items-center justify-center gap-2 border border-[var(--dx-line)] rounded-md px-3 min-h-10 font-semibold bg-white hover:bg-[var(--dx-soft)]';
 const primary = 'dx-submit inline-flex items-center justify-center gap-2 px-4 min-h-10';
+
+type DemoFeed = { steps: DemoStep[]; replies: DemoReply[]; people: DemoStatus['people'] };
+
+// Some stages expose only their purpose. Never present a summary as a transcript.
+const messageSummaries: Record<string, string> = {
+  FIELD_WORKER: '¿Cuánto falta en terreno?',
+  WAREHOUSE_KEEPER: '¿Cuánto material hay disponible físicamente?',
+  FIELD_WORKER_UNRESOLVED: 'Faltante sin confirmar',
+  WAREHOUSE_KEEPER_UNRESOLVED: 'Stock sin confirmar',
+  FIELD_WORKER_ACK: 'Confirmación del reporte de terreno',
+  WAREHOUSE_KEEPER_ACK: 'Confirmación del reporte de bodega',
+};
+
+function WhatsAppChat({ steps, replies, people, closed }: DemoFeed & { closed: boolean }) {
+  // The report can be a step ahead of the status snapshot. Keep those replies visible too.
+  const messages: { stage: string; step?: DemoStep; reply?: DemoReply }[] = steps
+    .filter((s) => s.channel === 'WHATSAPP')
+    .map((step) => ({ stage: step.stage, step }));
+  for (const reply of replies) {
+    if (participant(reply.role) === 'supplier') continue;
+    const message = messages.find((m) => m.stage === reply.role);
+    if (message) message.reply = reply;
+    else messages.push({ stage: reply.role, reply });
+  }
+
+  return (
+    <section className="dx-demo-chat" aria-label="Respuestas del equipo">
+      <header>
+        <MessageCircle size={23} />
+        <h2>WhatsApp</h2>
+        <span>Vista simulada</span>
+      </header>
+      {!messages.length && (
+        <p className="dx-demo-empty">
+          <MessagesSquare size={30} />
+          {closed ? 'El ensayo terminó sin respuestas.' : 'Las respuestas aparecerán aquí cuando el equipo conteste.'}
+        </p>
+      )}
+      <ol>
+        {messages.map(({ stage, step, reply }) => {
+          const who = participant(stage);
+          const name = people[who].split(' · ')[0];
+          const decision = stage.startsWith('CHIEF_RESULT') ? 'CHIEF_NEXT' : 'CHIEF_PLAN';
+          const isFinalReply = !replies.some(
+            (other) =>
+              other.role === stage + '_CLARIFY' ||
+              other.role === stage + '_2' ||
+              (stage === 'CHIEF_DECISION' && other.role === 'CHIEF_CLARIFY'),
+          );
+          const choice = who === 'chief' && isFinalReply ? steps.find((s) => s.stage === decision)?.status : undefined;
+          return (
+            <li key={stage}>
+              {step && (
+                <div className="dx-demo-bubble dx-demo-out">
+                  <b>
+                    {step.detail ? 'Dextraba' : 'Resumen'} para {name}
+                  </b>
+                  <p>
+                    {step.detail
+                      ? step.detail
+                          .split(/(\*[^*\n]+\*)/)
+                          .map((part, i) => (i % 2 ? <strong key={i}>{part.slice(1, -1)}</strong> : part))
+                      : (messageSummaries[stage] ?? label(stage))}
+                  </p>
+                  <small>
+                    <time dateTime={step.at}>{time(step.at)}</time> · {label(step.status)}
+                    {['DELIVERED', 'REPLIED'].includes(step.status) && <CheckCheck size={15} />}
+                  </small>
+                </div>
+              )}
+              {reply && (
+                <div className="dx-demo-bubble">
+                  <b>{name}</b> <span>· {label(stage)}</span>
+                  <p>{reply.text}</p>
+                  {reply.quantity && (
+                    <small>
+                      Registrado · {reply.quantity.label}
+                      {reply.quantity.comparable ? '' : ' · Equivalencia pendiente'}
+                    </small>
+                  )}
+                  {choice && <small>{label(choice)}</small>}
+                </div>
+              )}
+            </li>
+          );
+        })}
+      </ol>
+    </section>
+  );
+}
+
+function AgentMap({ steps, replies, people, calls }: DemoFeed & { calls: DemoStatus['calls'] }) {
+  const roles = ['field', 'store', 'chief', 'supplier'] as const;
+  const answered = new Set(replies.map((r) => participant(r.role)));
+  if (calls.some((call) => call.reply)) answered.add('supplier');
+  return (
+    <section className="dx-demo-map">
+      <div className="dx-demo-map-heading">
+        <h2>Participantes</h2>
+        <span>
+          {answered.size}/{roles.length} respondieron
+        </span>
+      </div>
+      <div className="dx-demo-agent">
+        <Sparkles size={17} /> Agente Dextraba
+      </div>
+      <svg className="dx-demo-links" viewBox="0 0 100 26" preserveAspectRatio="none" aria-hidden="true">
+        <path d="M50 0 C50 14 24 8 24 26 M50 0 C50 14 76 8 76 26" />
+      </svg>
+      <ul>
+        {roles.map((role) => {
+          const voice = role === 'supplier';
+          const Icon = icons[role];
+          const last = steps.findLast(
+            (s) => s.channel === (voice ? 'CALL' : 'WHATSAPP') && participant(s.stage) === role,
+          );
+          const status = voice ? (calls[0]?.status ?? last?.status) : last?.status;
+          return (
+            <li key={role} className="dx-demo-person">
+              <b>
+                <Icon size={16} /> {people[role]}
+              </b>
+              <span>
+                {voice ? <PhoneCall size={13} /> : <MessageCircle size={14} />}
+                {voice ? 'Twilio' : 'WhatsApp'}
+                {answered.has(role) ? (
+                  <CheckCircle2 size={15} aria-label="Respondió" />
+                ) : (
+                  status && ' · ' + label(status)
+                )}
+              </span>
+            </li>
+          );
+        })}
+      </ul>
+    </section>
+  );
+}
 
 export function LiveDemo() {
   const [key, setKey] = useState(demoOperator);
@@ -253,6 +399,7 @@ export function LiveDemo() {
   const { data: d, replies, updated } = snapshot;
   const { work, people } = d;
   const steps = d.cases[0]?.steps ?? [];
+  const voiceReplies = replies.filter((r) => participant(r.role) === 'supplier');
   const active = !d.closed && !d.finished;
   const draft = steps.find((s) => s.stage === 'CHIEF_REVIEW') ?? steps.find((s) => s.stage === 'CHIEF_DRAFT');
   const last = (role: string) => replies.findLast((r) => r.role.startsWith(role) && r.quantity)?.quantity;
@@ -298,7 +445,9 @@ export function LiveDemo() {
           </p>
         </div>
         <div className="dx-demo-actions">
-          <span role="status">{phase}</span>
+          <span role="status" data-live={active && d.enabled}>
+            {phase}
+          </span>
           {!archive && d.canReset && (
             <button type="button" className={primary} disabled={pending || !!error} onClick={() => setAction('reset')}>
               <RotateCcw size={16} />
@@ -373,46 +522,7 @@ export function LiveDemo() {
               {label(decision.status)}. Seguimiento finalizado.
             </p>
           )}
-          <h2>Respuestas del equipo</h2>
-          {!replies.length && (
-            <p>
-              {d.closed
-                ? 'El ensayo terminó sin respuestas.'
-                : 'Las respuestas aparecerán aquí cuando el equipo conteste.'}
-            </p>
-          )}
-          <ol className="dx-supply-steps">
-            {replies.map((r) => {
-              const who = participant(r.role);
-              const Icon = icons[who];
-              const name = people[who].split(' · ')[0];
-              const decision = r.role.startsWith('CHIEF_RESULT') ? 'CHIEF_NEXT' : 'CHIEF_PLAN';
-              const isFinalReply = !replies.some(
-                (other) =>
-                  other.role === r.role + '_CLARIFY' ||
-                  other.role === r.role + '_2' ||
-                  (r.role === 'CHIEF_DECISION' && other.role === 'CHIEF_CLARIFY'),
-              );
-              const choice =
-                who === 'chief' && isFinalReply ? steps.find((s) => s.stage === decision)?.status : undefined;
-              return (
-                <li key={r.role}>
-                  <Icon />
-                  <div>
-                    <b>{name}</b> · {label(r.role)}
-                  </div>
-                  <p>«{r.text}»</p>
-                  {r.quantity && (
-                    <small>
-                      Registrado · {r.quantity.label}
-                      {r.quantity.comparable ? '' : ' · Equivalencia pendiente'}
-                    </small>
-                  )}
-                  {choice && <small>{label(choice)}</small>}
-                </li>
-              );
-            })}
-          </ol>
+          <WhatsAppChat steps={steps} replies={replies} people={people} closed={d.closed} />
           {draft && (
             <details open className="dx-demo-draft">
               <summary>Borrador de jefatura</summary>
@@ -421,6 +531,7 @@ export function LiveDemo() {
           )}
         </div>
         <aside>
+          <AgentMap steps={steps} replies={replies} people={people} calls={d.calls} />
           {!archive && d.closed && d.connected && (
             <p className="dx-demo-channel">
               <CheckCircle2 size={16} /> WhatsApp siguió vinculado al cerrar el ensayo.
@@ -469,45 +580,55 @@ export function LiveDemo() {
               )}
             </div>
           )}
-          <h2>Participantes</h2>
-          {(['field', 'store', 'chief', 'supplier'] as const).map((k) => (
-            <div key={k} className="dx-demo-person">
-              <b>{people[k]}</b>
-              <span>{k === 'supplier' ? 'Twilio' : 'WhatsApp'}</span>
-            </div>
-          ))}
-          <p>
-            El agente consulta disponibilidad y plazos. El ensayo termina al registrar la decisión de jefatura, sin
-            nuevas consultas, pedidos ni cambios de stock.
-          </p>
-          {d.calls.map((c) => (
-            <div key={c.at} className="dx-demo-call">
-              <b>
-                <PhoneCall size={16} /> {label(c.status)} · {time(c.at)}
-              </b>
-              <p>{c.summary || (c.reply ? 'Respuesta registrada' : 'Sin respuesta registrada')}</p>
-              <small>Twilio · {d.model}</small>
-            </div>
-          ))}
           {d.enabled && !d.finished && (
             <button type="button" className={secondary} disabled={pending} onClick={() => setAction('pause')}>
               {actions.pause}
             </button>
           )}
+          {(d.calls.length > 0 || voiceReplies.length > 0) && (
+            <section className="dx-demo-call">
+              <h2>
+                <PhoneCall size={18} /> {people.supplier}
+              </h2>
+              <small>Twilio · {d.model}</small>
+              {d.calls.map((c) => (
+                <div key={c.at}>
+                  <b>
+                    {c.status === 'in-progress' && <AudioLines size={19} />}
+                    {label(c.status)} · {time(c.at)}
+                  </b>
+                  <p>{c.summary || (c.reply ? 'Respuesta registrada' : 'Sin respuesta registrada')}</p>
+                </div>
+              ))}
+              {voiceReplies.map((r) => (
+                <blockquote key={r.role}>
+                  <b>{label(r.role)}</b>
+                  <p>{r.text}</p>
+                </blockquote>
+              ))}
+            </section>
+          )}
+          <details className="dx-demo-log" open>
+            <summary>
+              <Terminal size={17} /> Historial de actividad ({steps.length})
+            </summary>
+            {!steps.length && <p>Sin actividad registrada.</p>}
+            {steps.map((s, i) => (
+              <div key={i}>
+                <time dateTime={s.at}>
+                  {date(s.at)} · {time(s.at)}
+                </time>
+                <span>{label(s.stage)}</span>
+                <b>{label(s.status)}</b>
+              </div>
+            ))}
+          </details>
+          <p>
+            El agente consulta disponibilidad y plazos. El ensayo termina al registrar la decisión de jefatura, sin
+            nuevas consultas, pedidos ni cambios de stock.
+          </p>
         </aside>
       </div>
-      <details className="dx-demo-log">
-        <summary>Historial de actividad ({steps.length})</summary>
-        {steps.map((s, i) => (
-          <div key={i}>
-            <time>
-              {date(s.at)} · {time(s.at)}
-            </time>
-            <span>{label(s.stage)}</span>
-            <b>{label(s.status)}</b>
-          </div>
-        ))}
-      </details>
       <div className="dx-demo-footer">
         <span>
           {d.closed ? 'Seguimiento finalizado' : 'Cierre previsto el ' + date(d.expires) + ' a las ' + time(d.expires)}{' '}

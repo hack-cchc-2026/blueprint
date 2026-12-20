@@ -27,8 +27,18 @@ export default async function liveDemo(page, origin) {
     { role: 'SUPPLIER_CALL', text: 'Tengo disponibilidad en tres días.' },
     { role: 'CHIEF_DECISION', text: '3' },
   ];
-  const steps = record.map((s) => ({ stage: s.role, evidence: true, status: 'REPLIED', at }));
-  steps.push({ stage: 'CHIEF_PLAN', status: 'BOTH', at }, { stage: 'CHIEF_PLAN_ACK', status: 'SENT', at });
+  const steps = record.map((s) => ({
+    stage: s.role,
+    channel: s.role === 'SUPPLIER_CALL' ? 'CALL' : 'WHATSAPP',
+    ...(s.role === 'CHIEF_DECISION' && { detail: '¿Qué quieres revisar?' }),
+    evidence: true,
+    status: 'REPLIED',
+    at,
+  }));
+  steps.push(
+    { stage: 'CHIEF_PLAN', channel: 'INTERNAL', status: 'BOTH', at },
+    { stage: 'CHIEF_PLAN_ACK', channel: 'WHATSAPP', status: 'SENT', at },
+  );
   let previous;
   const state = {
     runId: 'one',
@@ -71,20 +81,23 @@ export default async function liveDemo(page, origin) {
         });
         return route.fulfill({ status: 204 });
       }
+      assert.equal(path, 'start');
       Object.assign(state, {
-        enabled: false,
-        closed: true,
-        canReset: true,
+        enabled: true,
         created: at,
-        finished: true,
-        connected: true,
-        cases: [{ stage: 'REVIEW', owner: 'Jefatura', steps }],
-        calls: [{ status: 'completed', at, summary: 'Disponibilidad en tres días, entre las 09:00 y las 12:00.' }],
+        cases: [
+          {
+            stage: 'CONTACT_SUPPLIER',
+            owner: 'Jefatura',
+            steps: [...steps.slice(0, 3), { ...steps[3], status: 'PENDING', evidence: false }],
+          },
+        ],
+        calls: [{ status: 'in-progress', at }],
       });
-
       return route.fulfill({ status: 204 });
     }
-    return route.fulfill({ json: path === 'previous' ? previous : path === 'report' ? record : state });
+    const replies = state.enabled ? record.slice(0, 3) : record;
+    return route.fulfill({ json: path === 'previous' ? previous : path === 'report' ? replies : state });
   });
   await page.goto(origin + '/automatizaciones?demo=obra#operador=' + key);
   await page.getByRole('button', { name: 'Entrar a mi constructora' }).click();
@@ -98,7 +111,37 @@ export default async function liveDemo(page, origin) {
   assert.deepEqual(posts, []);
   await button(start).click();
   await page.getByRole('dialog').getByRole('button', { name: start }).click();
-  await page.getByText('2 cajas', { exact: true }).waitFor();
+  await page.locator('.dx-demo-stock').getByText('2 cajas', { exact: true }).waitFor();
+  const chat = page.getByRole('region', { name: 'Respuestas del equipo' });
+  await chat.getByText('2 cajas', { exact: true }).waitFor();
+  await chat.getByText('Resumen para Tomás').waitFor();
+  await chat.getByText('¿Cuánto falta en terreno?').waitFor();
+  await page.getByText('2/4 respondieron').waitFor();
+  await page
+    .locator('.dx-demo-call')
+    .getByText(/En curso/)
+    .waitFor();
+  if (process.env.QA_DEMO_SCREENSHOTS)
+    await page.screenshot({ path: process.env.QA_DEMO_SCREENSHOTS + '-active.png', fullPage: true });
+  const pause = 'Finalizar seguimiento';
+  await button(pause).click();
+  await button('Cancelar').click();
+  assert.deepEqual(posts, ['start']);
+  // The next poll shows the automatic close after the chief's decision.
+  Object.assign(state, {
+    enabled: false,
+    closed: true,
+    canReset: true,
+    created: at,
+    finished: true,
+    connected: true,
+    cases: [{ stage: 'REVIEW', owner: 'Jefatura', steps }],
+    calls: [{ status: 'completed', at, summary: 'Disponibilidad en tres días, entre las 09:00 y las 12:00.' }],
+  });
+  await chat.getByText('¿Qué quieres revisar?').waitFor();
+  assert.equal(await chat.getByText(record[3].text).count(), 0);
+  await page.locator('.dx-demo-call').getByText(record[3].text).waitFor();
+  await page.getByText('4/4 respondieron').waitFor();
   await page.getByText('3 unidades menos', { exact: true }).waitFor();
   await page.getByText(/Revisar ambos. Seguimiento finalizado/).waitFor();
   assert.equal(await button('Finalizar seguimiento').count(), 0);
@@ -133,7 +176,8 @@ export default async function liveDemo(page, origin) {
   if (process.env.QA_DEMO_SCREENSHOTS)
     await page.screenshot({ path: process.env.QA_DEMO_SCREENSHOTS + '-reset.png', fullPage: true });
   await button('Ver ensayo anterior').click();
-  await page.getByText('2 cajas', { exact: true }).waitFor();
+  await chat.getByText('2 cajas', { exact: true }).waitFor();
+  await page.locator('.dx-demo-stock').getByText('2 cajas', { exact: true }).waitFor();
   assert.equal(await button(reset).count(), 0);
   await button('Volver al ensayo actual').click();
   await button('Activar seguimiento').waitFor();
