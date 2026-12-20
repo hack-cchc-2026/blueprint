@@ -746,7 +746,7 @@ export class SupplyMonitor {
     return reserved[0];
   }
 
-  private async verifyRecipient(c: Case, role: Role) {
+  private async verifyRecipient(c: Case, role: Role, voiceOnly = false) {
     const live = await this.db.automationRule.findFirstOrThrow({
       where: { id: c.ruleId, ...scopeOf(c), continuous: true, enabled: true },
     });
@@ -778,7 +778,7 @@ export class SupplyMonitor {
       armed.caller !== (c.rule.armedModes as Modes).caller
     )
       throw new ConflictException('La autorización de la regla cambió.');
-    if (armed.CALL === 'real' && armed.sender) {
+    if (armed.CALL === 'real' && armed.sender && !voiceOnly) {
       const state = await this.wa.getStatus(actor);
       if (
         !state.readyToSend ||
@@ -1020,7 +1020,36 @@ export class SupplyMonitor {
     return { status: 'AVAILABILITY_REQUEST' };
   }
 
-  private async beginCall(c: Case, ctx: AuthUserContext, now: Date, key?: string) {
+  // Explicit operator action only. Keep both provider records and reuse the same
+  // mission, recipient, original objective and audit trail. Never retry automatically.
+  async retryBusy(ctx: AuthUserContext, key: string) {
+    const now = new Date();
+    if (!pilot() || process.env.HOSTED_PILOT !== 'true' || ctx.tenantRole !== 'TENANT_ADMIN' ||
+        !inPilotScope(process.env.SUPPLY_PROJECT_ID,process.env.SUPPLY_RULE_ID)) throw new ForbiddenException();
+    const c = await this.db.supplyCase.findFirstOrThrow({where:{
+      tenantId:ctx.tenantId,projectId:process.env.SUPPLY_PROJECT_ID,ruleId:process.env.SUPPLY_RULE_ID,
+      stage:'REVIEW',missionId:{not:null},rule:{enabled:true,armedByUserId:ctx.userId},
+      constraintIds:{equals:[process.env.SUPPLY_CONSTRAINT_ID!]},
+    },include});
+    const previous = stepOf(c,'SUPPLIER_CALL');
+    if (previous?.status !== 'NO_ANSWER' || !previous.providerJobId || !c.missionId || c.proposal ||
+        c.steps.filter(s=>s.channel==='CALL').length !== 1 || !evaluateWorkingHoursWindow(now,hours(c)).withinWindow ||
+        !['FIELD_WORKER','WAREHOUSE_KEEPER'].every(role=>stepOf(c,role)?.status==='REPLIED') ||
+        c.steps.some(s=>['UNKNOWN','FAILED','CORRECTION','SAFETY','OPT_OUT'].includes(s.status)))
+      throw new ConflictException('No hay un intento ocupado apto para repetir.');
+    await this.voice.assertTrial(ctx,key,people(c).SUPPLIER.phone,previous.providerJobId);
+    await this.verifyRecipient(c,'SUPPLIER',true);
+    const fresh = await this.db.$transaction(async tx=>{
+      await tx.agentMission.update({where:{id:c.missionId!,tenantId:c.tenantId,actorUserId:ctx.userId,
+        status:'ESCALATED',targetPhone:people(c).SUPPLIER.phone},data:{status:'TRIAL_READY',resolvedAt:null}});
+      return tx.supplyCase.update({where:{id:c.id,stage:'REVIEW',updatedAt:c.updatedAt},
+        data:{stage:'CONTACT_SUPPLIER',nextCheckAt:plus(now,30000),owner:'Proveedor',
+          detail:'Segundo intento de voz autorizado tras línea ocupada.'},include});
+    });
+    await this.beginCall(fresh,ctx,now,key,previous.providerJobId);
+  }
+
+  private async beginCall(c: Case, ctx: AuthUserContext, now: Date, key?: string, busyId?: string) {
     const to = people(c).SUPPLIER;
     const scope = scopeOf(c);
     const mode = (c.rule.armedModes as Modes).CALL;
@@ -1089,11 +1118,11 @@ export class SupplyMonitor {
       throw new ConflictException('Cambió el alcance de la misión.');
     if (trial && !key) return;
     if (key && !trial) throw new ForbiddenException();
-    const actor = await this.verifyRecipient(c, 'SUPPLIER');
+    const actor = await this.verifyRecipient(c, 'SUPPLIER', !!busyId);
     if (actor.userId !== ctx.userId) throw new ForbiddenException();
     if (await this.db.supplyStep.count({ where: { caseId: c.id, status: { in: ['SAFETY', 'CORRECTION'] } } }))
       throw new ConflictException('Comprueba las respuestas corregidas antes de consultar al proveedor.');
-    const step = await this.claimSupplyStep(c, 'SUPPLIER_CALL', 'CALL', to.phone, objective, now);
+    const step = await this.claimSupplyStep(c, busyId ? 'SUPPLIER_CALL_RETRY' : 'SUPPLIER_CALL', 'CALL', to.phone, objective, now);
     if (!step) throw new ConflictException('La llamada ya fue reservada.');
     const requestId = randomUUID();
     const attempt = await this.db.missionAttempt.create({
@@ -1102,7 +1131,7 @@ export class SupplyMonitor {
         tenantId: c.tenantId,
         missionId: c.missionId!,
         channel: 'CALL',
-        stepIndex: 0,
+        stepIndex: busyId ? 1 : 0,
         recipient: to.phone,
         outboundPayload: objective,
         status: 'PENDING',
@@ -1113,7 +1142,7 @@ export class SupplyMonitor {
       const call = await this.voice.createOutboundCall(
         ctx,
         { requestId, to: to.phone, projectId: c.projectId, objective, transportMode: mode },
-        { forceSim: mode === 'sim', trialKey: key, supplyStepId: step.id },
+        { forceSim: mode === 'sim', trialKey: key, supplyStepId: step.id, ...(busyId && {busyId}) },
       );
       await this.db.$transaction([
         this.db.supplyStep.update({ where: { id: step.id }, data: { providerJobId: call.id, status: 'PENDING' } }),
@@ -1416,7 +1445,7 @@ export class SupplyMonitor {
       return this.checkStock(c, ctx, [...new Set(codes)], now);
     }
     if (c.stage === 'CONTACT_SUPPLIER') {
-      const call = stepOf(c, 'SUPPLIER_CALL');
+      const call = stepOf(c, 'SUPPLIER_CALL_RETRY') ?? stepOf(c, 'SUPPLIER_CALL');
       if (!call) return this.beginCall(c, ctx, now, key);
       return this.reconcileCall(c, ctx, call, now);
     }

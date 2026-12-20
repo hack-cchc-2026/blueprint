@@ -228,7 +228,7 @@ export class VoiceService {
 
   // Read-only check before claiming a waiting mission. Only createOutboundCall
   // can consume the key, atomically with the provider request reservation.
-  async assertTrial(user: AuthUserContext, key: string, to: string): Promise<void> {
+  async assertTrial(user: AuthUserContext, key: string, to: string, busyId?: string): Promise<void> {
     assertPilotActive();
     if (!this.trialRequired || !this.trialAuthorized(user, key) ||
         !e164.test(to) || to !== process.env.VOICE_ALLOWED_DESTINATION?.trim() ||
@@ -239,7 +239,16 @@ export class VoiceService {
       throw new ConflictException('El modo de voz actual no permite llamadas reales.');
     }
     if (!this.isConfigured) throw new ServiceUnavailableException('Configuración de voz incompleta.');
-    if (await this.trialUsed(key)) throw new ConflictException('El ensayo ya tiene un intento. Consulta el historial.');
+    if (busyId) {
+      const prior = await this.history.find({id:busyId, tenantId:user.tenantId, requestedBy:user.userId,
+        projectId:process.env.SUPPLY_PROJECT_ID,transportMode:'real'});
+      const original = await this.prisma.auditLog.findUnique({where:{id:this.trialId(key)}});
+      if (!pilot() || process.env.HOSTED_PILOT !== 'true' || !prior?.trial || prior.status !== 'busy' ||
+          !prior.callSid || !prior.endedAt || prior.streamSid || prior.transcript.length || prior.to !== to ||
+          prior.direction !== 'outbound' || (original?.payloadJson as {attemptId?:string})?.attemptId !== busyId)
+        throw new ConflictException('Solo se admite un segundo intento tras una línea ocupada sin audio.');
+    }
+    if (await this.trialUsed(busyId ? key + '/busy/' + busyId : key)) throw new ConflictException('El ensayo ya tiene un intento. Consulta el historial.');
   }
 
   // One database claim per trial key, even across simultaneous requests or a restart.
@@ -507,7 +516,7 @@ export class VoiceService {
   }
 
   async createOutboundCall(user: AuthUserContext, body: unknown, opts?: {
-    forceSim?: boolean; trialKey?: string; supplyStepId?: string;
+    forceSim?: boolean; trialKey?: string; supplyStepId?: string; busyId?: string;
   }) {
     const transportMode = this.modes.forRequest(user.tenantId, body, opts?.forceSim);
     const parsed = createCallSchema.safeParse(body);
@@ -522,7 +531,7 @@ export class VoiceService {
       throw new BadRequestException('Ingresa un número de teléfono válido con código de país.');
     }
     if (transportMode === 'real' && pilot()) {
-      await this.assertTrial(user, opts?.trialKey ?? '', to);
+      await this.assertTrial(user, opts?.trialKey ?? '', to, opts?.busyId);
       await assertPilotReservation(this.prisma, user, {
         channel: 'CALL', destination: to, stepId: opts?.supplyStepId, projectId: parsed.data.projectId,
         requestId: parsed.data.requestId, objective: parsed.data.objective,
@@ -589,7 +598,7 @@ export class VoiceService {
     if (trial && this.isConfigured) {
       await this.prisma.$transaction(async tx => {
         assertPilotActive();
-        await this.claimTrial(tx, user, trialKey, contextId);
+        await this.claimTrial(tx, user, opts?.busyId ? trialKey + '/busy/' + opts.busyId : trialKey, contextId);
         await this.history.create(ctx, tx);
       });
     } else {

@@ -92,6 +92,11 @@ async function attach(app, stop) {
     }
     stop();
   }
+  async function retryBusy() {
+    const run = await read();
+    if (expired() || !run?.claimed || run.stopped || !run.enabled || !voiceReady) throw Error('Closed');
+    await monitor.retryBusy(run.ctx,key);
+  }
   async function tick() {
     const run = await read();
     if (expired() || run?.stopped) return pause(run);
@@ -138,7 +143,7 @@ async function attach(app, stop) {
   async function status() {
     const run = await read();
     const closed = expired() || !!run?.stopped;
-    const state = closed ? {connected:false,status:'OFFLINE',qr:null} : await device();
+    const state = closed || run?.claimed ? {connected:false,status:'OFFLINE',qr:null} : await device();
     const cases = run ? await monitor.list(run.ctx,run.plan.projectId) : [];
     const calls = run ? (await voice.getStatus(run.ctx,key)).recentCalls : [];
     return {...state,people,sender:env.SUPPLY_WHATSAPP_SENDER.slice(-4),expires,closed,voiceReady,model:voice.liveModel,warning,created:run?.created,
@@ -161,14 +166,14 @@ async function attach(app, stop) {
     if (!authorized(req.headers.authorization,env.PILOT_OPERATOR_KEY)) return res.sendStatus(401);
     try {
       if (req.method === 'GET' && req.path === '/status') return res.json(await status());
-      if (req.method !== 'POST' || !['/start','/pause'].includes(req.path)) return res.sendStatus(404);
-      const ok = await exclusive(req.path === '/start' ? start : async () => pause(await read()));
+      if (req.method !== 'POST' || !['/start','/pause','/retry-busy'].includes(req.path)) return res.sendStatus(404);
+      const ok = await exclusive(req.path === '/start' ? start : req.path === '/retry-busy' ? retryBusy : async () => pause(await read()));
       return res.sendStatus(ok ? 204 : 409);
     } catch (e) {
       console.error('Operación rechazada',req.path,e.name,e.code,e.stack?.split('\n').find(l=>l.includes('at ') && l.includes('/pilot/')));
       return res.sendStatus(409);
     }
   });
-  return active;
+  return active && !initial?.claimed;
 }
 module.exports = {attach,authorized,nextAction};

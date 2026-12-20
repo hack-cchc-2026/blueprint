@@ -49,10 +49,10 @@ function show(d){
  for(const [id,name] of Object.entries(d.people))el(id).textContent=name;
  const supplier=d.people.supplier.split(' · ')[0];
  el('error').textContent=notice||(d.warning?'Hay una operación pendiente de revisión.':'');
- el('title').textContent=d.closed?'Ensayo finalizado':d.enabled&&d.connected?'Seguimiento en curso':d.connected?'WhatsApp de '+supplier+' vinculado':'Vincula el WhatsApp de '+supplier;
- el('subtitle').hidden=d.closed||d.connected;
- el('wa').textContent=d.closed?'Sesión cerrada':d.connected?'WhatsApp verificado · ••'+d.sender:d.qr?'Escanea el QR':'Esperando conexión…';
- el('tip').textContent=d.closed?'Se detuvieron los nuevos envíos.':d.connected?'Las respuestas se asocian automáticamente a cada consulta. Nadie necesita escribir códigos.':'El código se renueva automáticamente. No lo compartas.';
+ el('title').textContent=d.closed?'Ensayo finalizado':d.enabled&&(d.connected||d.claimed)?'Seguimiento en curso':d.connected?'WhatsApp de '+supplier+' vinculado':'Vincula el WhatsApp de '+supplier;
+ el('subtitle').hidden=d.closed||d.connected||d.claimed;
+ el('wa').textContent=d.closed?'Sesión cerrada':d.claimed?'Consultas de WhatsApp finalizadas':d.connected?'WhatsApp verificado · ••'+d.sender:d.qr?'Escanea el QR':'Esperando conexión…';
+ el('tip').textContent=d.closed?'Se detuvieron los nuevos envíos.':d.claimed?'Las respuestas y el aviso a jefatura quedan registrados en el informe.':d.connected?'Las respuestas se asocian automáticamente a cada consulta. Nadie necesita escribir códigos.':'El código se renueva automáticamente. No lo compartas.';
  el('qr').hidden=!d.qr;
  if(d.qr){if(el('qr').src!==d.qr)el('qr').src=d.qr}else el('qr').removeAttribute('src');
  el('start').disabled=pending||d.enabled||d.closed||!d.connected||!d.voiceReady;
