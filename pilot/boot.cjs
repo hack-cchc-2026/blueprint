@@ -22,6 +22,13 @@ async function boot() {
   const redis = new URL(env.REDIS_URL);
   if (database.searchParams.has('options') || database.searchParams.has('schema')) throw Error('Schema');
   env.HOSTED_PILOT = 'true';
+  // Keep older multi-party rehearsals opt-in, even with legacy follow-up settings.
+  if (env.SUPPLY_SKIP_FIELD !== 'false') {
+    env.SUPPLY_SKIP_FIELD = 'true';
+    env.SUPPLY_CHIEF_FOLLOWUP = 'true';
+    delete env.SUPPLY_FIELD_WORKER_PHONE;
+    delete env.SUPPLY_FIELD_WORKER_NAME;
+  }
   redis.pathname = '/9';
   env.REDIS_URL = redis.href;
   const rounds = await openRounds({ ...env });
@@ -32,7 +39,7 @@ async function boot() {
     if (shuttingDown || worker || launching) return;
     const workerEnv = Object.fromEntries(
       Object.entries(env).filter(([k]) =>
-        /^(PATH|HOME|NODE_ENV|HOSTED_PILOT|REDIS_URL|PUPPETEER_.*|WA_.*|SUPPLY_(CHIEF_FOLLOWUP|PILOT|PILOT_EXPIRES_AT|WHATSAPP_SENDER|PROJECT_ID|.*_PHONE))$/.test(
+        /^(PATH|HOME|NODE_ENV|HOSTED_PILOT|REDIS_URL|PUPPETEER_.*|WA_.*|SUPPLY_(SKIP_FIELD|CHIEF_FOLLOWUP|PILOT|PILOT_EXPIRES_AT|WHATSAPP_SENDER|PROJECT_ID|.*_PHONE))$/.test(
           k,
         ),
       ),

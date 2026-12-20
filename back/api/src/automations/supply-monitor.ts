@@ -30,12 +30,11 @@ import { VoiceService } from '../voice/voice.service';
 import { VoiceHistory } from '../voice/voice-history';
 import { WhatsappService } from '../whatsapp/whatsapp.service';
 import { supplyPriorities } from './supply-priority';
-import { assertPilotActive, hostedPilot, inPilotScope, openSupplyQuestion, pilot, PILOT_POLL_MS } from './supply-pilot';
+import { assertPilotActive, hostedPilot, skipField, inPilotScope, openSupplyQuestion, pilot, PILOT_POLL_MS } from './supply-pilot';
 import { voiceResult } from './voice-result';
 import {
   assertManager,
   businessDeadline,
-  channels,
   checkRule,
   checkedModes,
   digits,
@@ -49,7 +48,7 @@ import {
   type Role,
   type Scope,
 } from './supply-policy';
-import { candidates, definition, resolveAudience, type Candidate } from './supply-source';
+import { candidates, definition, resolveAudience, supplyRoles, type Candidate } from './supply-source';
 
 function bestPriority(ids: string[], map: Awaited<ReturnType<typeof supplyPriorities>>) {
   return ids.flatMap((id) => map.get(id) ?? []).sort((a, b) => b.priority - a.priority)[0];
@@ -86,6 +85,7 @@ const people = (c: Case) => c.audience as unknown as Audience;
 const json = (v: unknown): Prisma.InputJsonValue => JSON.parse(JSON.stringify(v));
 const plus = (now: Date, ms = 15_000) => new Date(+now + ms);
 const stopped = ['CLOSED', 'CANCELLED'];
+const stockRespondents = () => skipField() ? ['WAREHOUSE_KEEPER'] : ['FIELD_WORKER', 'WAREHOUSE_KEEPER'];
 const stepOf = (c: Case, stage: string) => c.steps.find((s) => s.stage === stage);
 const accepted = ['SENT', 'DELIVERED', 'SIMULATED', 'REPLIED'];
 type Incoming = Scope & {
@@ -157,19 +157,19 @@ export class SupplyMonitor {
         config,
       );
       if (
-        channels.some(
+        supplyRoles().some(
           (role) => audience[role].reason || audience[role].phone !== process.env['SUPPLY_' + role + '_PHONE'],
         )
       )
-        throw new ConflictException('Revisa los cuatro participantes del ensayo antes de activarlo.');
-      const targets = channels.map((role) => process.env['SUPPLY_' + role + '_PHONE'] ?? '');
+        throw new ConflictException('Revisa los participantes del ensayo antes de activarlo.');
+      const targets = supplyRoles().map((role) => process.env['SUPPLY_' + role + '_PHONE'] ?? '');
       if (
         !this.voice.trialRequired ||
         process.env.SUPPLY_PROJECT_ID !== projectId ||
         !process.env.SUPPLY_CONSTRAINT_ID ||
         process.env.VOICE_ALLOWED_DESTINATION !== process.env.SUPPLY_SUPPLIER_PHONE ||
         !targets.every((t) => /^\+[1-9]\d{7,14}$/.test(t)) ||
-        new Set(targets).size !== 4 ||
+        new Set(targets).size !== supplyRoles().length ||
         targets.some((t) => t !== process.env.SUPPLY_SUPPLIER_PHONE && digits(t) === digits(sender)) ||
         digits(process.env.SUPPLY_WHATSAPP_SENDER ?? '') !== digits(sender)
       )
@@ -239,7 +239,7 @@ export class SupplyMonitor {
     return Promise.all(
       items.map(async (item) => {
         const members = await resolveAudience(this.db, this.contacts, scope, item.supplier, item.material, config);
-        const participants = channels
+        const participants = supplyRoles()
           .filter((r) => r !== 'SITE_CHIEF' || config.notifyChief)
           .map((role) => {
             const channel = role === 'SUPPLIER' ? 'CALL' : 'WHATSAPP';
@@ -429,7 +429,7 @@ export class SupplyMonitor {
       if (c.stage !== 'REVIEW') throw new ConflictException('La gestión no requiere revisión.');
       await this.actor(c.rule);
       const snapshot = await resolveAudience(this.db, this.contacts, scopeOf(c), c.supplier, c.material, params(c));
-      if (channels.some((r) => (r !== 'SITE_CHIEF' || params(c).notifyChief) && snapshot[r].reason))
+      if (supplyRoles().some((r) => (r !== 'SITE_CHIEF' || params(c).notifyChief) && snapshot[r].reason))
         throw new ConflictException('Corrige los contactos antes de reanudar.');
       // A human may take over an uncertain contact. A review never resets its one-shot reservation.
       if (
@@ -765,7 +765,7 @@ export class SupplyMonitor {
     const current = audience[role];
     // A supplier call relies on the confirmations of the original crew.
     const required = role === 'SUPPLIER'
-      ? channels.filter(r => r !== 'SITE_CHIEF' || params(c).notifyChief)
+      ? supplyRoles().filter(r => r !== 'SITE_CHIEF' || params(c).notifyChief)
       : [role];
     if (
       required.some(r => audience[r].reason || people(c)[r].id !== audience[r].id ||
@@ -845,6 +845,7 @@ export class SupplyMonitor {
   }
 
   private async message(c: Case, role: Role, stage: string, body: string, now: Date, reply = false) {
+    if (skipField() && role !== 'WAREHOUSE_KEEPER' && role !== 'SITE_CHIEF') throw new ForbiddenException();
     const ctx = await this.verifyRecipient(c, role);
     const target = people(c)[role];
     const ref = reply ? '#D' + randomUUID().slice(0, 8).toUpperCase() : undefined;
@@ -853,7 +854,7 @@ export class SupplyMonitor {
       select: { taskName:true, wbsCode:true, requiredQty:true, erpSummary:true },
       orderBy: { wbsCode:'asc' },
     });
-    const text = supplyMessage(c, rows, c.project.name, target.name, role, stage, body, pilot());
+    const text = supplyMessage(c, rows, c.project.name, target.name, role, stage, body, skipField() ? 'live-demo' : pilot());
     const old = stepOf(c, stage);
     const step = old
       ? (
@@ -1011,8 +1012,15 @@ export class SupplyMonitor {
   }
 
   private async checkStock(c: Case, ctx: AuthUserContext, codes: string[], now: Date) {
-    const field = fieldAgent(c, codes, c.steps, now);
     const store = warehouseAgent(c, c.steps, now);
+    if (skipField()) {
+      const done = await this.crewTurn(c, 'WAREHOUSE_KEEPER', store, now);
+      if (c.stage === 'REVIEW') return;
+      if (store.kind === 'review') return this.move(c, ctx, 'REVIEW', store.detail, now);
+      if (!done || store.kind !== 'confirmed') return;
+      return this.move(c, ctx, 'CONTACT_SUPPLIER', 'Bodega confirma un faltante. Consultar disponibilidad y plazos.', now);
+    }
+    const field = fieldAgent(c, codes, c.steps, now);
     const fieldDone = await this.crewTurn(c, 'FIELD_WORKER', field, now);
     const storeDone = await this.crewTurn(c, 'WAREHOUSE_KEEPER', store, now);
     if (c.stage === 'REVIEW') return;
@@ -1041,13 +1049,19 @@ export class SupplyMonitor {
     const now = new Date();
     if (!c || c.remaining <= 0 || c.proposal || (c.leaseUntil && c.leaseUntil > now) ||
         !evaluateWorkingHoursWindow(now, hours(c)).withinWindow ||
-        !['FIELD_WORKER', 'WAREHOUSE_KEEPER'].every(role => {
+        !stockRespondents().every(role => {
           const reply = stepOf(c, role);
           return reply?.status === 'REPLIED' && reply.evidence && accepted.includes(stepOf(c, role + '_ACK')?.status ?? '');
         }) || !['SENT', 'DELIVERED'].includes(stepOf(c, 'REPORT_REVIEW')?.status ?? '') ||
         c.steps.some(s => s.channel === 'CALL' || s.stage === 'AVAILABILITY_REQUEST' ||
           ['SAFETY', 'CORRECTION', 'UNKNOWN', 'FAILED', 'OPT_OUT'].includes(s.status)))
-      throw new ConflictException('Se necesita una revisión vigente con ambas respuestas y aviso a jefatura.');
+      throw new ConflictException('Se necesita una revisión vigente con las respuestas y el aviso a jefatura.');
+    if (skipField()) {
+      // Never infer a shortage from an ambiguous, damaged or sufficient count.
+      const store = warehouseAgent(c, c.steps, now);
+      if (store.kind !== 'review' || store.warehouseCount == null || store.warehouseCount >= c.available + c.remaining)
+        return { status: 'NO_CONFIRMED_SHORTAGE' };
+    }
     await this.voice.assertTrial(ctx, key, people(c).SUPPLIER.phone);
     await this.verifyRecipient(c, 'SUPPLIER');
     await this.move(c, ctx, 'CONTACT_SUPPLIER',
@@ -1070,7 +1084,7 @@ export class SupplyMonitor {
     const previous = stepOf(c,'SUPPLIER_CALL');
     if (previous?.status !== 'NO_ANSWER' || !previous.providerJobId || !c.missionId || c.proposal ||
         c.steps.filter(s=>s.channel==='CALL').length !== 1 || !evaluateWorkingHoursWindow(now,hours(c)).withinWindow ||
-        !['FIELD_WORKER','WAREHOUSE_KEEPER'].every(role=>stepOf(c,role)?.status==='REPLIED') ||
+        !stockRespondents().every(role=>stepOf(c,role)?.status==='REPLIED') ||
         c.steps.some(s=>['UNKNOWN','FAILED','CORRECTION','SAFETY','OPT_OUT'].includes(s.status)))
       throw new ConflictException('No hay un intento ocupado apto para repetir.');
     await this.voice.assertTrial(ctx,key,people(c).SUPPLIER.phone,previous.providerJobId);
@@ -1418,7 +1432,7 @@ export class SupplyMonitor {
               ? r.supplyState === 'VERIFIED' && r.tasks.every((t) => t.status === 'VERIFIED')
               : signed && r.supplyState === 'RECEIVED'),
         );
-      if (verified && working) {
+      if (!skipField() && verified && working) {
         const closed = stepOf(c, 'FIELD_CLOSED');
         if (!closed)
           await this.message(
@@ -1457,7 +1471,7 @@ export class SupplyMonitor {
       if (chiefEnabled() && c.missionId && !c.proposal && !changed && !optOut && !safety && !uncertain &&
           !c.steps.some(s=>s.status==='CORRECTION') && params(c).notifyChief &&
           c.steps.some(s=>s.channel==='CALL' && s.status==='REPLIED') &&
-          ['FIELD_WORKER_ACK','WAREHOUSE_KEEPER_ACK','REPORT_REVIEW'].every(stage=>accepted.includes(stepOf(c,stage)?.status??''))) {
+          [...stockRespondents().map(role=>role+'_ACK'),'REPORT_REVIEW'].every(stage=>accepted.includes(stepOf(c,stage)?.status??''))) {
         await this.chiefFollowup(c,ctx,now,rows[0]?.requiredQty??null);
         return;
       }
@@ -1501,7 +1515,7 @@ export class SupplyMonitor {
       );
     }
     if (c.stage === 'CHECK_STOCK') {
-      const issue = channels.find((r) => (r !== 'SITE_CHIEF' || params(c).notifyChief) && people(c)[r].reason);
+      const issue = supplyRoles().find((r) => (r !== 'SITE_CHIEF' || params(c).notifyChief) && people(c)[r].reason);
       if (issue) return this.move(c, ctx, 'REVIEW', people(c)[issue].reason!, now);
       const codes = rows.flatMap((r) => [r.wbsCode, r.sourceRef]);
       if (po) codes.push(po.poNumber);
@@ -1529,7 +1543,7 @@ export class SupplyMonitor {
         c.constraintIds[0]!==process.env.SUPPLY_CONSTRAINT_ID || c.caseKey.startsWith('sim/')) return;
     const contacts=people(c);
     const info={steps:c.steps,material:c.material,unit:c.unit,available:c.available,
-      supplier:contacts.SUPPLIER.name,keeper:contacts.WAREHOUSE_KEEPER.name,field:contacts.FIELD_WORKER.name};
+      supplier:contacts.SUPPLIER.name,keeper:contacts.WAREHOUSE_KEEPER.name,field:skipField() ? undefined : contacts.FIELD_WORKER.name};
     if(!stepOf(c,'CHIEF_DECISION')){
       const state=await this.wa.getStatus(ctx);
       if(!state.readyToSend)return;

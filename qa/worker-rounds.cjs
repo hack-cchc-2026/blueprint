@@ -38,7 +38,7 @@ async function run() {
     PATH:process.env.PATH, REDIS_URL:url, WA_DEFAULT_TENANT_SLUG:'piloto-obra',
     WA_CLIENT_ID:clientId(a), WA_PROFILE_ID:clientId(a), SUPPLY_PROJECT_ID:a,
     SUPPLY_PILOT_EXPIRES_AT:expires, HOSTED_PILOT:'true', SUPPLY_PILOT:'true',
-    SUPPLY_WHATSAPP_SENDER:'+56900000001', SUPPLY_FIELD_WORKER_PHONE:'+56900000002',
+    SUPPLY_WHATSAPP_SENDER:'+56900000001', SUPPLY_SKIP_FIELD:'true', SUPPLY_CHIEF_FOLLOWUP:'true',
     SUPPLY_WAREHOUSE_KEEPER_PHONE:'+56900000003', SUPPLY_SITE_CHIEF_PHONE:'+56900000004',
   }});
   let destroyed = false;
@@ -51,14 +51,14 @@ async function run() {
     }
     throw Error('Device did not connect');
   }
-  async function send(id,sessionId) {
+  async function send(id,sessionId,to='56900000003') {
     const config = {prefix:prefix(id),connection:{url}};
     const queue = new Queue(WA_QUEUES.OUTBOUND,config);
     const events = new QueueEvents(WA_QUEUES.OUTBOUND,config);
     try {
       await events.waitUntilReady();
-      const job = await queue.add('test',{projectId:id,sessionId,to:'56900000002',
-        message:'Hola, soy el asistente de Dextraba. Prueba de coordinación, sin pedido real.'});
+      const job = await queue.add('test',{projectId:id,sessionId,to,supplyStepId:randomUUID(),
+        message:'👋 Hola '+(to.endsWith('4')?'Claudio':'Pancho')+', soy el asistente de Dextraba.\n\n*Obra*\nMensaje de prueba.'});
       return await job.waitUntilFinished(events,5000);
     } finally {
       await Promise.all([queue.close(),events.close()]);
@@ -66,6 +66,7 @@ async function run() {
   }
   try {
     const first = await ready(a);
+    await assert.rejects(send(a,first,'56900000002'),/fuera del piloto/);
     assert.ok((await send(a,first)).delivered);
     worker.send('pause-round');
     await wait(100);
@@ -75,7 +76,7 @@ async function run() {
     assert.notEqual(first,second);
     assert.equal(await redis.get(prefix(a)+':status'),null);
     await assert.rejects(send(b,first),/sesión de WhatsApp/);
-    assert.ok((await send(b,second)).delivered);
+    assert.ok((await send(b,second,'56900000004')).delivered);
     assert.equal(destroyed,false);
   } finally {
     redis.disconnect();

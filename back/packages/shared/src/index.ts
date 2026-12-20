@@ -181,6 +181,7 @@ export interface WaOutboundJob {
   projectId?: string;
   // Never displayed to the recipient. Used only to bind direct answers.
   supplyReference?: string;
+  supplyStepId?: string;
   to: string;
   chatId?: string;
   message: string;

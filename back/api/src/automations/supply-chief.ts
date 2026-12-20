@@ -20,7 +20,7 @@ type Context = {
   material: string;
   available: number;
   unit: string;
-  field: string;
+  field?: string;
   keeper: string;
   supplier: string;
 };
@@ -165,17 +165,19 @@ export function chiefBrief(c: Context, required: number | null, summary: string)
       ' (' +
       delta +
       ').',
-    '🏗️ *Terreno* · ' +
-      c.field +
-      ' informó «' +
-      (readQuantity(field?.evidence || '', c.unit)?.label ?? safe(field?.evidence || 'sin cifra')) +
-      '» de faltante.' +
-      (required == null ? '' : ' El plan requiere ' + amount(required) + '.'),
-    'Falta aclarar si el faltante ya descuenta el stock físico.',
+    ...(c.field ? [
+      '🏗️ *Terreno* · ' + c.field + ' informó «' +
+        (readQuantity(field?.evidence || '', c.unit)?.label ?? safe(field?.evidence || 'sin cifra')) +
+        '» de faltante.' + (required == null ? '' : ' El plan requiere ' + amount(required) + '.'),
+      'Falta aclarar si el faltante ya descuenta el stock físico.',
+    ] : required == null ? [] : [
+      '📋 *Plan semanal* · ' + amount(required) + '.' +
+        (actual == null ? '' : ' Por cubrir según el conteo físico · ' + amount(Math.max(0, required - actual)) + '.'),
+    ]),
     '',
     '💬 *¿Qué decisión dejamos registrada?*',
     '1. Revisar el stock de bodega.',
-    '2. Revisar el faltante de terreno.',
+    c.field ? '2. Revisar el faltante de terreno.' : '2. Revisar el faltante del plan semanal.',
     '3. Revisar ambos datos.',
     '4. Evaluar una propuesta interna.',
     '5. Dejar en pausa.',
@@ -231,12 +233,16 @@ const decisions: Record<Choice, string> = {
   MANUAL: 'Sin decisión concluyente',
 };
 
+function choiceLabel(c: Context, choice: Choice) {
+  return !c.field && choice === 'FIELD' ? 'Revisar el faltante del plan semanal' : decisions[choice];
+}
+
 export function nextChiefStep(c: Context, now: Date): Output | undefined {
   const plan = c.steps.find((s) => s.stage === 'CHIEF_PLAN');
   const answered = c.steps.some((s) => chiefQuestions.includes(s.stage) && s.status === 'REPLIED');
   if (plan) {
     if (!answered || c.steps.some((s) => s.stage === 'CHIEF_PLAN_ACK')) return;
-    const choice = decisions[plan.status as Choice];
+    const choice = choiceLabel(c, plan.status as Choice);
     if (!choice) return;
     const receipt =
       plan.status === 'MANUAL'
@@ -264,9 +270,10 @@ export function nextChiefStep(c: Context, now: Date): Output | undefined {
         next,
         '¿Qué decisión registramos para ' +
           c.material +
-          '? 1. Revisar bodega. 2. Revisar terreno. 3. Ambas. 4. Evaluar una propuesta. 5. Pausar. Con tu decisión termina el ensayo.',
+          '? 1. Revisar bodega. 2. Revisar ' + (c.field ? 'terreno' : 'el faltante del plan semanal') +
+          '. 3. Ambas. 4. Evaluar una propuesta. 5. Pausar. Con tu decisión termina el ensayo.',
       );
     choice = 'MANUAL';
   }
-  return { stage: 'CHIEF_PLAN', choice, text: decisions[choice] + '. Fin del ensayo.' };
+  return { stage: 'CHIEF_PLAN', choice, text: choiceLabel(c, choice) + '. Fin del ensayo.' };
 }

@@ -44,7 +44,11 @@ function fixtureOptions(env, now = new Date()) {
   check(['postgresql:', 'postgres:'].includes(url.protocol) && url.pathname === '/' + databaseName &&
     !url.searchParams.has('options') && (url.searchParams.get('schema') || 'public') === 'public',
     'Usa la base dedicada supply_pilot con el esquema public.');
-  const defaults = { FIELD_WORKER: 'Cristopher', WAREHOUSE_KEEPER: 'Pancho', SITE_CHIEF: 'Claudio', SUPPLIER: 'Miguel' };
+  const skipField = env.HOSTED_PILOT === 'true' && env.SUPPLY_SKIP_FIELD === 'true';
+  const defaults = {
+    ...(!skipField && { FIELD_WORKER: 'Cristopher' }),
+    WAREHOUSE_KEEPER: 'Pancho', SITE_CHIEF: 'Claudio', SUPPLIER: 'Miguel',
+  };
   const people = {};
   for (const [role, fallback] of Object.entries(defaults)) {
     const phone = env['SUPPLY_' + role + '_PHONE'];
@@ -52,7 +56,7 @@ function fixtureOptions(env, now = new Date()) {
     check(/^\+569\d{8}$/.test(phone) && /^[\p{L} .'-]{2,60}$/u.test(name), 'Revisa el contacto de ' + role + '.');
     people[role] = { phone, name };
   }
-  check(new Set(Object.values(people).map(p => p.phone)).size === 4, 'Se requieren cuatro teléfonos distintos.');
+  check(new Set(Object.values(people).map(p => p.phone)).size === Object.keys(defaults).length, 'Se requieren teléfonos distintos.');
   check(env.SUPPLY_WHATSAPP_SENDER === people.SUPPLIER.phone &&
     (!env.VOICE_ALLOWED_DESTINATION || env.VOICE_ALLOWED_DESTINATION === people.SUPPLIER.phone),
     'Verifica el emisor de WhatsApp y el único destino de voz del ensayo.');

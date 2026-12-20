@@ -9,7 +9,7 @@ type Need = Pick<SupplyCase, 'title' | 'material' | 'remaining' | 'available' | 
 type Evidence = Pick<SupplyStep, 'stage' | 'deadline' | 'evidence'>;
 export type Reply =
   | { kind: 'wait' | 'confirmed' }
-  | { kind: 'review'; detail: string; guide?: string; unresolved?: boolean }
+  | { kind: 'review'; detail: string; guide?: string; unresolved?: boolean; warehouseCount?: number }
   | { kind: 'ask'; stage: string; detail: string };
 
 export const questionStages = {
@@ -242,6 +242,7 @@ export function crewDecision(role: CrewRole, c: Need, codes: string[], steps: Ev
           );
         return {
           kind: 'review',
+          warehouseCount: n,
           detail:
             'Bodega informa ' +
             amount(n) +

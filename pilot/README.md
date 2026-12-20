@@ -8,16 +8,17 @@ Configurar `PILOT_UPSTREAM` en el servicio web con el origen HTTPS de la API del
 
 - Establecer `NODE_ENV=production`, `AUTO_SEED_DEMO=false`, `SUPPLY_PILOT=true`, transportes de WhatsApp y voz en `real` y correo en `sim`. Configurar el origen HTTPS en `PUBLIC_BASE_URL`, la línea Twilio con sus credenciales y firma, OpenAI, las claves JWT y el puerto HTTP.
 - Definir `WA_DEFAULT_TENANT_SLUG` y `VOICE_DEFAULT_TENANT_SLUG` como `piloto-obra`, un `WA_CLIENT_ID` exclusivo, `WA_PROJECT_CODE` y `SUPPLY_ISOLATE_RUN=true` y un UUID inicial en `SUPPLY_PROJECT_ID`. Conservar ese UUID, el identificador de cliente y las claves durante los reinicios.
-- Usar las variables de contactos y escenario de `qa/private-supply-setup.cjs`. Definir `SUPPLY_ADMIN_PASSWORD`, `PILOT_OPERATOR_KEY` y `VOICE_TRIAL_KEY` como secretos independientes de 32 bytes aleatorios en hexadecimal. Tanto `SUPPLY_WHATSAPP_SENDER` como `VOICE_ALLOWED_DESTINATION` deben coincidir con `SUPPLY_SUPPLIER_PHONE`. Fijar un corte UTC en `SUPPLY_PILOT_EXPIRES_AT`. La ventana por defecto de la obra dura una hora desde su creación.
+- La demo alojada usa por defecto `SUPPLY_SKIP_FIELD=true`. Configura `SUPPLY_WAREHOUSE_KEEPER_PHONE` para Pancho, `SUPPLY_SITE_CHIEF_PHONE` para Claudio y `SUPPLY_SUPPLIER_PHONE` para Miguel. El arranque ignora el contacto de terreno y habilita el seguimiento de jefatura. La web bloquea el inicio si el servicio no confirma este modo.
+- Usar las variables de escenario de `qa/private-supply-setup.cjs`. Definir `SUPPLY_ADMIN_PASSWORD`, `PILOT_OPERATOR_KEY` y `VOICE_TRIAL_KEY` como secretos independientes de 32 bytes aleatorios en hexadecimal. Tanto `SUPPLY_WHATSAPP_SENDER` como `VOICE_ALLOWED_DESTINATION` deben coincidir con `SUPPLY_SUPPLIER_PHONE`. Fijar un corte UTC en `SUPPLY_PILOT_EXPIRES_AT`. La ventana por defecto de la obra dura una hora desde su creación.
 - El usuario de PostgreSQL de `DATABASE_URL` requiere permiso de creación de bases si no existe `supply_pilot`. El proceso usa exclusivamente esa base para las migraciones y la operación, y el índice 9 de `REDIS_URL` para las colas. No reutilizar una base ajena. Montar un volumen privado en `/app/.wwebjs_auth` para conservar el perfil de WhatsApp con una sola réplica. Mantener el identificador original del perfil. Al pausar o cerrar la ronda, el dispositivo sigue vinculado y se bloquean los mensajes entrantes y salientes del ensayo. Al reiniciar el ensayo, Chromium sigue abierto y se reemplazan las colas y las ventanas de respuesta. Al desplegar el servicio, Chromium vuelve a abrir el perfil persistente. Para revocar el acceso, usar Dispositivos vinculados en el teléfono. Si WhatsApp invalida la sesión, volver a vincular desde la demo.
 - Iniciar sesión como administrador de constructora en Dextraba. Ingresar la llave de operador desde la página o abrir el lanzador local privado que apunta a la web principal con el fragmento `#operador=<llave>`. La web retira el fragmento antes de iniciar el enrutador y conserva la llave en memoria hasta cerrar sesión o recargar. No compartir el lanzador, la clave ni el QR. El servicio autentica todas las operaciones. Solo quedan abiertos salud y los webhooks de voz con firma. La sesión de audio usa GPT Live 1.2.
-- Vincular el dispositivo correcto, pulsar **Crear empresa y activar seguimiento** una vez y comprobar los eventos. Una discrepancia requiere respuestas de ambos y aviso previo al jefe. Si ambos confirman el faltante, la llamada informativa precede al informe. La llamada nunca autoriza un pedido. No repetir la marcación ante resultado incierto.
+- Vincular el dispositivo correcto, pulsar **Crear empresa y activar seguimiento** una vez y comprobar los eventos. Si el conteo de Pancho confirma que falta material, el agente consulta disponibilidad y plazos al proveedor por voz. La llamada nunca autoriza un pedido. No repetir la marcación ante resultado incierto.
 - **Finalizar seguimiento** es definitivo para este ensayo. Al vencer la ventana se detiene el trabajador y se desactiva la regla. Comprobar los dispositivos vinculados en el teléfono. El registro queda disponible para imprimir en el panel.
 
 ## Repetir el ensayo desde Dextraba
 
 1. En **Automatizaciones → Demo en vivo**, espera a que termine la gestión o usa **Finalizar seguimiento**. El botón **Reiniciar ensayo** aparece cuando se puede preparar otra ronda. Una llamada abierta, un envío pendiente o incierto, una baja de contacto o una alerta de seguridad impiden el reinicio.
-2. Confirma **Reiniciar ensayo**. Se prepara una empresa de ensayo con la misma obra, plan, stock inicial y cuatro contactos. Se abre una ventana nueva de una hora y la regla queda desactivada. Si necesitas una copia del informe, usa **Imprimir informe** al terminar y antes de reiniciar.
+2. Confirma **Reiniciar ensayo**. Se prepara una empresa de ensayo con la misma obra, plan, stock inicial y los contactos de bodega, jefatura y proveedor. Se abre una ventana nueva de una hora y la regla queda desactivada. Si necesitas una copia del informe, usa **Imprimir informe** al terminar y antes de reiniciar.
 3. Comprueba el remitente. Dentro del mismo contenedor se reutiliza el perfil de WhatsApp. Si la sesión se perdió o el contenedor se reemplazó, vincula el teléfono con el QR de la pestaña.
 4. Solo al confirmar **Activar seguimiento** se habilitan los mensajes y la llamada informativa. Si la ventana termina sin empezar, vuelve a usar **Reiniciar ensayo**.
 
@@ -27,17 +28,17 @@ La interfaz envía el identificador de `GET /status` en la cabecera `X-Demo-Run`
 
 ## Conversaciones de abastecimiento
 
-El piloto alojado revisa cada segundo si hay respuestas o pasos pendientes. Una respuesta pertinente deja el caso listo para la próxima revisión. La llamada espera a que se confirmen los agradecimientos de terreno y bodega y se libere el caso. Se mantienen los plazos para contestar y la espera de la transcripción final de voz. El tiempo de entrega al teléfono depende de WhatsApp y de la conexión.
+En `/live-demo`, los celulares de Pancho y Claudio muestran por separado el texto completo que el trabajador de WhatsApp confirmó como enviado a cada uno. El servicio `piloto-obra` vincula el registro de salida con el paso de la ronda y verifica la obra y el destinatario. Para envíos anteriores usa el identificador del trabajo si la coincidencia es única. Cuando falta el registro se muestra el estado del paso. La vista omite el antiguo aviso de prueba del saludo sin alterar el historial guardado. En los nuevos envíos, el trabajador comprueba el identificador del paso, el saludo de Dextraba y el destinatario permitido. La interfaz de llamada conserva el proveedor y el estado sin mostrar el identificador del modelo.
 
-Terreno y bodega responden sin copiar un código. El piloto usa reglas en español para reconocer respuestas sobre la consulta pendiente. Ignora conversaciones ajenas y mantiene la pregunta abierta dentro de su plazo. Los avisos críticos de seguridad tienen prioridad.
+Para publicar esta vista, actualiza `piloto-obra` y después `web`. El primero incluye la API y el trabajador del ensayo. Las animaciones siguen los nuevos envíos, respuestas y llamadas. Al abrir una ronda en curso, el historial aparece sin animación y una llamada activa mantiene su indicador.
 
-Cada persona puede recibir hasta dos preguntas de aclaración. Por ejemplo, si en terreno responden «34», el agente pregunta si faltan 34 unidades del material consultado. Solo interpreta un «sí» como confirmación cuando la pregunta anterior propuso una cantidad concreta.
+El piloto revisa cada segundo si hay respuestas o pasos pendientes. Solo acepta mensajes directos de Pancho o Claudio vinculados a una pregunta abierta para ese contacto. Puede pedir hasta dos aclaraciones. Las alertas de seguridad y las solicitudes de baja detienen el seguimiento automático.
 
-Al terminar, cada participante que respondió recibe un único agradecimiento. Si persiste la duda, se informa que jefatura revisará el caso y queda bloqueada la llamada automática. Una solicitud de detener el contacto interrumpe los mensajes. El acuse de recibo no valida el stock ni autoriza compras.
+Si el conteo es comparable y queda material por cubrir, el agente espera la confirmación del envío del agradecimiento antes de llamar al proveedor. Ante una discrepancia, avisa primero a Claudio. Un conteo suficiente o una duda sin resolver cierran la ronda sin llamar. Tras la consulta de voz con respuesta, el agente muestra a Claudio el plazo estimado y el faltante calculado según el plan semanal y el conteo físico. Registra su decisión y confirma el cierre por WhatsApp. No se modifica el stock ni se emiten pedidos.
 
 ## Pruebas sin proveedores externos
 
-Desde la raíz, ejecutar `node --test qa/hosted-supply.test.cjs` y `sh qa/rehearse-hosted.sh`. La segunda prueba usa la red interna de QA, una base desechable y dobles de WhatsApp y Twilio. Verifica acceso, concurrencia, creación y activación, respuestas naturales, consulta sin cantidades, aviso y cierre. Los dobles no se incluyen en la imagen de producción.
+Desde la raíz, ejecutar `node --test qa/hosted-supply.test.cjs` y `QA_SKIP_FIELD=true sh qa/rehearse-hosted.sh`. La segunda prueba usa la red interna de QA, una base desechable y dobles de WhatsApp y Twilio. Verifica acceso, concurrencia, creación y activación, respuestas naturales, envíos exclusivos a Pancho y Claudio, consulta sin cantidades, cierre tras la decisión de Claudio y una segunda ronda con stock suficiente. Añadir `QA_BUSY_RETRY=true` para probar el reintento manual sin repetir mensajes. Los dobles no se incluyen en la imagen de producción.
 
 ## Respuestas tardías y línea ocupada
 
@@ -47,16 +48,16 @@ Una llamada que terminó con estado `busy`, sin conversación ni flujo de audio,
 
 Las variantes `QA_LATE_REPLY=true sh qa/rehearse-hosted.sh` y `QA_BUSY_RETRY=true sh qa/rehearse-hosted.sh` reproducen la respuesta de terreno posterior al aviso y dos solicitudes simultáneas de segundo intento en la red aislada de QA.
 
-## Consultar a jefatura tras la llamada
+## Pruebas del flujo anterior
 
-En el piloto alojado, activar `SUPPLY_CHIEF_FOLLOWUP=true` solo para una obra autorizada. Conservar el UUID del caso y el vencimiento. El trabajador de WhatsApp sigue disponible después de consumirse la reserva de voz. Si el dispositivo se desvincula, escanear el QR desde el mismo remitente. El primer aviso continúa siendo informativo. Solo la nueva pregunta abre una ventana de respuesta para jefatura.
+Las pruebas históricas con terreno establecen explícitamente `SUPPLY_SKIP_FIELD=false` en su entorno aislado.
 
 Consultar el [flujo de decisión y las acciones permitidas](../docs/seguimiento-de-obra.md#decisión-de-jefatura-después-de-la-llamada). Ejecutar `QA_CHIEF=true sh qa/rehearse-hosted.sh` en la red de simulación para verificar la aclaración de jefatura, el registro de su primera decisión, el agradecimiento y el cierre automático tras una única llamada.
 
 
 ### Ensayo reproducible
 
-`QA_DEMO_REPLIES=true sh qa/rehearse-hosted.sh` reproduce la [secuencia de cuatro participantes](../docs/seguimiento-de-obra.md#demo-en-vivo-con-cuatro-personas) en una red aislada. Ejecuta dos rondas consecutivas y comprueba el cambio de base, la recuperación del informe y el rechazo de solicitudes antiguas. La primera ronda elige la opción 1 y la segunda, la opción 4. Ambas terminan al agradecer la decisión, sin más preguntas, tareas ni borradores. El seguimiento queda desactivado y se puede volver a reiniciar. `qa/live-demo-browser.mjs` comprueba la interfaz en Chromium contra la web de QA con las solicitudes del ensayo interceptadas. Los simuladores quedan fuera de producción.
+`QA_DEMO_REPLIES=true sh qa/rehearse-hosted.sh` reproduce la secuencia anterior de cuatro participantes en una red aislada. Ejecuta dos rondas consecutivas y comprueba el cambio de base, la recuperación del informe y el rechazo de solicitudes antiguas. La primera ronda elige la opción 1 y la segunda, la opción 4. Ambas terminan al agradecer la decisión, sin más preguntas, tareas ni borradores. El seguimiento queda desactivado y se puede volver a reiniciar. `qa/live-demo-browser.mjs` comprueba la interfaz en Chromium contra la web de QA con las solicitudes del ensayo interceptadas. Los simuladores quedan fuera de producción.
 
 Las pruebas con `QA_DEMO_REPLIES=true` o `QA_CHIEF=true` usan los intervalos de producción. Miden desde cada respuesta pertinente simulada hasta que el servicio de envío recibe el siguiente mensaje dirigido a esa persona. Fallan si una de esas esperas alcanza cinco segundos. La variante `QA_CHIEF=true` incluye una aclaración de jefatura.
 

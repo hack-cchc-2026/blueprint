@@ -16,7 +16,7 @@ const call = { to: supplier, projectId, requestId: randomUUID(), objective: 'Ent
 const options = { trialKey: key, supplyStepId: 'call-step' };
 const waOptions = { supply: true, supplyStepId: 'message-step', expectedSender: supplier.slice(1) };
 
-function fixture(t) {
+function fixture(t, overrides = {}) {
   const env = {
     NODE_ENV: 'test', SUPPLY_PILOT: 'true', SUPPLY_RULE_ID: 'rule',
     SUPPLY_PILOT_EXPIRES_AT: new Date(Date.now() + 60000).toISOString(),
@@ -28,7 +28,7 @@ function fixture(t) {
     VOICE_DEFAULT_TENANT_SLUG: admin.tenantSlug, TWILIO_PHONE_NUMBER: '+12025550100',
     TWILIO_ACCOUNT_SID: 'AC' + '0'.repeat(32), TWILIO_API_KEY_SID: 'SK' + '1'.repeat(32),
     TWILIO_AUTH_TOKEN: 'fixture', TWILIO_API_KEY_SECRET: 'fixture', OPENAI_API_KEY: 'fixture',
-    PUBLIC_BASE_URL: 'https://qa.example.test',
+    PUBLIC_BASE_URL: 'https://qa.example.test', ...overrides,
   };
   for (const [k, value] of Object.entries(env)) {
     const original = process.env[k];
@@ -70,6 +70,15 @@ function fixture(t) {
   wa.outboundQueue = { add: async (_, input) => { jobs.push(input); return { id: String(jobs.length) }; } };
   return { db, voice, wa, jobs, calls, claims, inbox };
 }
+
+test('live demo accepts only keeper and chief for WhatsApp even with the full directory', async t => {
+  const { wa, jobs } = fixture(t, { HOSTED_PILOT: 'true', SUPPLY_SKIP_FIELD: 'true' });
+  for (const to of [crew[0],supplier])
+    await assert.rejects(wa.sendMessage(admin, { ...send, to }, waOptions), { status: 403 });
+  await wa.sendMessage(admin, { ...send, to: crew[1] }, waOptions);
+  await wa.sendMessage(admin, { ...send, to: crew[2] }, waOptions);
+  assert.deepEqual(jobs.map(j => j.to), [crew[1].slice(1),crew[2].slice(1)]);
+});
 
 test('pilot allows a key preflight but rejects direct and fabricated calls, even from the administrator', async t => {
   const { voice, calls, claims } = fixture(t);

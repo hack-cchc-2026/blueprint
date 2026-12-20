@@ -398,7 +398,10 @@ export class WhatsappService implements OnModuleInit, OnModuleDestroy {
         senderRef: 'Destraba (Saliente)',
         senderName: `Destraba → +${to}`,
         rawText: message,
-        extractedJson: { direction: 'outbound', to, delivered },
+        extractedJson: {
+          direction: 'outbound', to, delivered,
+          ...(data.supplyStepId && { supplyStepId: data.supplyStepId }),
+        },
       },
     });
   }
@@ -824,6 +827,8 @@ export class WhatsappService implements OnModuleInit, OnModuleDestroy {
     const job = await this.outboundQueue.add('send-wa', {
       ...parsed.data,
       ...(opts?.supply && opts.supplyReference && { supplyReference: opts.supplyReference }),
+      // The reply may arrive before the monitor saves the provider job ID.
+      ...(pilot() && opts?.supplyStepId && { supplyStepId: opts.supplyStepId }),
       tenantId: ctx.tenantId,
       sessionId: state.sessionId,
       requestedByUserId: ctx.userId,

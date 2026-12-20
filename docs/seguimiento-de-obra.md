@@ -107,21 +107,20 @@ El piloto acepta únicamente mensajes directos del contacto asignado durante la 
 
 Cada pregunta tiene una reserva única en la obra. Tras un reinicio, se conserva la empresa, la llamada y la evidencia. Las decisiones se registran con folio. El panel privado muestra el avance y las respuestas, incluidas las aclaraciones. El registro de cada ensayo con nombres y respuestas reales se mantiene en el informe privado de operación.
 
-### Demo en vivo con cuatro personas
+### Demo en vivo con Pancho, Claudio y Miguel
 
-Desde **Automatizaciones → Demo en vivo** (`/live-demo`), un administrador con la llave de operador puede ver el QR, activar el seguimiento y consultar e imprimir el informe. El ensayo usa la obra aislada que aparece en la pestaña. El botón de inicio solicita confirmación antes de cualquier envío. La prueba termina con la decisión de jefatura, sin un quinto participante.
+En **Automatizaciones → Demo en vivo** (`/live-demo`), un administrador con la llave de operador puede vincular WhatsApp y activar la demo. El inicio requiere confirmación. La pantalla muestra dos celulares con los mensajes completos de Dextraba para Pancho y Claudio. La llamada a Miguel aparece en un panel separado. Los iconos del agente indican cada envío, respuesta y llamada en curso.
 
 | Turno | Respuesta de ejemplo | Qué hace el agente |
 | --- | --- | --- |
-| Terreno | «30 unidades» | Registra el faltante inicial y agradece. |
-| Bodega | «Si hay todo disponible» y luego «6» | Pide una cifra solo si falta y compara el conteo con el registro de 8 unidades. |
-| Proveedor por voz | «Tengo disponibilidad en tres días, de nueve a doce» | Informa el plazo estimado a jefatura sin pedir una cantidad ni reservar. |
-| Jefatura | «1» | Registra la decisión de revisar el stock, agradece y finaliza el ensayo. |
+| Pancho por WhatsApp | «Sí, hay todo disponible» y luego «6» | Pide una cifra, compara el conteo con el registro de 8 unidades y agradece. Para un plan de 42 quedan 36 por cubrir. |
+| Miguel por voz | «Tengo disponibilidad en tres días, de nueve a doce» | Registra el plazo orientativo y consulta a Claudio. |
+| Claudio por WhatsApp | «2» | Registra la decisión de revisar el faltante del plan semanal y agradece. La demo termina sin hacer pedidos ni modificar el stock. |
 
-El agente procesa las respuestas en vivo. Una cantidad como «2 cajas» se registra con su propia unidad. La comparación con el plan queda pendiente si se desconoce la equivalencia. Cuando el agente pide confirmar «22 unidades» y recibe «Confirmo», el resumen conserva las 22 unidades.
+Solo Pancho y Claudio reciben WhatsApp. Si el conteo difiere del registro, Claudio recibe un aviso antes de la consulta de voz. El agente no contacta a terreno ni espera una respuesta de ese rol. Si hay suficiente material o no se consigue confirmar una cantidad comparable, termina sin llamar.
 
 Los informes de rondas anteriores conservan sus pasos originales. Un reinicio del servicio no reactiva consultas de versiones anteriores.
 
 ### Reiniciar desde la demo
 
-Al terminar la ronda, el botón **Reiniciar ensayo** prepara la misma obra con los cuatro participantes, repone los saldos de prueba y abre una hora nueva. Para guardar una copia, usa **Imprimir informe** al terminar la ronda y antes de reiniciar. Si WhatsApp se desconectó, el QR se muestra en la misma pestaña. Para contactar al equipo se requiere confirmar **Activar seguimiento**. La nueva ronda conserva su propio límite de llamadas y los mensajes de otra ronda no sirven de respuesta.
+Al terminar la ronda, el botón **Reiniciar ensayo** prepara la misma obra con Pancho, Claudio y Miguel, repone los saldos de prueba y abre una hora nueva. Para guardar una copia, usa **Imprimir informe** al terminar la ronda y antes de reiniciar. Si WhatsApp se desconectó, el QR se muestra en la misma pestaña. Para contactar al equipo se requiere confirmar **Activar seguimiento**. La nueva ronda conserva su propio límite de llamadas y los mensajes de otra ronda no sirven de respuesta.

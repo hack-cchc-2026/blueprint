@@ -34,17 +34,17 @@ export function weeklyAlertMessage(a: PreventiveAlert) {
 type Row = Pick<PlanningConstraint,'taskName'|'wbsCode'|'requiredQty'|'erpSummary'>;
 type Need = Pick<SupplyCase,'material'|'unit'|'available'|'remaining'>;
 export function supplyMessage(c: Need, rows: Row[], project: string, name: string, role: Role,
-  stage: string, body: string, trial: boolean) {
+  stage: string, body: string, trial: boolean | 'live-demo') {
   const heading = stage === 'FIELD_CLOSED' ? '✅ Recepción verificada'
     : role === 'FIELD_WORKER' ? '🏗️ Consulta a terreno'
     : role === 'WAREHOUSE_KEEPER' ? '📦 Revisión de bodega'
     : role === 'SUPPLIER' ? '🚚 Entrega a obra'
     : stage === 'REPORT_REVIEW' ? '⚠️ Alerta de abastecimiento' : '📋 Seguimiento de entrega';
   const greeting = '👋 Hola ' + line(name) + ', soy el asistente de Dextraba.' +
-    (trial ? ' Prueba de coordinación, sin pedido real.' : '');
+    (trial === true ? ' Prueba de coordinación, sin pedido real.' : '');
   if (stage.startsWith('CHIEF_') && !stage.endsWith('_ACK'))
     return greeting + '\n\n*📋 Decisión de jefatura · ' + line(project) + '*\n\n' + body;
-  // Preserve the worker's authenticated pilot notice on every pilot message.
+  // Both pilots identify the assistant on every turn, including short receipts.
   if (stage.endsWith('_ACK') || stage.endsWith('_UNRESOLVED') || stage.includes('_CLARIFY')) {
     const intro = trial ? greeting + '\n\n' : '';
     return intro + '*' + line(project) + '*\n' + (stage.includes('_CLARIFY') ? '💬 ' : '') + body;

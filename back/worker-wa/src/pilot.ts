@@ -27,19 +27,17 @@ export function supplyPilot(store?: ReferenceStore) {
   if (!env.SUPPLY_PILOT || env.SUPPLY_PILOT === 'false') return;
   const projectId = env.SUPPLY_PROJECT_ID;
   const sender = phone(env.SUPPLY_WHATSAPP_SENDER);
-  const allowed = new Set([
-    phone(env.SUPPLY_FIELD_WORKER_PHONE),
-    phone(env.SUPPLY_WAREHOUSE_KEEPER_PHONE),
-    phone(env.SUPPLY_SITE_CHIEF_PHONE),
-  ]);
-  const chief = phone(env.SUPPLY_SITE_CHIEF_PHONE);
-  const decisions = env.HOSTED_PILOT === 'true' && env.SUPPLY_CHIEF_FOLLOWUP === 'true';
   const hosted = env.HOSTED_PILOT === 'true';
+  const skipField = hosted && env.SUPPLY_SKIP_FIELD === 'true';
+  const chief = phone(env.SUPPLY_SITE_CHIEF_PHONE);
+  const allowed = new Set([phone(env.SUPPLY_WAREHOUSE_KEEPER_PHONE), chief]);
+  if (!skipField) allowed.add(phone(env.SUPPLY_FIELD_WORKER_PHONE));
+  const decisions = hosted && env.SUPPLY_CHIEF_FOLLOWUP === 'true';
   let paused = hosted && env.WA_ROUND_IDLE === 'true';
   const utc = env.SUPPLY_PILOT_EXPIRES_AT || '';
   const expiry = Date.parse(utc);
   if (env.SUPPLY_PILOT !== 'true' || !store || !projectId?.trim() ||
-      allowed.size !== 3 || allowed.has(sender) ||
+      allowed.size !== (skipField ? 2 : 3) || allowed.has(sender) ||
       (env.SUPPLY_SUPPLIER_PHONE && allowed.has(phone(env.SUPPLY_SUPPLIER_PHONE))) ||
       !Number.isFinite(expiry) || (!paused && expiry <= Date.now()) ||
       new Date(expiry).toISOString() !== utc.replace(/(\d\d:\d\d:\d\d)Z$/, '$1.000Z')) {
@@ -56,12 +54,14 @@ export function supplyPilot(store?: ReferenceStore) {
     checkJob(client: Client, job: WaOutboundJob) {
       if (!active(client) || job.projectId !== projectId || job.chatId != null || job.media != null ||
           !allowed.has(job.to) || typeof job.message !== 'string' ||
-          !job.message.split('\n', 1)[0].includes('soy el asistente de Dextraba. ' + notice)) {
+          (skipField
+            ? !job.supplyStepId || !/^👋 Hola [\p{L} .'-]{2,60}, soy el asistente de Dextraba\.\n\n\*/u.test(job.message)
+            : !job.message.split('\n', 1)[0].includes('soy el asistente de Dextraba. ' + notice))) {
         throw denied();
       }
     },
     async authorize(client: Client, address: string, to: string, text: string, reference?: string) {
-      if (!active(client) || await directPhone(client, address) !== to) throw denied();
+      if (!active(client) || !allowed.has(to) || await directPhone(client, address) !== to) throw denied();
       const refs = text.match(/#D[A-F0-9]{8}\b/gi) || [];
       if (reference !== undefined && (!/^#D[A-F0-9]{8}$/.test(reference) || refs.length ||
           (to === chief && (!decisions || !text.includes('Decisión de jefatura'))))) throw denied();

@@ -12,6 +12,9 @@ import type { ContactsService } from '../contacts/contacts.service';
 import type { PrismaService } from '../prisma/prisma.service';
 import { projectionInclude, siteProjection } from '../planning/site-projection';
 import { channels, digits, masked, type Audience, type Role, type Scope } from './supply-policy';
+import { skipField } from './supply-pilot';
+
+export const supplyRoles = (): readonly Role[] => skipField() ? ['WAREHOUSE_KEEPER', 'SUPPLIER', 'SITE_CHIEF'] : channels;
 
 const userId = z.string().min(1).max(128).regex(/^[\w-]+$/).optional();
 export const Assignees = z.object({
@@ -63,6 +66,7 @@ export async function validateTeam(db: PrismaService, scope: Scope, params: Reco
   const team = await supplyTeam(db, scope);
   const used = new Set<string>();
   for (const role of ['FIELD_WORKER', 'WAREHOUSE_KEEPER', 'SITE_CHIEF'] as const) {
+    if (!supplyRoles().includes(role)) continue;
     if (role === 'SITE_CHIEF' && !params.notifyChief && !ids[role]) continue;
     if (!activating && !ids[role]) continue;
     const person = assigned(team, role, ids[role]);
@@ -109,7 +113,7 @@ export async function resolveAudience(
       reason: !supplierContact ? 'Falta un proveedor único para esta orden.' : !phone ? 'Teléfono no válido.' : null,
     },
   };
-  const roles: Role[] = channels.filter((r) => r !== 'SITE_CHIEF' || params.notifyChief === true);
+  const roles: Role[] = supplyRoles().filter((r) => r !== 'SITE_CHIEF' || params.notifyChief === true);
   for (const role of roles) {
     if (
       audience[role].phone &&

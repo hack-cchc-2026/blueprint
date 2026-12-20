@@ -114,6 +114,20 @@ test('pilot only sends trial text from the expected sender to the three site pho
   assert.equal(sent.length, 3);
 });
 
+test('live demo blocks queued jobs for field before looking up the number', async t => {
+  configure(t, { HOSTED_PILOT: 'true', SUPPLY_SKIP_FIELD: 'true', SUPPLY_CHIEF_FOLLOWUP: 'true' });
+  const { session, job, sent, lookups } = await setup(t);
+  const live = { ...job, supplyStepId: 'reserved-step', to: store,
+    message: '👋 Hola Pancho, soy el asistente de Dextraba.\n\n*Edificio Alerce*\n¿Cuánto material hay?' };
+  for (const to of [field, sender]) await assert.rejects(session.send({ ...live, to }));
+  await assert.rejects(session.send({ ...live, supplyStepId: undefined }));
+  await assert.rejects(session.send({ ...live, message: 'Otro mensaje' }));
+  assert.deepEqual(lookups, []);
+  await session.send(live);
+  await session.send({ ...live, to: chief, message: live.message.replace('Pancho','Claudio') });
+  assert.deepEqual(sent.map(([to]) => to), [store + '@c.us', chief + '@c.us']);
+});
+
 test('pilot checks the resolved number and rechecks the account after lookup', async t => {
   configure(t);
   const { session, client, job, sent } = await setup(t);

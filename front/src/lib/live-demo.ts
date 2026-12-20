@@ -20,6 +20,7 @@ export type DemoStep = {
   at: string;
   status: string;
   detail?: string;
+  message?: { text: string; at: string; delivered: boolean };
   evidence: boolean;
 };
 export type DemoReply = {
@@ -41,9 +42,10 @@ export type DemoStatus = {
   expires: string;
   warning: boolean;
   voiceReady: boolean;
-  model: string;
   work: { name: string; material: string; task: string; required: number; stock: number };
-  people: Record<'field' | 'store' | 'chief' | 'supplier', string>;
+  skipField: boolean;
+  followup: boolean;
+  people: Record<'store' | 'chief' | 'supplier', string>;
   cases: { stage: string; owner: string; steps: DemoStep[] }[];
   calls: {
     status: string;

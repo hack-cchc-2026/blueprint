@@ -6,6 +6,7 @@ import type { PrismaService } from '../prisma/prisma.service';
 export const pilot = () => process.env.SUPPLY_PILOT === 'true';
 
 export const hostedPilot = () => pilot() && process.env.HOSTED_PILOT === 'true';
+export const skipField = () => hostedPilot() && process.env.SUPPLY_SKIP_FIELD === 'true';
 export const PILOT_POLL_MS = 1_000;
 
 // The project and shortage alone can match both a weekly and a purchase-order rule.
@@ -28,10 +29,11 @@ export function assertPilotActive() {
 
 export function pilotRecipient(channel: 'CALL' | 'WHATSAPP', phone: string) {
   const env = process.env;
-  const crew = [env.SUPPLY_FIELD_WORKER_PHONE, env.SUPPLY_WAREHOUSE_KEEPER_PHONE, env.SUPPLY_SITE_CHIEF_PHONE];
+  const crew = skipField() ? [env.SUPPLY_WAREHOUSE_KEEPER_PHONE, env.SUPPLY_SITE_CHIEF_PHONE]
+    : [env.SUPPLY_FIELD_WORKER_PHONE, env.SUPPLY_WAREHOUSE_KEEPER_PHONE, env.SUPPLY_SITE_CHIEF_PHONE];
   const phones = [...crew, env.SUPPLY_SUPPLIER_PHONE];
   return phones.every(value => /^\+[1-9]\d{7,14}$/.test(value || '')) &&
-    new Set(phones).size === 4 && !crew.includes(env.SUPPLY_WHATSAPP_SENDER) &&
+    new Set(phones).size === phones.length && !crew.includes(env.SUPPLY_WHATSAPP_SENDER) &&
     (channel === 'CALL'
       ? phone === env.SUPPLY_SUPPLIER_PHONE && phone === env.VOICE_ALLOWED_DESTINATION
       : crew.includes(phone));
@@ -79,6 +81,7 @@ async function supplyQuestions(db: PrismaService, input: ReplyScope): Promise<Qu
     where: {
       tenantId, projectId: pilot() ? env.SUPPLY_PROJECT_ID : projectId,
       channel: 'WHATSAPP', destination: '+' + fromPhone, reference: reference || { not: null },
+      ...(skipField() && !chief && {stage:{startsWith:'WAREHOUSE_'}}),
       ...(chief && {stage:{in:chiefQuestions}}),
       status: { in: ['SENDING', 'PENDING', 'SENT', 'DELIVERED'] },
       createdAt: { lte: endOfSecond(capturedAt) },
@@ -180,6 +183,9 @@ export async function assertPilotReservation(db: PrismaService, ctx: AuthUserCon
         : !input.sender || '+' + input.sender !== process.env.SUPPLY_WHATSAPP_SENDER)) throw denied();
   const step = await db.supplyStep.findFirst({
     where: {
+      ...(skipField() && channel === 'WHATSAPP' && (destination === process.env.SUPPLY_SITE_CHIEF_PHONE
+        ? { OR: [{ stage: 'REPORT_REVIEW' }, { stage: { startsWith: 'CHIEF_' } }] }
+        : { stage: { startsWith: 'WAREHOUSE_' } })),
       id: stepId, tenantId: ctx.tenantId, projectId, channel, destination, status: 'SENDING', providerJobId: null,
       coordination: {
         ruleId: process.env.SUPPLY_RULE_ID, constraintIds: { equals: [constraintId] }, NOT: { caseKey: { startsWith: 'sim/' } },

@@ -8,10 +8,9 @@ export default async function liveDemo(page, origin) {
   const key = 'a'.repeat(64);
   const at = new Date().toISOString();
   const contact = {
-    field: 'Tomás · Terreno',
-    store: 'Loreto · Bodega',
-    chief: 'Isabel · Jefatura',
-    supplier: 'Daniel · Proveedor',
+    chief: 'Claudio · Jefatura',
+    store: 'Pancho · Bodega',
+    supplier: 'Miguel · Proveedor',
   };
   const work = {
     name: 'Edificio Alerce',
@@ -21,25 +20,72 @@ export default async function liveDemo(page, origin) {
     stock: 8,
   };
   const record = [
-    { role: 'FIELD_WORKER', text: '2 cajas', quantity: { label: '2 cajas', value: 2, comparable: false } },
     { role: 'WAREHOUSE_KEEPER', text: 'Si hay todo disponible' },
     { role: 'WAREHOUSE_CLARIFY', text: '5', quantity: { label: '5 unidades', value: 5, comparable: true } },
     { role: 'SUPPLIER_CALL', text: 'Tengo disponibilidad en tres días.' },
-    { role: 'CHIEF_DECISION', text: '3' },
+    { role: 'CHIEF_DECISION', text: '2' },
   ];
+  const sent = (text) => ({ text, at, delivered: true });
+  const hello = (name) => `👋 Hola ${name}, soy el asistente de Dextraba.\n\n`;
+  const figures =
+    '• *Partida* · REV-02 · Revestimiento en segundo piso\n• *Material* · Cerámicos esmaltados\n' +
+    '• *Plan* · 42 unidades\n• *En bodega* · 8 unidades\n• *Por cubrir* · 34 unidades\n\n';
+  const messages = {
+    REPORT_REVIEW: sent(
+      hello('Claudio') +
+        '*⚠️ Alerta de abastecimiento · Edificio Alerce*\n' +
+        figures +
+        '👉 Bodega informa 5 unidades de Cerámicos esmaltados. El registro indica 8 unidades. Revisar la diferencia.',
+    ),
+    CHIEF_DECISION: sent(
+      hello('Claudio') +
+        '*📋 Decisión de jefatura · Edificio Alerce*\n\n📞 *Miguel · Cerámicos esmaltados*\nDisponibilidad en tres días.\n\n📦 *Bodega* · Registro de 8 unidades. Pancho informó 5 unidades (3 unidades menos).\n📋 *Plan semanal* · 42 unidades. Por cubrir según el conteo físico · 37 unidades.\n\n💬 *¿Qué decisión dejamos registrada?*\n1. Revisar el stock de bodega.\n2. Revisar el faltante del plan semanal.\n3. Revisar ambos datos.\n4. Evaluar una propuesta interna.\n5. Dejar en pausa.',
+    ),
+    CHIEF_PLAN_ACK: sent(
+      hello('Claudio') +
+        '*Edificio Alerce*\n✅ Registramos tu decisión · Revisar el faltante del plan semanal. El ensayo terminó. ¡Gracias por tu ayuda! 🙌',
+    ),
+    WAREHOUSE_KEEPER: sent(
+      hello('Pancho') +
+        '*📦 Revisión de bodega · Edificio Alerce*\n' +
+        figures +
+        '💬 ¿Cuánto material hay disponible físicamente? Avísame si queda alguna guía por ingresar.',
+    ),
+    WAREHOUSE_CLARIFY: sent(hello('Pancho') + '*Edificio Alerce*\n💬 ¿Qué cantidad hay físicamente en bodega?'),
+    WAREHOUSE_KEEPER_ACK: sent(
+      hello('Pancho') +
+        '*Edificio Alerce*\n✅ Recibimos tu respuesta sobre Cerámicos esmaltados.\nRegistramos 5 unidades en bodega.\n¡Gracias por tu ayuda! 🙌',
+    ),
+  };
   const steps = record.map((s) => ({
     stage: s.role,
     channel: s.role === 'SUPPLIER_CALL' ? 'CALL' : 'WHATSAPP',
-    ...(s.role === 'CHIEF_DECISION' && { detail: '¿Qué quieres revisar?' }),
+    message: messages[s.role],
     evidence: true,
     status: 'REPLIED',
     at,
   }));
+  steps.splice(2, 0, {
+    stage: 'WAREHOUSE_KEEPER_ACK',
+    channel: 'WHATSAPP',
+    status: 'SENT',
+    message: messages.WAREHOUSE_KEEPER_ACK,
+    at,
+  });
+  steps.splice(3, 0, {
+    stage: 'REPORT_REVIEW',
+    channel: 'WHATSAPP',
+    status: 'SENT',
+    message: messages.REPORT_REVIEW,
+    at,
+  });
   steps.push(
-    { stage: 'CHIEF_PLAN', channel: 'INTERNAL', status: 'BOTH', at },
-    { stage: 'CHIEF_PLAN_ACK', channel: 'WHATSAPP', status: 'SENT', at },
+    { stage: 'CHIEF_PLAN', channel: 'INTERNAL', status: 'FIELD', at },
+    { stage: 'CHIEF_PLAN_ACK', channel: 'WHATSAPP', status: 'SENT', message: messages.CHIEF_PLAN_ACK, at },
   );
   const state = {
+    skipField: true,
+    followup: true,
     runId: 'one',
     canReset: false,
     hasPrevious: false,
@@ -85,16 +131,16 @@ export default async function liveDemo(page, origin) {
         created: at,
         cases: [
           {
-            stage: 'CONTACT_SUPPLIER',
+            stage: 'CHECK_STOCK',
             owner: 'Jefatura',
-            steps: [...steps.slice(0, 3), { ...steps[3], status: 'PENDING', evidence: false }],
+            steps: steps.slice(0, 1).map((s) => ({ ...s, status: 'SENT', evidence: false })),
           },
         ],
-        calls: [{ status: 'in-progress', at }],
+        calls: [],
       });
       return route.fulfill({ status: 204 });
     }
-    const replies = state.enabled ? record.slice(0, 3) : record;
+    const replies = record.filter((r) => state.cases[0]?.steps.some((s) => s.stage === r.role && s.evidence));
     return route.fulfill({ json: path === 'report' ? replies : state });
   });
   await page.goto(origin + '/live-demo#operador=' + key);
@@ -107,33 +153,68 @@ export default async function liveDemo(page, origin) {
   const checkHeader = async () => {
     const heading = page.locator('.dx-demo-heading');
     await heading.getByText(work.name).waitFor();
-    for (const text of [work.task, work.material, 'Ensayo del', 'Ver ensayo anterior', 'Ocultar demo', 'Ensayo cerrado'])
+    for (const text of [
+      work.task,
+      work.material,
+      'Ensayo del',
+      'Ver ensayo anterior',
+      'Ocultar demo',
+      'Ensayo cerrado',
+    ])
       assert.equal(await heading.getByText(text).count(), 0, text);
   };
   await checkHeader();
   assert.equal(await print.count(), 0);
   assert.ok(!(await page.evaluate((k) => JSON.stringify([localStorage, sessionStorage]).includes(k), key)));
   await button(start).click();
+  await page.getByText(/Pancho y Claudio recibirán mensajes reales/).waitFor();
   await button('Cancelar').click();
   assert.deepEqual(posts, []);
   await button(start).click();
   await page.getByRole('dialog').getByRole('button', { name: start }).click();
-  await page.locator('.dx-demo-stock').getByText('2 cajas', { exact: true }).waitFor();
-  const chat = page.getByRole('region', { name: 'Respuestas del equipo' });
+  const chat = page.getByRole('region', { name: 'Conversaciones de WhatsApp' });
   const phones = chat.getByRole('region');
-  assert.equal(await phones.count(), 3);
-  const [field, store, chief] = [contact.field, contact.store, contact.chief].map((name) =>
-    chat.getByRole('region', { name, exact: true }),
-  );
-  await field.getByText('2 cajas', { exact: true }).waitFor();
-  await store.getByText(record[1].text).waitFor();
-  await store.getByText(record[2].text, { exact: true }).waitFor();
+  assert.equal(await phones.count(), 2);
+  const chief = chat.getByRole('region', { name: contact.chief, exact: true });
   await chief.getByText('Sin mensajes todavía').waitFor();
-  assert.equal(await field.getByText(record[1].text).count(), 0);
-  assert.equal(await store.getByText('2 cajas', { exact: true }).count(), 0);
-  await chat.getByText('Resumen para Tomás').waitFor();
-  await chat.getByText('¿Cuánto falta en terreno?').waitFor();
-  await page.getByText('2/4 respondieron').waitFor();
+  const store = chat.getByRole('region', { name: contact.store, exact: true });
+  await store.getByText(/Hola Pancho/).waitFor();
+  assert.equal(await page.locator('.dx-demo-person').count(), 3);
+  assert.equal(
+    await page
+      .locator('.dx-demo')
+      .getByText(/Cristopher|Terreno/i)
+      .count(),
+    0,
+  );
+  const outbound = store.locator('.dx-demo-out p');
+  assert.equal(await outbound.textContent(), messages.WAREHOUSE_KEEPER.text.replaceAll('*', ''));
+  assert.equal(await outbound.locator('strong').first().textContent(), '📦 Revisión de bodega · Edificio Alerce');
+  assert.equal(await chat.getByText(/Resumen para/).count(), 0);
+  const flight = page.locator('.dx-demo-flight[data-role="store"][data-kind="sent"]');
+  await flight.waitFor({ state: 'attached' });
+  const motion = await page.evaluate(() => !matchMedia('(prefers-reduced-motion: reduce)').matches);
+  const animation = await flight.evaluateHandle((node) => node.getAnimations()[0]);
+  if (motion) assert.ok(await animation.evaluate((a) => a?.animationName === 'dx-demo-travel'));
+  else assert.equal(await flight.isVisible(), false);
+  Object.assign(state.cases[0], {
+    stage: 'CONTACT_SUPPLIER',
+    steps: [...steps.slice(0, 4), { ...steps[4], status: 'PENDING', evidence: false }],
+  });
+  state.calls = [{ status: 'in-progress', at }];
+  await page.locator('.dx-demo-stock').getByText('37 unidades', { exact: true }).waitFor();
+  await store.getByText(record[0].text).waitFor();
+  await store.getByText(record[1].text, { exact: true }).waitFor();
+  await store.getByText(/Recibimos tu respuesta/).waitFor();
+  if (motion) await flight.first().waitFor({ state: 'detached' });
+  await animation.dispose();
+  await page.locator('.dx-demo-person[data-calling="true"]').getByText('Miguel', { exact: true }).waitFor();
+  assert.equal(await page.locator('.dx-demo-flight[data-live="true"][data-kind="call"]').count(), 1);
+  await page.getByText('1/3 respondieron').waitFor();
+  await chief.getByText(/Alerta de abastecimiento/).waitFor();
+  assert.equal(await store.getByText(/Hola Claudio/).count(), 0);
+  assert.equal(await chief.getByText(/Hola Pancho/).count(), 0);
+  assert.equal(await outbound.count(), 3);
   await checkHeader();
   assert.equal(await print.count(), 0);
   await page
@@ -142,11 +223,25 @@ export default async function liveDemo(page, origin) {
     .waitFor();
   if (process.env.QA_DEMO_SCREENSHOTS)
     await page.screenshot({ path: process.env.QA_DEMO_SCREENSHOTS + '-active.png', fullPage: true });
+  assert.equal(
+    await page
+      .locator('.dx-demo')
+      .getByText(/gpt-live-1\.2|Prueba de coordinación|sin pedido real/i)
+      .count(),
+    0,
+  );
   const pause = 'Finalizar seguimiento';
   await button(pause).click();
   await button('Cancelar').click();
   assert.deepEqual(posts, ['start']);
-  // The next poll shows the automatic close after the chief's decision.
+  // The call ends first. Only the chief's decision should finish the demo.
+  state.calls = [{ status: 'completed', at, ended: at, reply: true }];
+  state.cases[0] = { stage: 'REVIEW', steps: [...steps.slice(0, 5), { ...steps[5], status: 'SENT', evidence: false }] };
+  await chief.getByText(/¿Qué decisión dejamos registrada/).waitFor();
+  await page.getByText('2/3 respondieron').waitFor();
+  assert.equal(await print.count(), 0);
+  await page.locator('.dx-demo-flight[data-role="chief"][data-kind="sent"]').last().waitFor({ state: 'attached' });
+  assert.equal(await store.getByText(/¿Qué decisión dejamos registrada/).count(), 0);
   Object.assign(state, {
     enabled: false,
     closed: false,
@@ -157,14 +252,15 @@ export default async function liveDemo(page, origin) {
     cases: [{ stage: 'REVIEW', owner: 'Jefatura', steps }],
     calls: [{ status: 'completed', at, summary: 'Disponibilidad en tres días, entre las 09:00 y las 12:00.' }],
   });
-  await chief.getByText('¿Qué quieres revisar?').waitFor();
-  await chief.getByText('3', { exact: true }).waitFor();
-  assert.equal(await chat.getByText('¿Qué quieres revisar?').count(), 1);
-  assert.equal(await chat.getByText(record[3].text).count(), 0);
-  await page.locator('.dx-demo-call').getByText(record[3].text).waitFor();
-  await page.getByText('4/4 respondieron').waitFor();
+  await print.waitFor();
+  await page.getByText('3/3 respondieron').waitFor();
+  await chief.getByText('2', { exact: true }).waitFor();
+  await chief.getByText(/Registramos tu decisión/).waitFor();
+  assert.equal(await page.locator('.dx-demo-person[data-calling="true"]').count(), 0);
+  assert.equal(await page.locator('.dx-demo-flight[data-live="true"]').count(), 0);
+  assert.equal(await chat.getByText(record[2].text).count(), 0);
+  await page.locator('.dx-demo-call').getByText(record[2].text).waitFor();
   await page.getByText('3 unidades menos', { exact: true }).waitFor();
-  await page.getByText(/Revisar ambos. Seguimiento finalizado/).waitFor();
   assert.equal(await button('Finalizar seguimiento').count(), 0);
   assert.equal(await page.getByText('Borrador de jefatura').count(), 0);
   await print.waitFor();
@@ -182,29 +278,40 @@ export default async function liveDemo(page, origin) {
       .getByText(/Adquisiciones/)
       .count()),
   );
-  for (const width of [1360, 390]) {
+  for (const width of [1360, 1024, 390]) {
     await page.setViewportSize({ width, height: 900 });
+    // Allow the diagram's ResizeObserver to recalculate its animated paths.
+    await page.evaluate(() => new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve))));
     assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), String(width));
-    const boxes = await Promise.all([field, store, chief].map((phone) => phone.boundingBox()));
-    const axis = width === 1360 ? 'x' : 'y';
-    assert.ok(boxes[0][axis] < boxes[1][axis] && boxes[1][axis] < boxes[2][axis]);
-    const panel = await page.locator('.dx-demo').boundingBox();
-    assert.ok(panel.width > width * 0.9, 'The demo should fill the page at ' + width);
+    const phone = await store.boundingBox();
+    const map = await page.locator('.dx-demo-map').boundingBox();
+    const other = await chief.boundingBox();
+    if (width === 1360) assert.ok(other.x + other.width < map.x);
+    assert.ok(width > 600 ? phone.x + phone.width < other.x : phone.y + phone.height < other.y);
     if (process.env.QA_DEMO_SCREENSHOTS)
       await page.screenshot({ path: process.env.QA_DEMO_SCREENSHOTS + '-' + width + '.png', fullPage: true });
   }
-  // A long brief must scroll within its phone and be fully visible in the printed report.
-  const brief = steps.find((step) => step.stage === 'CHIEF_DECISION');
-  const original = brief.detail;
-  brief.detail = 'Informe de jefatura\n' + 'Revisar el faltante de terreno.\n'.repeat(35);
+  // Old event text remains intact in storage but omits the former notice on screen.
+  const initialMessage = steps[0].message;
+  const originalText = initialMessage.text;
+  initialMessage.text =
+    originalText.replace('Dextraba.', 'Dextraba. Prueba de coordinación, sin pedido real.') + '\nHistórico';
   await page.getByRole('button', { name: /Actualizado a las/ }).click();
-  await chief.getByText(/Informe de jefatura/).waitFor();
+  await store.getByText(/Histórico/).waitFor();
+  assert.equal(await store.getByText(/Prueba de coordinación|sin pedido real/).count(), 0);
+  initialMessage.text = originalText;
+  // A long brief must scroll within its phone and be fully visible in the printed report.
+  const brief = steps.find((step) => step.stage === 'WAREHOUSE_KEEPER_ACK');
+  const original = brief.message.text;
+  brief.message.text = 'Informe de bodega\n' + 'Revisar la cantidad disponible.\n'.repeat(35);
+  await page.getByRole('button', { name: /Actualizado a las/ }).click();
+  await store.getByText(/Informe de bodega/).waitFor();
   const isScrollable = (node) => node.scrollHeight > node.clientHeight;
-  assert.ok(await chief.getByRole('list').evaluate(isScrollable));
+  assert.ok(await store.getByRole('list').evaluate(isScrollable));
   await page.emulateMedia({ media: 'print' });
-  assert.equal(await chief.getByRole('list').evaluate(isScrollable), false);
+  assert.equal(await store.getByRole('list').evaluate(isScrollable), false);
   await page.emulateMedia({ media: 'screen' });
-  brief.detail = original;
+  brief.message.text = original;
   const reset = 'Reiniciar ensayo';
   await button(reset).click();
   await page.getByText(/WhatsApp conservará su sesión/).waitFor();
@@ -214,13 +321,19 @@ export default async function liveDemo(page, origin) {
   await page.getByRole('dialog').getByRole('button', { name: reset }).click();
   await button('Activar seguimiento').waitFor();
   assert.deepEqual(posts, ['start', 'reset']);
-  assert.equal(await page.getByText('2 cajas', { exact: true }).count(), 0);
-  assert.equal(await chat.getByText('Sin mensajes todavía').count(), 3);
+  assert.equal(await page.getByText(record[0].text, { exact: true }).count(), 0);
+  assert.equal(await chat.getByText('Sin mensajes todavía').count(), 2);
   assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth));
   if (process.env.QA_DEMO_SCREENSHOTS)
     await page.screenshot({ path: process.env.QA_DEMO_SCREENSHOTS + '-reset.png', fullPage: true });
   await checkHeader();
   assert.equal(await print.count(), 0);
+  // A new web bundle must not start a backend that includes the field contact during a rolling deployment.
+  state.skipField = false;
+  await page.getByRole('button', { name: /Actualizado a las/ }).click();
+  await page.getByText(/aún no está configurado/).waitFor();
+  assert.ok(await button('Activar seguimiento').isDisabled());
+  state.skipField = true;
   await page.goto(origin + '/automatizaciones?demo=obra#operador=' + key);
   await button('Activar seguimiento').waitFor();
   assert.equal(page.url(), origin + '/live-demo');

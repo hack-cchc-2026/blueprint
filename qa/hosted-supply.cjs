@@ -16,16 +16,25 @@ Object.assign(env,{
   SUPPLY_FIELD_WORKER_PHONE:'+56900000002',SUPPLY_WAREHOUSE_KEEPER_PHONE:'+56900000003',SUPPLY_SITE_CHIEF_PHONE:'+56900000004',
   TWILIO_API_KEY_SID:'SK'+'d'.repeat(32),TWILIO_API_KEY_SECRET:'fixture',TWILIO_ACCOUNT_SID:'AC'+'e'.repeat(32),TWILIO_PHONE_NUMBER:'+56900000005'
 });
+const skipField = env.QA_SKIP_FIELD === 'true';
+if (!skipField) env.SUPPLY_SKIP_FIELD = 'false';
+else {
+  // The hosted demo runs without any field contact.
+  delete env.SUPPLY_FIELD_WORKER_PHONE;
+  env.SUPPLY_CHIEF_FOLLOWUP = 'false';
+}
 const busy = env.QA_BUSY_RETRY === 'true';
 const direct = env.QA_DEMO_REPLIES === 'true';
 const chief = direct || env.QA_CHIEF === 'true';
 if(chief)env.SUPPLY_CHIEF_FOLLOWUP='true';
-if (busy || chief) {
+if (busy || chief || skipField) {
   env.SUPPLY_ISOLATE_RUN = 'true';
 }
 const late = env.QA_LATE_REPLY === 'true';
 let selected='1';
+let stockCount=busy ? '8' : '6';
 const received = [];
+const sentBodies = [];
 const dials = [];
 let paused = false;
 let workerStopped = false;
@@ -70,8 +79,37 @@ function bindQueues() {
       replies.delete(data.to);
     }
     received.push(data.to);
+    sentBodies.push(data.message);
     console.log('Simulated WhatsApp',data.to);
     assert.match(data.message,/👋 Hola/);
+    if (skipField) {
+      assert.ok(data.supplyStepId);
+      assert.match(data.message,/^👋 Hola (Pancho|Claudio), soy el asistente de Dextraba\.\n\n\*/);
+      assert.doesNotMatch(data.message,/Cristopher|Prueba de coordinación|sin pedido real/i);
+      if (data.to === '56900000004') {
+        assert.match(data.message,/Hola Claudio/);
+        if (data.supplyReference) {
+          assert.ok(dials.length);
+          assert.match(data.message,busy ? /Miguel.*Pancho.*8 unidades.*42 unidades.*34 unidades/s
+            : /Miguel.*Pancho.*6 unidades.*42 unidades.*36 unidades/s);
+          assert.doesNotMatch(data.message,/terreno/i);
+          setTimeout(()=>queue.add('reply',{projectCode:'OBRA-01',externalId:crypto.randomUUID(),
+            from:data.to+'@c.us',chatName:'QA',isGroup:false,body:'2',timestampIso:new Date().toISOString()}),650);
+        } else if (data.message.includes('Registramos tu decisión')) assert.match(data.message,/Registramos tu decisión.*faltante del plan semanal.*El ensayo terminó/s);
+        else assert.match(data.message,/Alerta de abastecimiento/);
+        return {delivered:true};
+      }
+      assert.equal(data.to,'56900000003');
+      assert.match(data.message,/Hola Pancho/);
+      assert.equal(dials.length,0);
+      if (data.supplyReference) {
+        assert.ok(received.length<=2);
+        const body = received.length===1 ? 'Si hay todo disponible' : stockCount;
+        setTimeout(()=>queue.add('reply',{projectCode:'OBRA-01',externalId:crypto.randomUUID(),
+          from:data.to+'@c.us',chatName:'QA',isGroup:false,body,timestampIso:new Date().toISOString()}),650);
+      } else assert.match(data.message,/Recibimos tu respuesta.*Gracias/s);
+      return {delivered:true};
+    }
     if(chief && dials.length){
       assert.ok(data.to.endsWith('4'),'After the call only the chief may be contacted');
       if(!data.supplyReference){
@@ -155,8 +193,8 @@ async function test(second=false) {
   const r=await Promise.all([call('start','POST'),call('start','POST')]);
   assert.deepEqual(r.map(x=>x.status).sort(),[204,409]);
   assert.equal((await call('start','POST')).status,204);
-  for(let i=0;i<(chief?75:36);i++){
-    await delay(busy||chief ? 1500 : 5000);
+  for(let i=0;i<(chief||skipField?75:36);i++){
+    await delay(busy||chief||skipField ? 1500 : 5000);
     const d=await (await call('status')).json();
     if(busy && !d.claimed && d.cases[0]?.steps.some(s=>s.stage==='WAREHOUSE_KEEPER' && s.status==='REPLIED')){
       const report=await (await call('report')).json();
@@ -164,12 +202,15 @@ async function test(second=false) {
       assert.ok(report.every(s=>!s.text.includes('doritos')));
     }
     console.log('Pilot',d.enabled,d.cases.map(c=>[c.stage,c.steps.map(s=>s.stage+'='+s.status).join(',')]),d.calls.length);
+    if (skipField && d.closed && d.finished) break;
+    if (skipField && !second && !d.cases[0]?.steps.some(s=>s.stage==='CHIEF_PLAN_ACK')) assert.ok(!d.finished);
+    if (skipField && d.calls.length && !d.calls[0].ended) assert.ok(!d.finished && !d.closed);
     if(busy && d.calls.length===1 && d.calls[0].ended && d.cases[0].stage==='REVIEW' && received.includes('56900000004')){
       const retries=await Promise.all([call('retry-busy','POST'),call('retry-busy','POST')]);
       assert.deepEqual(retries.map(x=>x.status).sort(),[204,409]);
       continue;
     }
-    if((!busy || dials.length===2) && dials.length && received.includes('56900000004') && d.calls[0]?.ended && d.cases[0].stage==='REVIEW') {
+    if(!skipField && (!busy || dials.length===2) && dials.length && received.includes('56900000004') && d.calls[0]?.ended && d.cases[0].stage==='REVIEW') {
       assert.ok(d.cases[0].steps.some(s=>s.stage===(busy?'SUPPLIER_CALL_RETRY':'SUPPLIER_CALL') && s.status==='REPLIED'));
       if(!chief || (d.closed && d.finished && d.cases[0].steps.some(s=>s.stage==='CHIEF_PLAN_ACK'&&s.status==='SENT')))break;
     }
@@ -189,12 +230,51 @@ async function test(second=false) {
     }
   }
   const final=await (await call('status')).json();
+  const messages = final.cases[0].steps.filter(s=>s.channel==='WHATSAPP').map(s=>s.message);
+  assert.deepEqual(messages.map(m=>m.text).sort(),sentBodies.slice().sort());
+  assert.ok(messages.every(m=>m.delivered && m.at && !m.to && !m.supplyStepId));
+  sentBodies.length=0;
   assert.equal(final.work.required,42);
   assert.equal(final.work.stock,8);
+  if (skipField) {
+    assert.deepEqual(received, [...Array(3).fill('56900000003'),...Array(second ? 1 : 3).fill('56900000004')]);
+    assert.ok(!final.cases[0].steps.some(s=>s.stage.startsWith('FIELD_')));
+  }
+  if (skipField && second) {
+    assert.ok(final.closed && final.finished && !final.enabled && !final.claimed && final.canReset);
+    assert.equal(dials.length,0);
+    console.log('PASS new warehouse round with sufficient stock closes without a call');
+    return;
+  }
   assert.ok(final.cases[0].steps.some(s=>s.stage===(busy?'SUPPLIER_CALL_RETRY':'SUPPLIER_CALL') && s.status==='REPLIED'));
   if(late)assert.ok(final.cases[0].steps.some(s=>s.stage==='AVAILABILITY_REQUEST'));
   assert.equal((await call('retry-busy','POST')).status,409);
   assert.deepEqual(dials,Array(busy?2:1).fill('+56900000001'));
+  if (skipField) {
+    assert.deepEqual(final.people,{store:'Pancho · Bodega',chief:'Claudio · Jefatura',supplier:'Miguel · Proveedor'});
+    assert.ok(final.skipField && final.finished && final.closed && !final.enabled && final.canReset && paused);
+    assert.ok(final.followup && !final.warning);
+    const evidence=await (await call('report')).json();
+    assert.deepEqual(evidence.map(r=>r.role),['WAREHOUSE_KEEPER','WAREHOUSE_CLARIFY',busy?'SUPPLIER_CALL_RETRY':'SUPPLIER_CALL','CHIEF_DECISION']);
+    console.log('PASS only Pancho and Claudio on WhatsApp, supplier by voice, close on chief decision');
+    if (!busy) {
+      assert.equal((await call('reset','POST')).status,204);
+      for(let i=0;i<80;i++){
+        const next=await call('status').then(r=>r.json()).catch(()=>null);
+        if(next?.connected && next.runId!==final.runId){
+          assert.deepEqual(next.people,final.people);
+          assert.ok(next.skipField && !next.enabled && !next.cases.length);
+          received.length=0;
+          dials.length=0;
+          stockCount='42';
+          return test(true);
+        }
+        await delay(300);
+      }
+      assert.fail('Next warehouse round never became ready');
+    }
+    return;
+  }
   if(chief){
     console.log('Reply to next WhatsApp (ms)',latencies);
     assert.equal(latencies.length,direct?4:5);

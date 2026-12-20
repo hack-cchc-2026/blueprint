@@ -22,6 +22,15 @@ test('one matching real shortage with both replies can advance to a call',()=>{
   }
   assert.equal(nextAction([{...c,steps:steps.map(s=>s.stage==='FIELD_WORKER_ACK'?{...s,stage:'FIELD_WORKER_UNRESOLVED'}:s)}],plan),undefined);
 });
+test('demo needs only the warehouse reply for stock, and the chief alert for discrepancies',()=>{
+  const store = steps.filter(s=>s.stage.startsWith('WAREHOUSE_'));
+  assert.equal(nextAction([{...c,steps:store}],plan,true),'call');
+  assert.equal(nextAction([{...c,steps:store}],plan),undefined);
+  for(const partial of [store.slice(1),store.slice(0,1),[...store,{status:'OPT_OUT'}],[...store,{status:'SAFETY'}]])
+    assert.equal(nextAction([{...c,steps:partial}],plan,true),undefined);
+  assert.equal(nextAction([{...c,stage:'REVIEW',missionId:null,steps:[...store,{stage:'REPORT_REVIEW',status:'SENT'}]}],plan,true),'availability');
+});
+
 test('a discrepancy requires notification of the chief and a separate availability step',()=>{
   const review = {...c,stage:'REVIEW',missionId:null};
   assert.equal(nextAction([review],plan),undefined);
@@ -55,4 +64,44 @@ test('reset requires a completed or stopped run and no live call, pending send o
   assert.ok(!resetAllowed({...done,calls:[]}));
   for(const status of ['PENDING','QUEUED','UNKNOWN','SENDING','OPT_OUT','SAFETY'])
     assert.ok(!resetAllowed({...done,cases:[{steps:[{status}]}]}));
+});
+
+test('only the recorded WhatsApp body for this run, step and recipient reaches the operator', async () => {
+  const { sentMessages } = require('../pilot/portal.cjs');
+  const scope = { tenantId: 'tenant', projectId: plan.projectId };
+  const run = { ...plan, ...scope };
+  const current = { ...c, id: 'case' };
+  const contacts = { FIELD_WORKER: { phone: '+1234' }, WAREHOUSE_KEEPER: { phone: '+5678' } };
+  const step = { id: 'step', stage: 'FIELD_WORKER', destination: '+1234', providerJobId: null };
+  const meta = { direction: 'outbound', to: '1234', supplyStepId: 'step', delivered: true };
+  const body = '👋 Hola.\n\n*Obra*\n¿Cuánto falta?';
+  const event = { externalId: 'out_session_51', rawText: body, capturedAt: new Date(), extractedJson: meta };
+  let events = [event];
+  const db = {
+    supplyStep: { findMany: async ({where}) => {
+      assert.deepEqual(where, {...scope, caseId:'case', channel:'WHATSAPP'});
+      return [step];
+    } },
+    siteEvent: { findMany: async ({where}) => {
+      assert.equal(where.tenantId,scope.tenantId);
+      assert.equal(where.projectId,scope.projectId);
+      assert.equal(where.channel,'WHATSAPP_DM');
+      return events;
+    } },
+  };
+  const read = () => sentMessages(db, run, [current], contacts);
+  assert.deepEqual((await read()).get(step.stage), { text: body, at: event.capturedAt, delivered: true });
+  for (const other of [{ simulated:true }, { direction:'inbound' }, { to:'5678' }, { supplyStepId:'elsewhere' }]) {
+    events = [{ ...event, extractedJson: { ...meta, ...other } }];
+    assert.equal((await read()).size, 0);
+  }
+  for (const edited of [{projectId:'other'}, {simulated:true}, {ruleId:'other'}, {constraintIds:['other']}]) {
+    assert.equal((await sentMessages({},run,[{...current,...edited}],contacts)).size,0);
+  }
+  step.providerJobId = '51';
+  const legacy = { ...event, extractedJson: { direction:'outbound', to:'1234' } };
+  events = [legacy, { ...legacy, externalId:'out_session_151', rawText:'different job' }];
+  assert.equal((await read()).get(step.stage).text,body);
+  events.push({ ...legacy, externalId:'out_other_51' });
+  assert.equal((await read()).size,0);
 });
