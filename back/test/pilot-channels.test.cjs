@@ -175,9 +175,12 @@ test('pilot stores plain crew replies to one active question and suppresses the 
   assert.equal(forwarded[0].capturedAt.toISOString(), direct.timestampIso);
   await wa.handleInbound({ ...direct, externalId: 'legacy', body: direct.body + ' #D12345678' });
   assert.equal(inbox.length, 2);
+  await wa.handleInbound({ ...direct, externalId: 'stock', body: 'Si hay todo disponible' });
+  assert.equal(inbox[2].rawText, 'Si hay todo disponible');
+  assert.equal(forwarded[2].text, inbox[2].rawText);
   process.env.SUPPLY_PILOT_EXPIRES_AT = new Date(Date.now() - 1000).toISOString();
   await wa.handleInbound(direct);
-  assert.equal(inbox.length, 2);
+  assert.equal(inbox.length, 3);
   assert.deepEqual(jobs, []);
 });
 

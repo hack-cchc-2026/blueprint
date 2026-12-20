@@ -32,6 +32,14 @@ const pendingGuide =
   /\bguias? (?:de despacho|pendientes?|por ingresar|sin ingresar|sin registrar|por registrar|ingresad[ao]s?)\b|\bpendiente (?:una |la )?guia\b/;
 const affirmativePrefix = /^si[,!]? /;
 
+// This describes coverage, not a count. Match the whole reply so statements
+// about unrelated people or items never consume a warehouse question.
+function describesAvailability(text: string) {
+  const value = text.replace(/^[¡¿]/, '').replace(affirmativePrefix, '').replace(/[.!?]+$/, '');
+  return /^(?:en bodega[, ]+)?(?:(?:hay|queda|tenemos|tengo|esta|estan) )?(?:tod[oa]s?|todo el material|lo necesario|suficiente)(?: (?:esta |estan )?disponibles?)?(?: en bodega)?$/.test(value)
+    || /^(?:hay|tenemos|tengo|esta|estan) disponibles?(?: en bodega)?$/.test(value);
+}
+
 export function stopRequested(text: string) {
   return /\b(?:no (?:me )?(?:escribas|escriban|contactes|contacten|mandes|envies)|no quiero (?:mas )?(?:mensajes|recibir)|deja de (?:escribir|enviar)|dame de baja|baja de avisos|stop)\b/.test(
     clean(text),
@@ -63,6 +71,7 @@ export function relatedReply(raw: string, stage: string, material: string, unit:
   )
     return true;
   if (yes.test(text) || numberOnly.test(text)) return true;
+  if (stage.startsWith('WAREHOUSE') && describesAvailability(text)) return true;
   if (stage.startsWith('WAREHOUSE') && warehouseCount(text, { material, unit }) != null) return true;
   if (stage.startsWith('SUPPLIER'))
     return (
@@ -115,7 +124,8 @@ export function relatedReply(raw: string, stage: string, material: string, unit:
 }
 
 function warehouseCount(text: string, c: Pick<Need, 'material' | 'unit'>) {
-  const value = text.replace(/^simulacion\. /, '').replace(/^(?:confirmo )?stock fisico de /, '');
+  const value = text.replace(/^simulacion\. /, '').replace(/^(?:confirmo )?stock fisico de /, '')
+    .replace(/^(?:(?:hay|son|tenemos|tengo) )?(?:las|los) (?=\d)/, '');
   const found = value.match(confirmation);
   if (
     !found ||
@@ -160,6 +170,9 @@ export function crewDecision(role: CrewRole, c: Need, codes: string[], steps: Ev
       : undefined;
   if (yes.test(text) && previousCount != null) text = amount(Number(String(previousCount).replace(',', '.')));
   if (!field && /^(?:no (?:hay|queda) nada|sin stock|no tenemos stock)[.!]*$/.test(text)) text = amount(0);
+  if (!field && turns.length === 1 && describesAvailability(text))
+    return ask('Para comprobarlo, ¿qué cantidad de ' + c.material +
+      ' hay físicamente en bodega? Indícame el número y la unidad.');
   if (
     field &&
     /^(?:ya )?(?:no falta nada|no necesitamos (?:nada|mas)(?: material)?|ya tenemos todo|ya llego todo)[.!]*$/.test(

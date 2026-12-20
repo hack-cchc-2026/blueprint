@@ -47,6 +47,15 @@ require('node:child_process').spawn = (exe,args) => {
       assert.match(data.message,/Recibimos tu respuesta.*Gracias/s);
       return {delivered:true};
     }
+    if(busy && data.supplyReference && data.to.endsWith('3')) {
+      const round = received.filter(n=>n===data.to).length;
+      assert.ok(round<=2);
+      if(round===2) assert.match(data.message,/cantidad.*físicamente en bodega/);
+      setTimeout(()=>queue.add('reply',{projectCode:'OBRA-01',externalId:crypto.randomUUID(),
+        from:data.to+'@c.us',chatName:'QA',isGroup:false,
+        body:round===1?'Si hay todo disponible':'Hay 8 unidades',timestampIso:new Date().toISOString()}),650);
+      return {delivered:true};
+    }
     if(busy && data.supplyReference && data.to.endsWith('2')) {
       const round = received.filter(n=>n===data.to).length;
       const send = body=>queue.add('reply',{projectCode:'OBRA-01',externalId:crypto.randomUUID(),
@@ -85,6 +94,7 @@ async function test() {
     await delay(500);
   }
   assert.equal((await fetch('http://localhost:3000/status')).status,401);
+  assert.equal((await fetch('http://localhost:3000/report')).status,401);
   const r=await Promise.all([call('start','POST'),call('start','POST')]);
   assert.deepEqual(r.map(x=>x.status).sort(),[204,409]);
   assert.equal((await call('start','POST')).status,204);
@@ -96,6 +106,11 @@ async function test() {
       await db.$disconnect();
     }
     const d=await (await call('status')).json();
+    if(busy && !d.claimed && d.cases[0]?.steps.some(s=>s.stage==='WAREHOUSE_KEEPER' && s.status==='REPLIED')){
+      const report=await (await call('report')).json();
+      assert.ok(report.some(s=>s.role==='WAREHOUSE_KEEPER' && s.text==='Si hay todo disponible'));
+      assert.ok(report.every(s=>!s.text.includes('doritos')));
+    }
     console.log('Pilot',d.enabled,d.cases.map(c=>[c.stage,c.steps.map(s=>s.stage+'='+s.status).join(',')]),d.calls.length);
     if(busy && d.calls.length===1 && d.calls[0].ended && d.cases[0].stage==='REVIEW' && received.includes('56900000004')){
       const retries=await Promise.all([call('retry-busy','POST'),call('retry-busy','POST')]);
@@ -125,9 +140,11 @@ async function test() {
   if(late)assert.ok(final.cases[0].steps.some(s=>s.stage==='AVAILABILITY_REQUEST'));
   assert.equal((await call('retry-busy','POST')).status,409);
   assert.deepEqual(dials,Array(busy?2:1).fill('+56900000001'));
-  assert.deepEqual(received.sort(),[...(busy ? ['56900000002'] : []),'56900000002','56900000002','56900000003','56900000003','56900000004']);
+  assert.deepEqual(received.sort(),[...(busy ? ['56900000002'] : []),'56900000002','56900000002',...(busy ? ['56900000003'] : []),'56900000003','56900000003','56900000004']);
   const evidence=await (await call('report')).json();
-  assert.equal(evidence.length,busy?4:3);
+  assert.equal(evidence.length,busy?5:3);
+  if(busy)assert.ok(evidence.some(s=>s.role==='WAREHOUSE_KEEPER' && s.text==='Si hay todo disponible'));
+  if(busy)assert.ok(evidence.some(s=>s.role==='WAREHOUSE_CLARIFY' && s.text==='Hay 8 unidades'));
   assert.ok(evidence.every(s=>!s.text.includes('doritos')));
   if(busy)assert.ok(evidence.some(s=>s.role==='FIELD_CLARIFY' && s.text==='Sí'));
   assert.ok(evidence.some(s=>s.text==='Tengo disponibilidad para el jueves'));

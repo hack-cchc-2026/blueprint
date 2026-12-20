@@ -51,6 +51,21 @@ test('an affirmative only resolves a previously stated quantity in a closed ques
   assert.equal(decide(field, 'No falta nada').kind, 'review');
 });
 
+test('warehouse coverage is recorded without inventing a physical quantity', () => {
+  for (const text of ['Si hay todo disponible', 'Sí, hay todo disponible.', 'Tenemos todo', 'Todo está disponible', 'Hay suficiente en bodega']) {
+    assert.equal(related(store, text), true, text);
+    const question = decide(store, text);
+    assert.equal(question.stage, 'WAREHOUSE_CLARIFY');
+    assert.match(question.detail, /cantidad.*físicamente en bodega/);
+    assert.doesNotMatch(question.detail, /\d/);
+    assert.equal(decide(store, text, 'Sí').stage, 'WAREHOUSE_CLARIFY_2');
+    assert.equal(decide(store, text, '8 unidades').kind, 'confirmed');
+    assert.equal(decide(store, text, 'Las 42').kind, 'review');
+  }
+  for (const text of ['Si hay todo disponible para el partido', 'Mañana estoy disponible', 'Tenemos todo para el asado'])
+    assert.equal(related(store, text), false, text);
+});
+
 test('a stock discrepancy asks for physical confirmation before a review', () => {
   const clarification = decide(store, 'Hay 7 disponible');
   assert.equal(clarification.stage, 'WAREHOUSE_CLARIFY');

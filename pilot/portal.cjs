@@ -154,7 +154,7 @@ async function attach(app, stop) {
   // Do not expose unrelated chats, the device session or provider credentials.
   async function report() {
     const run = await read();
-    if (!run?.claimed) throw Error('No call');
+    if (!run) throw Error('No run');
     const {plan,ctx} = run;
     const cases = await monitor.list(ctx,plan.projectId);
     if (cases.length!==1 || cases[0].simulated || cases[0].ruleId !== plan.ruleId ||
