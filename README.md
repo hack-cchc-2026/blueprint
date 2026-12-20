@@ -105,6 +105,8 @@ En **Trabas y Decisiones**, autoriza el despacho o aprueba la medida del simulad
 
 En una obra con inventario local, abre **Obras y Edificios** y registra la entrada del material existente. Selecciona la OC y agrega la guía. Para probar una recepción parcial de la OC-412, registra 6 WC y luego los otros 9 con otra guía. Si usas el ERP conectado, registra la recepción en el simulador del ERP y vuelve a subir el plan para consultar el nuevo saldo.
 
+Para que el equipo mantenga la coordinación aunque se cierre el navegador, abre **Automatizaciones → Coordinar abastecimiento**. Selecciona la obra, simula los contactos y activa la regla cuando corresponda. En **Seguimiento de obra** verás el saldo, las respuestas de terreno y bodega, la propuesta del proveedor y los vencimientos. [Cómo configurar los agentes y validar sus decisiones](docs/seguimiento-de-obra.md#coordinación-continua).
+
 En **Seguimiento**, completa la tarea con el comprobante y verifica la entrega con el rol de jefatura o administración de obra. [Consulta los estados, permisos y pruebas de cierre](docs/seguimiento-de-obra.md).
 
 ## Qué más puedes probar

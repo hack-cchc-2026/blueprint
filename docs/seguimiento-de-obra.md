@@ -34,12 +34,38 @@ Al publicar, los avisos quedan desactivados por defecto. Para activarlos, admini
 
 Los avisos por decisión económica siguen las reglas de notificación de decisiones. La aprobación guarda un aviso único en la misma transacción. Tras un reinicio, la API recupera los pendientes. Si la entrega real quedó incierta, el estado `REVIEW` requiere revisar el proveedor antes de repetir la comunicación.
 
+## Coordinación continua
+
+La migración `0016_continuous_supply` incorpora el cargo de obrero y conserva el estado de cada coordinación en PostgreSQL. Las reglas existentes siguen con su configuración anterior. Cada regla continua se guarda pausada y se activa por obra en **Automatizaciones → Coordinar abastecimiento**. La simulación muestra qué órdenes y personas coinciden, los teléfonos enmascarados, los motivos de exclusión y los modos de los canales.
+
+1. Asigna una persona activa a terreno y otra a bodega. Para el resumen opcional asigna una jefatura de obra. En Contactos vincula al proveedor con la empresa de la orden. Resuelve duplicados antes de activar.
+2. Elige entre faltantes semanales publicados con avisos y órdenes abiertas atrasadas o sin despacho. Para ensayar el ciclo con el navegador cerrado usa ambos canales en modo simulado. Para contactar por WhatsApp real se necesita administración de empresa u operaciones con emisor vinculado. El piloto de voz requiere administración de empresa.
+3. Revisa las coincidencias y el horario. La activación incluye órdenes ya abiertas. La API revisa reglas cada minuto y vuelve a los casos pendientes cada 15 segundos, por lotes de hasta 25. Procesa hasta cuatro obras en paralelo. La carga semanal también despierta el seguimiento. Las fechas y el stock del ERP se actualizan al consultar la fuente en una nueva carga.
+4. Abre **Automatizaciones → Seguimiento de obra**. La prioridad considera fechas de necesidad, tareas y compromisos, existencias y efecto en la ruta crítica. La cronología separa intentos, respuestas, guía, aprobación y verificación. Pausar detiene la regla. Cancelar requiere motivo y conserva lo ocurrido. Un envío ya aceptado por el canal puede seguir su curso.
+
+| Agente | Evidencia de entrada | Decisión y retorno al equipo |
+| --- | --- | --- |
+| Planificación | Demanda, OC, SKU, existencias asignadas, calendario y ruta crítica | Ordena casos por riesgo dentro del lote de la obra. Agrupa las partidas de una orden y evita repetir contactos por una reimportación. |
+| Terreno | Respuesta individual con código, partida, material y cantidad | Pide una aclaración cuando faltan datos. Una corrección deja la gestión en revisión. |
+| Bodega | Stock registrado, confirmación física y guías | Solicita registrar guías pendientes. Un cambio de saldo previo a la llamada interrumpe la consulta. El plazo de respuesta es de 15 minutos hábiles. |
+| Adquisiciones y voz | Proveedor de la OC y turnos de voz del interlocutor | Pregunta cantidad, fecha y hora. Distingue despacho de llegada, muestra lo que queda sin compromiso y conserva la evidencia para validación humana. |
+| Logística | Tareas autorizadas, fecha prometida, entregas parciales y alertas HSE | Actualiza el saldo con las recepciones, informa a jefatura una vez por vencimiento habilitado y comunica el cierre verificado a terreno. |
+
+Si cambia el emisor, se pierde el permiso o el canal queda incierto, revisa la pausa o el motivo en la bandeja. Corrige la asignación y aporta el respaldo antes de reanudar. Tras un contacto incierto se conserva la reserva y la gestión continúa con validación humana. Una llamada sin respuesta comprobada solo puede pasar a WhatsApp cuando se eligió ese respaldo y se opera fuera del ensayo restringido. Una solicitud de baja detiene el contacto.
+
+La aprobación de la alerta crea la tarea. Adquisiciones puede aceptar o corregir la fecha con evidencia. Solo las guías y la conciliación de existencias modifican la cobertura. Si llegó todo antes de que se creara una tarea o solo se gestionaba una orden, **Verificar recepción** pide respaldo de jefatura o administración de obra. Las tareas existentes siguen requiriendo cumplimiento y verificación. La liberación de un bloqueo de seguridad requiere al rol habilitado.
+
+[Plan y estado del ensayo](superpowers/plans/2026-12-19-flujo-agentico-de-obra.md) · [Prueba aislada con escenario configurable](../qa/README.md#continuous-supply-rehearsal).
+
 ## Integración y actualización
 
 Las rutas llevan el prefijo `/api/v1` y la sesión de la persona que opera.
 
 | Ruta | Entrada |
 | --- | --- |
+| `GET /automations/supply?projectId=…` | Casos, prioridad, evidencia, plazos e historial de la obra |
+| `POST /automations/supply/:id/action` | `CANCEL`, `RESUME` o `VERIFY_RECEIPT` con un `reason` |
+| `POST /automations/missions/:id/trial-call` | Administración de empresa, misión en espera de autorización, encabezado privado de ensayo y cuerpo vacío |
 | `POST /planning/weekly/review` | Formulario con `projectId` y `file` |
 | `GET /planning/weekly/recipients?projectId=…` | Reglas y destinatarios aplicables |
 | `POST /planning/weekly/upload` | Formulario de revisión con `autoDispatch` opcional |
