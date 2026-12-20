@@ -82,7 +82,7 @@ function resetAllowed(state) {
   return !state.cases.some(c=>c.steps.some(s=>['SAFETY','OPT_OUT','UNKNOWN','SENDING','QUEUED','PENDING'].includes(s.status)));
 }
 
-async function attach(app, stop, rounds, reload) {
+async function attach(app, pauseTraffic, rounds, reload) {
   const { fixtureOptions } = require('../qa/private-supply-setup.cjs');
   const service = (path, name) => app.get(require('../api/dist/' + path)[name]);
   const db = service('prisma/prisma.service','PrismaService');
@@ -150,7 +150,7 @@ async function attach(app, stop, rounds, reload) {
     }
     clearInterval(timer);
     clearTimeout(cutoff);
-    await stop();
+    pauseTraffic();
   }
   async function retryBusy() {
     const run = await read();
@@ -201,7 +201,7 @@ async function attach(app, stop, rounds, reload) {
   const initial = await read();
   if (followup) await reconcileClosedDraft(db, initial);
   const active = !expired() && !initial?.stopped;
-  // A restart after the last receipt needs only the report, not a fresh QR.
+  // A completed round keeps its device but has no permission to send.
   async function decisionRecorded(plan) {
     const steps = await db.supplyStep.findMany({where:{tenantId:plan.tenantId,projectId:plan.projectId,
       coordination:{ruleId:plan.ruleId,constraintIds:{equals:[plan.constraintId]}},
@@ -229,7 +229,7 @@ async function attach(app, stop, rounds, reload) {
       });
     },1000);
     timer.unref();
-    cutoff = setTimeout(stop,Math.max(0,Date.parse(expires)-Date.now())).unref();
+    cutoff = setTimeout(pauseTraffic,Math.max(0,Date.parse(expires)-Date.now())).unref();
   }
   // Operator-only report. Read just the responses associated with this run.
   // Do not expose unrelated chats, the device session or provider credentials.
@@ -252,7 +252,8 @@ async function attach(app, stop, rounds, reload) {
     const closed = expired() || !!run?.stopped;
     const cases = run ? await monitor.list(run.ctx,run.plan.projectId) : [];
     const finished=!!(run?.claimed && (!followup || cases.some(c=>decisionComplete(c.steps))));
-    const state = closed || finished ? {connected:false,status:'OFFLINE',qr:null} : await device();
+    const state = await device();
+    if (closed || finished) state.qr = null;
     const calls = run ? (await voice.getStatus(run.ctx,key)).recentCalls : [];
     const work = {name:site.name,material:config.material,task:config.task,unit:'unidad',
       required:run?.plan.required ?? site.required ?? config.required,stock:run?.plan.stock ?? site.stock ?? config.stock};

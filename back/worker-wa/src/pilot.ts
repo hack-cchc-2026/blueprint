@@ -34,20 +34,25 @@ export function supplyPilot(store?: ReferenceStore) {
   ]);
   const chief = phone(env.SUPPLY_SITE_CHIEF_PHONE);
   const decisions = env.HOSTED_PILOT === 'true' && env.SUPPLY_CHIEF_FOLLOWUP === 'true';
+  const hosted = env.HOSTED_PILOT === 'true';
+  let paused = hosted && env.WA_ROUND_IDLE === 'true';
   const utc = env.SUPPLY_PILOT_EXPIRES_AT || '';
   const expiry = Date.parse(utc);
   if (env.SUPPLY_PILOT !== 'true' || !store || !projectId?.trim() ||
       allowed.size !== 3 || allowed.has(sender) ||
       (env.SUPPLY_SUPPLIER_PHONE && allowed.has(phone(env.SUPPLY_SUPPLIER_PHONE))) ||
-      !Number.isFinite(expiry) || expiry <= Date.now() ||
+      !Number.isFinite(expiry) || (!paused && expiry <= Date.now()) ||
       new Date(expiry).toISOString() !== utc.replace(/(\d\d:\d\d:\d\d)Z$/, '$1.000Z')) {
     throw denied();
   }
   const key = (ref: string) => 'destraba:wa:pilot:' + projectId + ':' + expiry + ':' + ref;
-  const active = (client: Client) => Date.now() < expiry && client.info?.wid?.user === sender;
+  const linked = (client: Client) => client.info?.wid?.user === sender;
+  const active = (client: Client) => !paused && Date.now() < expiry && linked(client);
   return {
     active,
-    expired: () => Date.now() >= expiry,
+    visible: (client: Client) => hosted ? linked(client) : active(client),
+    pause: () => { paused = true; },
+    expired: () => !hosted && Date.now() >= expiry,
     checkJob(client: Client, job: WaOutboundJob) {
       if (!active(client) || job.projectId !== projectId || job.chatId != null || job.media != null ||
           !allowed.has(job.to) || typeof job.message !== 'string' ||

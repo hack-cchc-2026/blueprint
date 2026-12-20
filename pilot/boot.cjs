@@ -26,8 +26,28 @@ async function boot() {
   env.REDIS_URL = redis.href;
   const rounds = await openRounds({ ...env });
   let shuttingDown = false;
-  let dispose;
+  let dispose, worker, restartTimer;
+  let idle = false, launching = false;
+  function startWorker() {
+    if (shuttingDown || worker || launching) return;
+    const workerEnv = Object.fromEntries(
+      Object.entries(env).filter(([k]) =>
+        /^(PATH|HOME|NODE_ENV|HOSTED_PILOT|REDIS_URL|PUPPETEER_.*|WA_.*|SUPPLY_(CHIEF_FOLLOWUP|PILOT|PILOT_EXPIRES_AT|WHATSAPP_SENDER|PROJECT_ID|.*_PHONE))$/.test(
+          k,
+        ),
+      ),
+    );
+    workerEnv.WA_ROUND_IDLE = idle || Date.now() >= Date.parse(env.SUPPLY_PILOT_EXPIRES_AT) ? 'true' : 'false';
+    worker = spawn(process.execPath, ['worker-wa/dist/main.js'], {
+      stdio: ['ignore', 'inherit', 'inherit', 'ipc'], env: workerEnv,
+    });
+    worker.once('exit', () => {
+      worker = undefined;
+      if (!shuttingDown) restartTimer = setTimeout(startWorker, 5000);
+    });
+  }
   async function launch() {
+    launching = true;
     delete env.SUPPLY_RULE_ID;
     delete env.SUPPLY_CONSTRAINT_ID;
     Object.assign(env, rounds.settings);
@@ -36,44 +56,43 @@ async function boot() {
     const { attachVoiceMediaStreamServer } = require('../api/dist/voice/voice-realtime.bridge');
     const app = await NestFactory.create(AppModule, { logger: ['warn', 'error'] });
     app.setGlobalPrefix('api/v1');
-    let worker, stopped;
-    const stop = () => {
-      if (!worker || stopped) return stopped;
-      stopped = new Promise((resolve) => {
-        if (worker.exitCode != null || worker.signalCode != null) return resolve();
-        worker.once('exit', resolve);
-        const result = worker.kill('SIGTERM');
-        if (result?.then) result.then(resolve, resolve);
-      });
-      return stopped;
-    };
     const reload = async () => {
       await dispose();
       if (!shuttingDown) await launch();
     };
-    const portal = await require('./portal.cjs').attach(app, stop, rounds, () => reload().catch(fail));
+    // Pause the round without revoking the linked device. A new round
+    // starts a fresh queue consumer against the same LocalAuth profile.
+    idle = false;
+    function pauseTraffic() {
+      idle = true;
+      if (worker?.connected) worker.send('pause-round');
+    }
+    const portal = await require('./portal.cjs').attach(app, pauseTraffic, rounds, () => reload().catch(fail));
     dispose = async () => {
       portal.dispose();
-      await stop();
       await app.close();
     };
     attachVoiceMediaStreamServer(app);
     await app.listen(Number(env.PORT), '0.0.0.0');
-    if (portal.active) {
-      const workerEnv = Object.fromEntries(
-        Object.entries(env).filter(([k]) =>
-          /^(PATH|HOME|NODE_ENV|HOSTED_PILOT|REDIS_URL|PUPPETEER_.*|WA_.*|SUPPLY_(CHIEF_FOLLOWUP|PILOT|PILOT_EXPIRES_AT|WHATSAPP_SENDER|PROJECT_ID|.*_PHONE))$/.test(
-            k,
-          ),
-        ),
-      );
-      worker = spawn(process.execPath, ['worker-wa/dist/main.js'], { stdio: 'inherit', env: workerEnv });
-      worker.once('exit', () => console.log('Worker finalizado.'));
+    idle ||= !portal.active;
+    launching = false;
+    if (worker?.connected) {
+      worker.send({ type:'new-round', projectId:env.SUPPLY_PROJECT_ID, expires:env.SUPPLY_PILOT_EXPIRES_AT });
+    } else {
+      startWorker();
     }
     console.log('Piloto preparado.');
   }
   process.once('SIGTERM', async () => {
     shuttingDown = true;
+    clearTimeout(restartTimer);
+    if (worker && worker.exitCode == null && worker.signalCode == null) {
+      await new Promise(resolve => {
+        worker.once('exit', resolve);
+        const result = worker.kill('SIGTERM');
+        if (result?.then) result.then(resolve, resolve);
+      });
+    }
     await dispose?.();
     await rounds.close();
     process.exit(0);

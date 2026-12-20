@@ -27,10 +27,27 @@ const late = env.QA_LATE_REPLY === 'true';
 let selected='1';
 const received = [];
 const dials = [];
+let paused = false;
+let workerStopped = false;
 const replies = new Map();
 const latencies = [];
 require('node:child_process').spawn = (exe,args) => {
   assert.equal(args[0],'worker-wa/dist/main.js');
+  const child = new (require('node:events').EventEmitter)();
+  let close = bindQueues();
+  child.connected = true;
+  child.send = async message => {
+    if (message === 'pause-round') { paused = true; return; }
+    assert.ok(paused && !workerStopped);
+    assert.equal(message.type,'new-round');
+    assert.equal(message.projectId,env.SUPPLY_PROJECT_ID);
+    await close();
+    close = bindQueues();
+  };
+  child.kill = () => { workerStopped = true; return close(); };
+  return child;
+};
+function bindQueues() {
   const { getWaConfig, WA_QUEUES } = require('@destraba/shared');
   const { redisUrl, prefix, statusKey } = getWaConfig();
   if (busy) {
@@ -113,9 +130,12 @@ require('node:child_process').spawn = (exe,args) => {
   },opts);
   redis.set(statusKey,JSON.stringify({status:'CONNECTED',sessionId:'test',qrDataUrl:null,
     info:{pushname:'QA',number:'56900000001'},updatedAt:new Date().toISOString()}));
-  worker.kill=()=>worker.close();
-  return worker;
-};
+  paused = false;
+  return async () => {
+    await Promise.all([worker.close(),queue.close()]);
+    redis.disconnect();
+  };
+}
 require('./api/dist/voice/voice.service').VoiceService.prototype.getTwilioClient = () => ({
   calls:{create:async request => {dials.push(request.to);return {sid:'CA'+'a'.repeat(32),status:'queued'}}}
 });
@@ -187,6 +207,7 @@ async function test(second=false) {
     assert.ok(!evidence.some(s=>s.text.includes('partido')));
     const steps=final.cases[0].steps;
     assert.ok(final.closed && !final.enabled && final.canReset);
+    assert.ok(final.connected && paused && !workerStopped, 'Closed round must keep WhatsApp linked and idle');
     assert.equal(steps.filter(s=>s.stage==='CHIEF_PLAN_ACK'&&s.status==='SENT').length,1);
     assert.equal(steps.filter(s=>s.stage==='CHIEF_DECISION').length,1);
     assert.equal(steps.find(s=>s.stage==='CHIEF_PLAN').status,direct?(second?'DRAFT':'STOCK'):'BOTH');

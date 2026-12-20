@@ -327,3 +327,41 @@ test('only a new post-call decision opens a private chief reply window', async t
   await setImmediate();
   assert.deepEqual(received.map(m=>m.body),['3']);
 });
+
+test('hosted round stops traffic without logging out the linked device', async t => {
+  configure(t, { HOSTED_PILOT:'true', WA_ROUND_IDLE:'false' });
+  const { session, client, job, received, inbound, states } = await setup(t);
+  let logouts = 0, destroyed = 0;
+  client.logout = async () => { logouts++; };
+  client.destroy = async () => { destroyed++; };
+  await session.send(job);
+  session.pauseRound();
+  inbound();
+  await setImmediate();
+  assert.deepEqual(received, []);
+  await assert.rejects(session.send({...job, message:plainQuestion}));
+  assert.equal(states.at(-1).status, 'CONNECTED');
+  assert.equal(destroyed, 0);
+  process.env.SUPPLY_PROJECT_ID = 'next-project';
+  await session.switchRound();
+  const nextId = states.at(-1).sessionId;
+  assert.notEqual(nextId, job.sessionId);
+  assert.equal(states.at(-1).status, 'CONNECTED');
+  assert.equal(destroyed, 0);
+  inbound();
+  await setImmediate();
+  assert.deepEqual(received, []);
+  await assert.rejects(session.send(job));
+  await assert.rejects(session.send({...job, sessionId:nextId}));
+  await session.send({...job, sessionId:nextId, projectId:'next-project'});
+  await session.stop();
+  assert.equal(destroyed, 1);
+  assert.equal(logouts, 0);
+});
+
+test('hosted standby can restore an expired device without reopening its round', async t => {
+  configure(t, { HOSTED_PILOT:'true', WA_ROUND_IDLE:'true', SUPPLY_PILOT_EXPIRES_AT:new Date(0).toISOString() });
+  const { session, job, states } = await setup(t);
+  assert.equal(states.at(-1).status, 'CONNECTED');
+  await assert.rejects(session.send(job));
+});

@@ -65,7 +65,7 @@ async function inboundMessage(client: Client, msg: Message): Promise<WaInboundJo
 
 export class WhatsappSession {
   private client?: Client;
-  private readonly pilot: ReturnType<typeof supplyPilot>;
+  private pilot: ReturnType<typeof supplyPilot>;
   private state: Omit<WaStatus, 'updatedAt'> = { status: 'OFFLINE', qrDataUrl: null, info: null };
   private revision = 0;
   private changedAt = 0;
@@ -77,7 +77,7 @@ export class WhatsappSession {
     private readonly createClient: () => Client,
     private readonly publish: (state: WaStatus) => Promise<unknown>,
     private readonly receive: (data: WaInboundJob) => Promise<unknown>,
-    store?: Pick<Redis, 'get' | 'set'>,
+    private readonly store?: Pick<Redis, 'get' | 'set'>,
   ) {
     this.pilot = supplyPilot(store);
   }
@@ -85,7 +85,7 @@ export class WhatsappSession {
   private async report() {
     try {
       const blocked = this.pilot && (this.pilot.expired() ||
-        (this.state.status === 'CONNECTED' && (!this.client || !this.pilot.active(this.client))));
+        (this.state.status === 'CONNECTED' && (!this.client || !this.pilot.visible(this.client))));
       const state = blocked ? { status: 'OFFLINE' as const, qrDataUrl: null, info: null } : this.state;
       await this.publish({ ...state, updatedAt: new Date().toISOString() });
     } catch {
@@ -136,12 +136,13 @@ export class WhatsappSession {
         info: { pushname: client.info?.pushname || 'Destraba', number: client.info?.wid?.user || '' },
       }).then(async () => {
         if (!this.pilot || process.env.HOSTED_PILOT !== 'true') return;
+        const round = this.pilot;
         for (const to of (process.env.WA_PENDING_REPLIES || '').split(',').filter(Boolean)) {
           for (const ms of [3000, 12000, 30000]) {
             await new Promise(resolve => setTimeout(resolve, ms));
-            if (this.stopped || this.client !== client || !this.pilot.active(client)) return;
-            const job = await this.pilot.recover(client, to).catch(() => null);
-            if (job && this.client === client && this.pilot.active(client)) {
+            if (this.stopped || this.client !== client || round !== this.pilot || !round.active(client)) return;
+            const job = await round.recover(client, to).catch(() => null);
+            if (job && this.client === client && round === this.pilot && round.active(client)) {
               await this.receive(job);
               break;
             }
@@ -152,9 +153,10 @@ export class WhatsappSession {
     client.on('auth_failure', () => this.reconnect('AUTH_FAILURE'));
     client.on('disconnected', () => this.reconnect('DISCONNECTED'));
     client.on('message', (msg: Message) => {
-      const incoming = this.pilot ? this.pilot.receive(client, msg) : inboundMessage(client, msg);
+      const round = this.pilot;
+      const incoming = round ? round.receive(client, msg) : inboundMessage(client, msg);
       void incoming.then(data => {
-        if (!data || (this.pilot && (this.client !== client || this.state.status !== 'CONNECTED' ||
+        if (!data || round !== this.pilot || (this.pilot && (this.client !== client || this.state.status !== 'CONNECTED' ||
             !this.pilot.active(client)))) return;
         return this.receive(data);
       }).catch(() => {
@@ -235,12 +237,24 @@ export class WhatsappSession {
     return { delivered: [MessageAck.ACK_DEVICE, MessageAck.ACK_READ, MessageAck.ACK_PLAYED].includes(sent.ack) };
   }
 
+  pauseRound() {
+    this.pilot?.pause();
+  }
+
+  async switchRound() {
+    if (!this.pilot || this.stopped || process.env.HOSTED_PILOT !== 'true') throw Error('Invalid round');
+    this.pilot.pause();
+    const next = supplyPilot(this.store);
+    if (!next) throw Error('Missing pilot');
+    this.pilot = next;
+    if (this.state.sessionId) this.state.sessionId = randomUUID();
+    await this.report();
+  }
+
   async stop() {
     if (this.stopped) return;
     this.stopped = true;
-    if (this.pilot && process.env.HOSTED_PILOT === 'true' && this.client?.info) {
-      await this.client.logout().catch(() => undefined);
-    }
+    // destroy() closes Chromium and keeps the LocalAuth device linked.
     clearInterval(this.heartbeat);
     clearTimeout(this.retry);
     this.client?.removeAllListeners();
