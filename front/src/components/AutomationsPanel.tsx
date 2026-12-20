@@ -1,5 +1,4 @@
-import { useSearchParams } from 'react-router';
-import { LiveDemo } from './LiveDemo';
+import { useNavigate } from 'react-router';
 import { matchesQuery } from '../industrial/FilterField';
 import { ViewSkeleton } from '../industrial/ViewSkeleton';
 import { WorkspaceDialog } from '../industrial/WorkspaceDialog';
@@ -372,19 +371,8 @@ export function AutomationsPanel({
   onOpenContacts,
 }: AutomationsPanelProps) {
   const [viewMode, setViewMode] = useState<ViewMode>('hub');
-  const [search, setSearch] = useSearchParams();
-  const [selectedTab, selectTab] = useState<HubTab>('rules');
-  const allowDemo = currentUser.tenantRole === 'TENANT_ADMIN';
-  const hubTab = allowDemo && search.get('demo') === 'obra' ? 'demo' : selectedTab;
-  function setHubTab(tab: HubTab | 'demo') {
-    if (tab !== 'demo') selectTab(tab);
-    if (tab === 'demo' || search.has('demo')) {
-      const next = new URLSearchParams(search);
-      if (tab === 'demo') next.set('demo','obra');
-      else next.delete('demo');
-      setSearch(next, {replace:true});
-    }
-  }
+  const navigate = useNavigate();
+  const [hubTab, setHubTab] = useState<HubTab>('rules');
   const [selection, setSelection] = useState<SupplySelection>();
   const [scope, setScope] = useState('');
   const activeSite = projects.find(p => p.id === scope) ?? projects[0];
@@ -1907,12 +1895,11 @@ export function AutomationsPanel({
             Automatizaciones
           </h2>
           <p className="text-[14px] text-[#4B525E] mt-0.5">
-            {hubTab === 'demo' ? 'Coordina terreno, bodega, jefatura y proveedor en un ensayo de obra aislado.' :
-              'Elige cuándo se activa una regla y qué acciones realiza. Puedes simularla antes de activarla.'}
+            Elige cuándo se activa una regla y qué acciones realiza. Puedes simularla antes de activarla.
           </p>
         </div>
 
-        {hubTab !== 'demo' && canEdit && catalog && (
+        {canEdit && catalog && (
           <div className="flex flex-wrap gap-2 xl:shrink-0 xl:justify-end">
             {projects.some(p => canSchedule(currentUser,p.id)) &&
               <button type="button" onClick={() => setSelection({})}
@@ -1951,11 +1938,12 @@ export function AutomationsPanel({
             Mis reglas ({rules.length})
           </button>
 
-          {allowDemo && <button type="button" aria-pressed={hubTab === 'demo'} onClick={() => setHubTab('demo')}
-            className={'h-8 px-3 rounded-[6px] text-[13px] font-medium inline-flex items-center gap-1.5 ' +
-              (hubTab === 'demo' ? 'bg-white' : 'text-[#4B525E]')}>
-            <FlaskConical size={15}/>Demo en vivo
-          </button>}
+          {currentUser.tenantRole === 'TENANT_ADMIN' && (
+            <button type="button" onClick={() => navigate('/live-demo')}
+              className="h-8 px-3 rounded-[6px] text-[13px] font-medium inline-flex items-center gap-1.5 text-[#4B525E]">
+              <FlaskConical size={15}/>Demo en vivo
+            </button>
+          )}
 
           {!!projects.length && <button type="button" aria-pressed={hubTab === 'supply'} onClick={() => setHubTab('supply')}
             className={'h-8 px-3 rounded-[6px] text-[13px] font-medium inline-flex items-center gap-1.5 ' +
@@ -2009,7 +1997,7 @@ export function AutomationsPanel({
           </button>
         </div>
 
-        {hubTab !== 'demo' && <div className="flex flex-wrap items-center gap-4 text-[13px] text-[#4B525E]">
+        <div className="flex flex-wrap items-center gap-4 text-[13px] text-[#4B525E]">
           <span className="inline-flex items-center gap-1.5">
             <span className="w-2 h-2 rounded-full bg-[#157347]" />
             <strong className="font-numeric text-[#17191C]">{stats.activeRules}</strong>{' '}
@@ -2027,11 +2015,10 @@ export function AutomationsPanel({
               {stats.achievedMissions === 1 ? 'lograda' : 'logradas'}
             </span>
           )}
-        </div>}
+        </div>
       </div>
 
-      {hubTab === 'demo' && <LiveDemo key={currentUser.id}/>}
-      {hubTab !== 'demo' && banner && (
+      {banner && (
         <div
           className={`px-4 py-3 rounded-[8px] border text-[13.5px] flex items-center justify-between gap-3 ${
             banner.kind === 'ok'

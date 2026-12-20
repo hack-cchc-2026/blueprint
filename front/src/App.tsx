@@ -57,6 +57,7 @@ function lazyPanel<T extends ComponentType<any>>(loader: () => Promise<{ default
 }
 
 const LoginPage = lazy(() => import('./components/LoginPage').then(m => ({ default: m.LoginPage })));
+const LiveDemo = lazy(() => import('./components/LiveDemo').then(m => ({ default: m.LiveDemo })));
 const FloatingAssistant = lazy(() => import('./assistant/Assistant'));
 const [VectorMemoryPanel, loadVectorMemoryPanel] = lazyPanel(() =>
   import('./components/VectorMemoryPanel').then(m => ({ default: m.VectorMemoryPanel })));
@@ -318,6 +319,17 @@ export function App() {
     return (
       <Suspense fallback={AUTH_LOADING_FALLBACK}>
         <LoginPage onSuccess={handleLoginSuccess} />
+      </Suspense>
+    );
+  }
+
+  if (matchPath('/live-demo', path)) {
+    if (user.tenantRole !== 'TENANT_ADMIN') return <Navigate to="/automatizaciones" replace />;
+    return (
+      <Suspense fallback={AUTH_LOADING_FALLBACK}>
+        <main className="industrial dx-demo-page">
+          <LiveDemo key={user.id} />
+        </main>
       </Suspense>
     );
   }

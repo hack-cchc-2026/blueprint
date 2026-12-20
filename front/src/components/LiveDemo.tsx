@@ -15,7 +15,6 @@ import {
   Printer,
   RefreshCw,
   RotateCcw,
-  History,
   Warehouse,
   HardHat,
   ClipboardCheck,
@@ -244,7 +243,6 @@ export function LiveDemo() {
   const [action, setAction] = useState<DemoAction>();
   const [operationError, setOperationError] = useState('');
   const [pending, setPending] = useState(false);
-  const [archive, setArchive] = useState(false);
   const [restarting, setRestarting] = useState(false);
   const [revision, refresh] = useState(0);
   useEffect(() => {
@@ -256,14 +254,6 @@ export function LiveDemo() {
     async function read() {
       let delay = 4000;
       try {
-        if (archive) {
-          const prior = await demoRequest(key, 'previous', signal);
-          if (!signal.aborted) {
-            setSnapshot({ ...prior, updated: new Date().toISOString() });
-            setError('');
-          }
-          return;
-        }
         const data = await demoRequest(key, 'status', signal);
         const replies = data.cases.some((c) => c.steps.some((s) => s.evidence && s.status === 'REPLIED'))
           ? await demoRequest(key, 'report', signal)
@@ -298,27 +288,18 @@ export function LiveDemo() {
       controller.abort();
       window.clearTimeout(timer);
     };
-  }, [key, pending, revision, archive, restarting, action]);
-
-  function switchView(previous: boolean) {
-    setError('');
-    setOperationError('');
-    setSnapshot(undefined);
-    setAction(undefined);
-    setArchive(previous);
-  }
+  }, [key, pending, revision, restarting, action]);
 
   function lock() {
     setDemoOperator('');
     setOperationError('');
-    setArchive(false);
     setRestarting(false);
     setKey('');
     setSnapshot(undefined);
     setAction(undefined);
   }
   async function confirm() {
-    if (!action || pending || archive || !snapshot) return;
+    if (!action || pending || !snapshot) return;
     setOperationError('');
     setPending(true);
     try {
@@ -371,29 +352,10 @@ export function LiveDemo() {
         </div>
       </form>
     );
-  const exit = (
-    <button
-      type="button"
-      className={secondary}
-      disabled={pending}
-      onClick={() => {
-        lock();
-        setError('');
-      }}
-    >
-      Ocultar demo
-    </button>
-  );
   if (!snapshot)
     return (
       <div className="dx-demo dx-demo-access">
         {warning || <p role="status">{restarting ? 'Preparando el nuevo ensayo…' : 'Consultando la obra…'}</p>}
-        {archive && (
-          <button className={secondary} onClick={() => switchView(false)}>
-            Volver al ensayo actual
-          </button>
-        )}
-        {exit}
       </div>
     );
   const { data: d, replies, updated } = snapshot;
@@ -409,17 +371,11 @@ export function LiveDemo() {
   const decision = steps.find((s) => s.stage === 'CHIEF_PLAN');
   const initialNet = replies.find((r) => r.role === 'FIELD_RECHECK')?.quantity;
   const delta = stock?.comparable ? stock.value - work.stock : null;
-  const phase = archive
-    ? 'Informe anterior'
-    : d.closed
-      ? 'Ensayo cerrado'
-      : d.finished
-        ? 'Seguimiento completado'
-        : d.enabled
-          ? label(d.cases[0]?.stage || 'CHECK_STOCK')
-          : d.connected
-            ? 'Listo para iniciar'
-            : 'Vinculación pendiente';
+  const phase = d.enabled
+    ? label(d.cases[0]?.stage || 'CHECK_STOCK')
+    : d.connected
+      ? 'Listo para iniciar'
+      : 'Vinculación pendiente';
   const canRetry =
     d.enabled &&
     d.calls.length === 1 &&
@@ -430,45 +386,28 @@ export function LiveDemo() {
   return (
     <section className="dx-demo" aria-label="Demo en vivo">
       <div className="dx-demo-heading">
-        <div>
-          <h2>
-            <Building2 size={21} />
-            {work.name}
-          </h2>
-          <p>
-            {work.task} · {work.material}
-            {d.created && (
-              <span className="block">
-                Ensayo del {date(d.created)} a las {time(d.created)}
-              </span>
-            )}
-          </p>
-        </div>
+        <h2>
+          <Building2 size={21} />
+          {work.name}
+        </h2>
         <div className="dx-demo-actions">
-          <span role="status" data-live={active && d.enabled}>
-            {phase}
-          </span>
-          {!archive && d.canReset && (
+          {active && <span role="status" data-live={d.enabled}>{phase}</span>}
+          {d.canReset && (
             <button type="button" className={primary} disabled={pending || !!error} onClick={() => setAction('reset')}>
               <RotateCcw size={16} />
               Reiniciar ensayo
             </button>
           )}
-          {(archive || d.hasPrevious) && (
-            <button type="button" className={secondary} disabled={pending} onClick={() => switchView(!archive)}>
-              <History size={16} />
-              {archive ? 'Volver al ensayo actual' : 'Ver ensayo anterior'}
+          {!active && (
+            <button type="button" className={secondary} onClick={() => window.print()}>
+              <Printer size={15} />
+              Imprimir informe
             </button>
           )}
-          <button type="button" className={secondary} onClick={() => window.print()}>
-            <Printer size={15} />
-            Imprimir informe
-          </button>
-          {exit}
         </div>
       </div>
       {warning}
-      {!archive && d.hasPrevious && active && !d.enabled && (
+      {d.hasPrevious && active && !d.enabled && (
         <p className="dx-demo-ready" role="status">
           Obra preparada con los cuatro participantes. Los mensajes y la llamada solo se habilitan al activar el
           seguimiento.
@@ -522,7 +461,7 @@ export function LiveDemo() {
               {label(decision.status)}. Seguimiento finalizado.
             </p>
           )}
-          <WhatsAppChat steps={steps} replies={replies} people={people} closed={d.closed} />
+          <WhatsAppChat steps={steps} replies={replies} people={people} closed={!active} />
           {draft && (
             <details open className="dx-demo-draft">
               <summary>Borrador de jefatura</summary>
@@ -532,7 +471,7 @@ export function LiveDemo() {
         </div>
         <aside>
           <AgentMap steps={steps} replies={replies} people={people} calls={d.calls} />
-          {!archive && d.closed && d.connected && (
+          {d.closed && d.connected && (
             <p className="dx-demo-channel">
               <CheckCircle2 size={16} /> WhatsApp siguió vinculado al cerrar el ensayo.
             </p>
@@ -627,7 +566,7 @@ export function LiveDemo() {
       </div>
       <div className="dx-demo-footer">
         <span>
-          {d.closed ? 'Seguimiento finalizado' : 'Cierre previsto el ' + date(d.expires) + ' a las ' + time(d.expires)}{' '}
+          {!active ? 'Seguimiento finalizado' : 'Cierre previsto el ' + date(d.expires) + ' a las ' + time(d.expires)}{' '}
           · Hora de Chile
         </span>
         <button type="button" disabled={pending} onClick={() => refresh((r) => r + 1)}>

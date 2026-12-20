@@ -2,9 +2,10 @@
 // Keep it out of the router, logs, web storage and the workspace API client.
 let operator = '';
 export function takeDemoLink() {
-  if (location.pathname !== '/automatizaciones' || !location.hash.startsWith('#operador=')) return;
-  const value = location.hash.slice('#operador='.length);
-  history.replaceState(history.state, '', location.pathname + location.search);
+  const legacy = location.pathname === '/automatizaciones' && new URLSearchParams(location.search).get('demo') === 'obra';
+  if (!legacy && !/^\/live-demo\/?$/.test(location.pathname)) return;
+  const value = location.hash.startsWith('#operador=') ? location.hash.slice('#operador='.length) : '';
+  if (legacy || location.hash.startsWith('#operador=')) history.replaceState(history.state, '', '/live-demo');
   if (/^[a-f0-9]{64}$/.test(value)) operator = value;
 }
 export const demoOperator = () => operator;
@@ -26,7 +27,6 @@ export type DemoReply = {
   text: string;
   quantity?: { value: number; unit: string; label: string; comparable: boolean };
 };
-export type DemoArchive = { data: DemoStatus; replies: DemoReply[] };
 export type DemoStatus = {
   runId: string;
   canReset: boolean;
@@ -58,14 +58,13 @@ export type DemoStatus = {
 
 export function demoRequest(key: string, path: 'status', signal?: AbortSignal): Promise<DemoStatus>;
 export function demoRequest(key: string, path: 'report', signal?: AbortSignal): Promise<DemoReply[]>;
-export function demoRequest(key: string, path: 'previous', signal?: AbortSignal): Promise<DemoArchive>;
 export function demoRequest(key: string, path: DemoAction, runId: string): Promise<void>;
 export async function demoRequest(
   key: string,
-  path: 'status' | 'report' | 'previous' | DemoAction,
+  path: 'status' | 'report' | DemoAction,
   scope?: AbortSignal | string,
-): Promise<DemoStatus | DemoReply[] | DemoArchive | void> {
-  const read = path === 'status' || path === 'report' || path === 'previous';
+): Promise<DemoStatus | DemoReply[] | void> {
+  const read = path === 'status' || path === 'report';
   const signal = typeof scope === 'string' ? undefined : scope;
   const timeout = AbortSignal.timeout(path === 'reset' ? 90000 : 15000);
   const response = await fetch('/demo-obra/' + path, {

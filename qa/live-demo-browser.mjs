@@ -39,7 +39,6 @@ export default async function liveDemo(page, origin) {
     { stage: 'CHIEF_PLAN', channel: 'INTERNAL', status: 'BOTH', at },
     { stage: 'CHIEF_PLAN_ACK', channel: 'WHATSAPP', status: 'SENT', at },
   );
-  let previous;
   const state = {
     runId: 'one',
     canReset: false,
@@ -66,7 +65,6 @@ export default async function liveDemo(page, origin) {
       assert.equal(req.headers()['x-demo-run'], state.runId);
       posts.push(path);
       if (path === 'reset') {
-        previous = { data: structuredClone(state), replies: record };
         Object.assign(state, {
           runId: 'two',
           hasPrevious: true,
@@ -97,14 +95,23 @@ export default async function liveDemo(page, origin) {
       return route.fulfill({ status: 204 });
     }
     const replies = state.enabled ? record.slice(0, 3) : record;
-    return route.fulfill({ json: path === 'previous' ? previous : path === 'report' ? replies : state });
+    return route.fulfill({ json: path === 'report' ? replies : state });
   });
-  await page.goto(origin + '/automatizaciones?demo=obra#operador=' + key);
+  await page.goto(origin + '/live-demo#operador=' + key);
   await page.getByRole('button', { name: 'Entrar a mi constructora' }).click();
   const button = (name) => page.getByRole('button', { name, exact: true });
   const start = 'Crear empresa y activar seguimiento';
   await button(start).waitFor();
-  assert.ok(!page.url().includes(key));
+  assert.equal(page.url(), origin + '/live-demo');
+  const print = button('Imprimir informe');
+  const checkHeader = async () => {
+    const heading = page.locator('.dx-demo-heading');
+    await heading.getByText(work.name).waitFor();
+    for (const text of [work.task, work.material, 'Ensayo del', 'Ver ensayo anterior', 'Ocultar demo', 'Ensayo cerrado'])
+      assert.equal(await heading.getByText(text).count(), 0, text);
+  };
+  await checkHeader();
+  assert.equal(await print.count(), 0);
   assert.ok(!(await page.evaluate((k) => JSON.stringify([localStorage, sessionStorage]).includes(k), key)));
   await button(start).click();
   await button('Cancelar').click();
@@ -117,6 +124,8 @@ export default async function liveDemo(page, origin) {
   await chat.getByText('Resumen para Tomás').waitFor();
   await chat.getByText('¿Cuánto falta en terreno?').waitFor();
   await page.getByText('2/4 respondieron').waitFor();
+  await checkHeader();
+  assert.equal(await print.count(), 0);
   await page
     .locator('.dx-demo-call')
     .getByText(/En curso/)
@@ -130,8 +139,8 @@ export default async function liveDemo(page, origin) {
   // The next poll shows the automatic close after the chief's decision.
   Object.assign(state, {
     enabled: false,
-    closed: true,
-    canReset: true,
+    closed: false,
+    canReset: false,
     created: at,
     finished: true,
     connected: true,
@@ -146,8 +155,13 @@ export default async function liveDemo(page, origin) {
   await page.getByText(/Revisar ambos. Seguimiento finalizado/).waitFor();
   assert.equal(await button('Finalizar seguimiento').count(), 0);
   assert.equal(await page.getByText('Borrador de jefatura').count(), 0);
-  await page.getByText('Ensayo cerrado', { exact: true }).waitFor();
+  await print.waitFor();
+  await checkHeader();
+  Object.assign(state, { closed: true, finished: false, canReset: true });
+  await page.getByRole('button', { name: /Actualizado a las/ }).click();
   await page.getByText('WhatsApp siguió vinculado al cerrar el ensayo.').waitFor();
+  await print.waitFor();
+  await checkHeader();
   assert.deepEqual(posts, ['start']);
   assert.equal(await page.locator('.dx-demo img').count(), 0);
   assert.ok(
@@ -159,6 +173,8 @@ export default async function liveDemo(page, origin) {
   for (const width of [1360, 390]) {
     await page.setViewportSize({ width, height: 900 });
     assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), String(width));
+    const panel = await page.locator('.dx-demo').boundingBox();
+    assert.ok(panel.width > width * 0.9, 'The demo should fill the page at ' + width);
     if (process.env.QA_DEMO_SCREENSHOTS)
       await page.screenshot({ path: process.env.QA_DEMO_SCREENSHOTS + '-' + width + '.png', fullPage: true });
   }
@@ -175,13 +191,14 @@ export default async function liveDemo(page, origin) {
   assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth));
   if (process.env.QA_DEMO_SCREENSHOTS)
     await page.screenshot({ path: process.env.QA_DEMO_SCREENSHOTS + '-reset.png', fullPage: true });
-  await button('Ver ensayo anterior').click();
-  await chat.getByText('2 cajas', { exact: true }).waitFor();
-  await page.locator('.dx-demo-stock').getByText('2 cajas', { exact: true }).waitFor();
-  assert.equal(await button(reset).count(), 0);
-  await button('Volver al ensayo actual').click();
+  await checkHeader();
+  assert.equal(await print.count(), 0);
+  await page.goto(origin + '/automatizaciones?demo=obra#operador=' + key);
   await button('Activar seguimiento').waitFor();
-  assert.deepEqual(posts, ['start', 'reset']);
-  await button('Ocultar demo').click();
+  assert.equal(page.url(), origin + '/live-demo');
+  await page.goto(origin + '/automatizaciones');
+  await button('Demo en vivo').click();
   await page.getByLabel('Llave del operador').waitFor();
+  assert.equal(page.url(), origin + '/live-demo');
+  assert.deepEqual(posts, ['start', 'reset']);
 }

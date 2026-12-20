@@ -109,7 +109,7 @@ Cada pregunta tiene una reserva única en la obra. Tras un reinicio, se conserva
 
 ### Demo en vivo con cuatro personas
 
-Desde **Automatizaciones → Demo en vivo**, un administrador con la llave de operador puede ver el QR, activar el seguimiento y consultar e imprimir el informe. El ensayo usa la obra aislada que aparece en la pestaña. El botón de inicio solicita confirmación antes de cualquier envío. La prueba termina con la decisión de jefatura, sin un quinto participante.
+Desde **Automatizaciones → Demo en vivo** (`/live-demo`), un administrador con la llave de operador puede ver el QR, activar el seguimiento y consultar e imprimir el informe. El ensayo usa la obra aislada que aparece en la pestaña. El botón de inicio solicita confirmación antes de cualquier envío. La prueba termina con la decisión de jefatura, sin un quinto participante.
 
 | Turno | Respuesta de ejemplo | Qué hace el agente |
 | --- | --- | --- |
@@ -124,4 +124,4 @@ Los informes de rondas anteriores conservan sus pasos originales. Un reinicio de
 
 ### Reiniciar desde la demo
 
-Al terminar la ronda, el botón **Reiniciar ensayo** prepara la misma obra con los cuatro participantes, repone los saldos de prueba y abre una hora nueva. El informe y las respuestas anteriores se consultan en **Ver ensayo anterior**. Si WhatsApp se desconectó, el QR se muestra en la misma pestaña. Para contactar al equipo se requiere confirmar **Activar seguimiento**. La nueva ronda conserva su propio límite de llamadas y los mensajes de otra ronda no sirven de respuesta.
+Al terminar la ronda, el botón **Reiniciar ensayo** prepara la misma obra con los cuatro participantes, repone los saldos de prueba y abre una hora nueva. Para guardar una copia, usa **Imprimir informe** al terminar la ronda y antes de reiniciar. Si WhatsApp se desconectó, el QR se muestra en la misma pestaña. Para contactar al equipo se requiere confirmar **Activar seguimiento**. La nueva ronda conserva su propio límite de llamadas y los mensajes de otra ronda no sirven de respuesta.

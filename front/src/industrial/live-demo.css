@@ -1,3 +1,18 @@
+main.industrial.dx-demo-page {
+  --dx-dock: 0px;
+  --dx-offset: 0px;
+  display: flex;
+  flex-direction: column;
+  padding: clamp(10px, 2vw, 28px);
+}
+.dx-demo-page > .dx-demo {
+  width: min(100%, 1440px);
+  margin-inline: auto;
+}
+.dx-demo-page > .dx-demo-access {
+  max-width: 580px;
+  margin-block: auto;
+}
 .industrial .dx-demo {
   --inset: clamp(14px, 1.5vw, 22px);
   border: 1px solid var(--dx-line);
@@ -45,7 +60,6 @@ p.dx-demo-channel,
   padding: 8px;
 }
 .dx-demo-access p,
-.dx-demo-heading p,
 .dx-demo aside > p,
 .dx-demo-channel p,
 .dx-demo-map-heading span,
