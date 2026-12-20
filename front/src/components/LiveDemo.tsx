@@ -13,7 +13,9 @@ import {
   CheckCircle2,
   KeyRound,
   MessageSquare,
+  Phone,
   PhoneCall,
+  PhoneOff,
   Printer,
   RefreshCw,
   RotateCcw,
@@ -77,6 +79,7 @@ const labels: Record<string, string> = {
   ringing: 'Llamando',
   failed: 'Llamada fallida',
   canceled: 'Cancelada',
+  rejected: 'Rechazada',
   'no-answer': 'Sin respuesta',
   busy: 'Línea ocupada',
   completed: 'Finalizada',
@@ -100,6 +103,22 @@ const primary = 'dx-submit inline-flex items-center justify-center gap-2 px-4 mi
 
 type DemoFeed = { steps: DemoStep[]; replies: DemoReply[]; people: DemoStatus['people'] };
 
+function useFollowLatest(visible: boolean, revision: number) {
+  const ref = useRef<HTMLOListElement>(null);
+  const follow = useRef(true);
+  useLayoutEffect(() => {
+    const list = ref.current;
+    if (visible && list && follow.current) list.scrollTop = list.scrollHeight;
+  }, [revision, visible]);
+  return {
+    ref,
+    onScroll() {
+      const list = ref.current;
+      if (list && visible) follow.current = list.scrollHeight - list.clientHeight - list.scrollTop < 24;
+    },
+  };
+}
+
 function WhatsAppPhone({
   steps,
   replies,
@@ -110,8 +129,6 @@ function WhatsAppPhone({
 }: DemoFeed & { closed: boolean; visible: boolean; who: (typeof chats)[number] }) {
   const [name, role] = people[who].split(' · ');
   const Icon = icons[who];
-  const thread = useRef<HTMLOListElement>(null);
-  const followLatest = useRef(true);
   // The report can be a step ahead of the status snapshot. Keep those replies visible too.
   const messages: { stage: string; step?: DemoStep; reply?: DemoReply }[] = steps
     .filter((s) => s.channel === 'WHATSAPP' && participant(s.stage) === who)
@@ -131,13 +148,10 @@ function WhatsAppPhone({
     () =>
       new Set(messages.flatMap(({ stage, step, reply }) => [step?.message && 'out-' + stage, reply && 'in-' + stage])),
   );
-  useLayoutEffect(() => {
-    const list = thread.current;
-    if (visible && list && followLatest.current) list.scrollTop = list.scrollHeight;
-  }, [bubbleCount, visible]);
+  const thread = useFollowLatest(visible, bubbleCount);
 
   return (
-    <section className="dx-demo-chat" aria-label={people[who]} data-role={who}>
+    <section className="dx-demo-phone dx-demo-chat" aria-label={people[who]} data-role={who}>
       <header>
         <Icon size={36} />
         <div>
@@ -151,14 +165,7 @@ function WhatsAppPhone({
           {closed ? 'Sin mensajes en este ensayo' : 'Sin mensajes todavía'}
         </p>
       )}
-      <ol
-        ref={thread}
-        aria-label={`Mensajes de ${name}`}
-        onScroll={(event) => {
-          const list = event.currentTarget;
-          followLatest.current = list.scrollHeight - list.clientHeight - list.scrollTop < 24;
-        }}
-      >
+      <ol {...thread} aria-label={`Mensajes de ${name}`}>
         {messages.map(({ stage, step, reply }) => {
           return (
             <li key={stage}>
@@ -204,6 +211,101 @@ function WhatsAppPhone({
             </li>
           );
         })}
+      </ol>
+    </section>
+  );
+}
+
+type DemoCall = DemoStatus['calls'][number];
+function isCalling(call?: DemoCall) {
+  return !!call && !call.ended && ['initiating', 'queued', 'ringing', 'in-progress'].includes(call.status);
+}
+
+function CallDuration({ start, end }: { start: string; end?: string }) {
+  const [now, setNow] = useState(Date.now);
+  useEffect(() => {
+    if (end) return;
+    const timer = window.setInterval(() => setNow(Date.now()), 1000);
+    return () => window.clearInterval(timer);
+  }, [end]);
+  const seconds = Math.max(0, Math.floor(((end ? Date.parse(end) : now) - Date.parse(start)) / 1000));
+  const pad = (n: number) => String(n).padStart(2, '0');
+  return (
+    <time role="timer">
+      {pad(Math.floor(seconds / 60))}:{pad(seconds % 60)}
+    </time>
+  );
+}
+
+function CallPhone({
+  supplier,
+  calls,
+  replies,
+  closed,
+  visible,
+}: {
+  supplier: string;
+  calls: DemoCall[];
+  replies: DemoReply[];
+  closed: boolean;
+  visible: boolean;
+}) {
+  const [name, role] = supplier.split(' · ');
+  const [call, ...previous] = calls;
+  const live = isCalling(call);
+  const connected = live && call.status === 'in-progress';
+  const Icon = connected ? AudioLines : live ? PhoneCall : call ? PhoneOff : Phone;
+  const turns = call?.transcript ?? [];
+  // The voice service extends earlier turns in place as more words arrive.
+  const thread = useFollowLatest(
+    visible,
+    turns.reduce((length, turn) => length + turn.text.length, call?.summary?.length ?? 0),
+  );
+  const status = call ? label(call.status) : closed ? 'Sin llamada en este ensayo' : 'Llamada pendiente';
+  return (
+    <section className="dx-demo-phone dx-demo-call" aria-label={supplier} data-live={live}>
+      <header>
+        <Truck size={36} />
+        <div>
+          <h3>{name}</h3>
+          <span>{role}</span>
+        </div>
+        {call && <time dateTime={call.at}>{time(call.at)}</time>}
+      </header>
+      <div className="dx-demo-call-status">
+        <Icon size={20} />
+        <span role="status">{status}</span>
+        {call?.connectedAt && (connected || call.ended) && <CallDuration start={call.connectedAt} end={call.ended} />}
+      </div>
+      <ol {...thread} aria-label={`Transcripción de la llamada con ${name}`} aria-live="polite">
+        {previous.map((attempt) => (
+          <li key={attempt.at}>
+            {time(attempt.at)} · {label(attempt.status)}
+          </li>
+        ))}
+        {turns.map((turn, index) => (
+          <li key={index} data-speaker={turn.role}>
+            <b>{turn.role === 'assistant' ? 'Agente Dextraba' : name}</b>
+            <p>{turn.text}</p>
+          </li>
+        ))}
+        {connected && !turns.length && <li>Esperando transcripción…</li>}
+        {!live && call?.summary && (
+          <li>
+            <b>Resumen</b>
+            <p>{call.summary}</p>
+          </li>
+        )}
+        {!turns.length &&
+          replies.map((reply) => (
+            <li key={reply.role} data-speaker="user">
+              <b>{name}</b>
+              <p>{reply.text}</p>
+            </li>
+          ))}
+        {call && !live && !turns.length && !replies.length && !call.summary && (
+          <li>{call.reply ? 'Respuesta registrada' : 'Sin respuesta registrada'}</li>
+        )}
       </ol>
     </section>
   );
@@ -287,8 +389,7 @@ function AgentConnections({ activity, liveCall }: { activity: Activity[]; liveCa
 
 function AgentMap({ steps, replies, people, calls }: DemoFeed & { calls: DemoStatus['calls'] }) {
   const latest = calls[0];
-  const calling =
-    !!latest && !latest.ended && ['initiating', 'queued', 'ringing', 'in-progress'].includes(latest.status);
+  const calling = isCalling(latest);
   const activity: Activity[] = [];
   for (const step of steps) {
     if (step.channel !== 'WHATSAPP' || !step.message) continue;
@@ -506,8 +607,9 @@ export function LiveDemo() {
         setRestarting(false);
         setSnapshot({ data, replies, updated: new Date().toISOString() });
         setError('');
-        if (data.closed) return;
-        if (data.enabled && !document.hidden) delay = 1500;
+        const calling = isCalling(data.calls[0]);
+        if (data.closed && !calling) return;
+        if (!document.hidden && (data.enabled || calling)) delay = calling ? 800 : 1500;
       } catch (e) {
         if (signal.aborted) return;
         if (restarting && Date.now() - began < 15000) {
@@ -706,11 +808,11 @@ export function LiveDemo() {
               <strong>{shortage === null ? 'Pendiente' : shortage + (shortage === 1 ? ' unidad' : ' unidades')}</strong>
             </div>
           </div>
-          <section aria-label="Conversaciones de WhatsApp">
-            <h2 className="dx-demo-phones-heading">
-              <MessageCircle size={20} /> WhatsApp
-            </h2>
-            <div className="dx-demo-phones">
+          <div className="dx-demo-phones">
+            <section aria-label="Conversaciones de WhatsApp" className="dx-demo-whatsapp">
+              <h2 className="dx-demo-phones-heading">
+                <MessageCircle size={20} /> WhatsApp
+              </h2>
               {chats.map((who) => (
                 <WhatsAppPhone
                   key={d.runId + who}
@@ -722,8 +824,21 @@ export function LiveDemo() {
                   visible={!planning}
                 />
               ))}
+            </section>
+            <div>
+              <h2 className="dx-demo-phones-heading">
+                <PhoneCall size={20} /> Llamada
+              </h2>
+              <CallPhone
+                key={d.runId + d.calls[0]?.at}
+                supplier={people.supplier}
+                calls={d.calls}
+                replies={voiceReplies}
+                closed={!active}
+                visible={!planning}
+              />
             </div>
-          </section>
+          </div>
         </div>
         <aside>
           <AgentMap key={d.runId} steps={steps} replies={replies} people={people} calls={d.calls} />
@@ -778,29 +893,6 @@ export function LiveDemo() {
             <button type="button" className={secondary} disabled={pending} onClick={() => setAction('pause')}>
               {actions.pause}
             </button>
-          )}
-          {(d.calls.length > 0 || voiceReplies.length > 0) && (
-            <section className="dx-demo-call">
-              <h2>
-                <PhoneCall size={18} /> {people.supplier}
-              </h2>
-              <small>Twilio</small>
-              {d.calls.map((c) => (
-                <div key={c.at}>
-                  <b>
-                    {c.status === 'in-progress' && <AudioLines size={19} />}
-                    {label(c.status)} · {time(c.at)}
-                  </b>
-                  <p>{c.summary || (c.reply ? 'Respuesta registrada' : 'Sin respuesta registrada')}</p>
-                </div>
-              ))}
-              {voiceReplies.map((r) => (
-                <blockquote key={r.role}>
-                  <b>{label(r.role)}</b>
-                  <p>{r.text}</p>
-                </blockquote>
-              ))}
-            </section>
           )}
           <details className="dx-demo-log" open>
             <summary>

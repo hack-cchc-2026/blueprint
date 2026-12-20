@@ -58,6 +58,8 @@ export type DemoStatus = {
     status: string;
     summary?: string;
     at: string;
+    connectedAt?: string;
+    transcript?: { role: 'assistant' | 'user'; text: string }[];
     ended?: string;
     reply: boolean;
     audioIn: boolean;

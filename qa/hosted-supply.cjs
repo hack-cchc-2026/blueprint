@@ -223,15 +223,27 @@ async function test(second=false) {
     if(d.calls.length && !d.calls[0].ended){
       const db=new (require('@prisma/client').PrismaClient)();
       const row=await db.voiceCall.findFirst({orderBy:{createdAt:'desc'}});
-      const call=row.payload;
-      assert.match(call.objective,/No menciones ni solicites cantidades/);
-      assert.doesNotMatch(call.objective,/34 unidades/);
-      call.endedAt=new Date().toISOString();call.status='completed';
-      if(chief)call.summary='Hay disponibilidad en tres días, entre las 9 y las 12.';
-      call.transcript=[{role:'user',text:'Tengo disponibilidad para el jueves',timestamp:call.endedAt}];
-      call.logs.push({source:'openai',event:'session.closed',timestamp:call.endedAt});
-      if(busy && d.calls.length===1){call.status='busy';call.transcript=[];call.logs=[]}
-      await db.voiceCall.update({where:{id:row.id},data:{payload:call}});
+      const voice=row.payload;
+      assert.match(voice.objective,/No menciones ni solicites cantidades/);
+      assert.doesNotMatch(voice.objective,/34 unidades/);
+      const occupied = busy && d.calls.length===1;
+      if (!occupied) {
+        const timestamp = new Date().toISOString();
+        voice.status = 'in-progress';
+        voice.logs.push({source:'twilio',event:'stream.start',timestamp});
+        const turns = [{role:'assistant',text:'¿Cuándo podría entregar?'},{role:'user',text:'Tengo disponibilidad'}];
+        voice.transcript = turns.map(turn => ({...turn,timestamp}));
+        await db.voiceCall.update({where:{id:row.id},data:{payload:voice}});
+        const live = (await (await call('status')).json()).calls[0];
+        assert.equal(live.connectedAt, timestamp);
+        assert.deepEqual(live.transcript, turns);
+        voice.transcript[1].text += ' para el jueves';
+      }
+      voice.endedAt=new Date().toISOString();
+      voice.status=occupied?'busy':'completed';
+      if(chief && !occupied)voice.summary='Hay disponibilidad en tres días, entre las 9 y las 12.';
+      if (!occupied) voice.logs.push({source:'openai',event:'session.closed',timestamp:voice.endedAt});
+      await db.voiceCall.update({where:{id:row.id},data:{payload:voice}});
       await db.$disconnect();
     }
   }
@@ -350,6 +362,7 @@ async function test(second=false) {
       const archive=await (await call('previous')).json();
       assert.deepEqual(archive.replies,evidence);
       assert.ok(!archive.data.qr && archive.data.closed && archive.data.calls.length===1);
+      assert.equal(archive.data.calls[0].transcript, undefined);
       assert.equal(received.length,count);
       assert.equal(dials.length,1);
       console.log('PASS reset, clean inactive worksite, retained history and stale requests blocked');

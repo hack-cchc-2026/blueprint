@@ -32,6 +32,10 @@ En `/live-demo`, **Planificación de obra** alterna entre los chats y una carta 
 
 En `/live-demo`, los celulares de Pancho y Claudio muestran por separado el texto completo que el trabajador de WhatsApp confirmó como enviado a cada uno. El servicio `piloto-obra` vincula el registro de salida con el paso de la ronda y verifica la obra y el destinatario. Para envíos anteriores usa el identificador del trabajo si la coincidencia es única. Cuando falta el registro se muestra el estado del paso. Dextraba saluda una vez por destinatario y por ronda. El trabajador comprueba el identificador del paso, el destinatario permitido y el formato del saludo inicial o del mensaje de seguimiento. En rondas anteriores, la vista omite los saludos repetidos y el antiguo aviso de prueba sin alterar el historial guardado. La interfaz de llamada conserva el proveedor y el estado sin mostrar el identificador del modelo.
 
+El tercer celular muestra la llamada con Miguel. El contador comienza al conectarse el audio. La vista consulta el estado cada 800 ms mientras la llamada está activa y la pestaña está visible. La transcripción distingue al agente de Miguel y se actualiza a medida que llegan los fragmentos de voz. Si subes para leer, el texto deja de desplazarse hasta que vuelvas al final. El navegador no reproduce el audio.
+
+El estado privado solo incluye las intervenciones de llamadas salientes vinculadas a los intentos de la ronda y al número del proveedor. El informe archivado al reiniciar conserva el resumen y las respuestas registradas sin añadir la transcripción completa.
+
 Para publicar esta vista, actualiza `piloto-obra` y después `web`. El primero incluye la API y el trabajador del ensayo. Las animaciones siguen los nuevos envíos, respuestas y llamadas. Al abrir una ronda en curso, el historial aparece sin animación y una llamada activa mantiene su indicador.
 
 El piloto revisa cada segundo si hay respuestas o pasos pendientes. Solo acepta mensajes directos de Pancho o Claudio vinculados a una pregunta abierta para ese contacto. Puede pedir hasta dos aclaraciones. Las alertas de seguridad y las solicitudes de baja detienen el seguimiento automático.

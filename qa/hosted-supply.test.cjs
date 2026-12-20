@@ -67,6 +67,29 @@ test('reset requires a completed or stopped run and no live call, pending send o
     assert.ok(!resetAllowed({...done,cases:[{steps:[{status}]}]}));
 });
 
+test('only supplier turns from this run and its recorded call attempts reach the operator', async () => {
+  const { supplierTranscripts } = require('../pilot/portal.cjs');
+  const run = { ...plan, tenantId:'tenant' };
+  const current = { ...c, id:'case' };
+  const phone = '+1234';
+  const call = {
+    tenantId:run.tenantId, projectId:plan.projectId, id:'retry', to:phone,
+    trial:true, direction:'outbound', transportMode:'real',
+    transcript:[{role:'assistant',text:' ¿Cuándo? ',timestamp:'private'}, {role:'user',text:'Mañana'},
+      {role:'user',text:' '}, {role:'system',text:'private'}],
+  };
+  const db = { supplyStep:{findMany:async ({where}) => {
+    assert.deepEqual(where, {tenantId:run.tenantId, projectId:plan.projectId, caseId:current.id,
+      channel:'CALL', destination:phone, stage:{in:['SUPPLIER_CALL','SUPPLIER_CALL_RETRY']}});
+    return [{providerJobId:'first'}, {providerJobId:'retry'}];
+  }} };
+  const read = (edit = {}, candidate = current) => supplierTranscripts(db, run, [candidate], phone, [{...call,...edit}]);
+  assert.deepEqual((await read()).get('retry'), [{role:'assistant',text:'¿Cuándo?'}, {role:'user',text:'Mañana'}]);
+  for (const edit of [{id:'other'}, {tenantId:'other'}, {projectId:'other'}, {to:'+5678'},
+    {direction:'inbound'}, {transportMode:'sim'}, {trial:false}]) assert.equal((await read(edit)).size, 0);
+  assert.equal((await read({}, {...current,ruleId:'other'})).size, 0);
+});
+
 test('only the recorded WhatsApp body for this run, step and recipient reaches the operator', async () => {
   const { sentMessages } = require('../pilot/portal.cjs');
   const scope = { tenantId: 'tenant', projectId: plan.projectId };

@@ -178,6 +178,8 @@ export default async function liveDemo(page, origin) {
   const chat = page.getByRole('region', { name: 'Conversaciones de WhatsApp' });
   const phones = chat.getByRole('region');
   assert.equal(await phones.count(), 2);
+  const phoneCall = page.getByRole('region', { name: contact.supplier, exact: true });
+  await phoneCall.getByText('Llamada pendiente').waitFor();
   const chief = chat.getByRole('region', { name: contact.chief, exact: true });
   await chief.getByText('Sin mensajes todavía').waitFor();
   const store = chat.getByRole('region', { name: contact.store, exact: true });
@@ -206,12 +208,20 @@ export default async function liveDemo(page, origin) {
     stage: 'CONTACT_SUPPLIER',
     steps: [...steps.slice(0, 3), { ...steps[3], status: 'PENDING', evidence: false }],
   });
-  state.calls = [{ status: 'in-progress', at }];
+  state.calls = [{ status: 'ringing', at }];
   await plan.getByText('37 unidades por cubrir').waitFor();
+  assert.equal(await phoneCall.isVisible(), false);
   await plan.getByText('Cobertura según conteo físico').waitFor();
   if (process.env.QA_DEMO_SCREENSHOTS)
     await page.screenshot({ path: process.env.QA_DEMO_SCREENSHOTS + '-gantt.png', fullPage: true });
   await toggle.click();
+  await phoneCall.getByText('Llamando').waitFor();
+  const connectedAt = new Date(Date.now() - 13000).toISOString();
+  const transcript = [
+    { role: 'assistant', text: 'Hola, Miguel. Soy el agente de Dextraba. ¿Tienes cerámicos esmaltados disponibles?' },
+    { role: 'user', text: 'Tengo disponibilidad' },
+  ];
+  state.calls = [{ status: 'in-progress', at, connectedAt, transcript }];
   assert.equal(await plan.isVisible(), false);
   await page.locator('.dx-demo-stock').getByText('37 unidades', { exact: true }).waitFor();
   await store.getByText(record[0].text).waitFor();
@@ -228,12 +238,36 @@ export default async function liveDemo(page, origin) {
   assert.equal(await outbound.count(), 3);
   await checkHeader();
   assert.equal(await print.count(), 0);
-  await page
-    .locator('.dx-demo-call')
-    .getByText(/En curso/)
-    .waitFor();
+  await phoneCall.getByText('En curso').waitFor();
+  await phoneCall.getByText(transcript[0].text).waitFor();
+  await phoneCall.getByText(transcript[1].text, { exact: true }).waitFor();
+  const timer = phoneCall.getByRole('timer');
+  const firstTime = await timer.innerText();
+  assert.match(firstTime, /^00:[1-5]\d$/);
+  transcript[1].text = record[2].text;
+  transcript.push({ role: 'assistant', text: '¿En qué horario podrías hacer la entrega?' });
+  await phoneCall.getByText(record[2].text, { exact: true }).waitFor();
+  await page.waitForFunction(
+    (value) => document.querySelector('.dx-demo-call [role=timer]')?.innerText !== value,
+    firstTime,
+  );
+  assert.equal(await phoneCall.locator('[data-speaker=user]').count(), 1);
+  assert.equal(await chat.getByText(record[2].text).count(), 0);
   if (process.env.QA_DEMO_SCREENSHOTS)
     await page.screenshot({ path: process.env.QA_DEMO_SCREENSHOTS + '-active.png', fullPage: true });
+  const conversation = phoneCall.getByRole('list');
+  transcript.push({ role: 'user', text: 'Podría ser el jueves por la mañana. '.repeat(30) });
+  await phoneCall.getByText(/Podría ser el jueves/).waitFor();
+  assert.ok(
+    await conversation.evaluate((el) => el.scrollTop > 0 && el.scrollTop + el.clientHeight >= el.scrollHeight - 1),
+  );
+  await conversation.evaluate((el) => {
+    el.scrollTop = 0;
+  });
+  transcript.at(-1).text += 'Te lo confirmo.';
+  await phoneCall.getByText(/Te lo confirmo/).waitFor();
+  assert.equal(await conversation.evaluate((el) => el.scrollTop), 0);
+  transcript.pop();
   assert.equal(
     await page
       .locator('.dx-demo')
@@ -246,10 +280,14 @@ export default async function liveDemo(page, origin) {
   await button('Cancelar').click();
   assert.deepEqual(posts, ['start']);
   // The call ends first. Only the chief's decision should finish the demo.
-  state.calls = [{ status: 'completed', at, ended: at, reply: true }];
+  const ended = new Date(Date.parse(connectedAt) + 25000).toISOString();
+  state.calls = [{ status: 'completed', at, connectedAt, ended, reply: true, transcript }];
   state.cases[0] = { stage: 'REVIEW', steps: [...steps.slice(0, 4), { ...steps[4], status: 'SENT', evidence: false }] };
   await chief.getByText(/¿Qué decisión dejamos registrada/).waitFor();
   await page.getByText('2/3 respondieron').waitFor();
+  await phoneCall.getByText('Finalizada').waitFor();
+  assert.equal(await timer.innerText(), '00:25');
+  assert.equal(await phoneCall.getByText(record[2].text).count(), 1);
   assert.equal(await print.count(), 0);
   await page.locator('.dx-demo-flight[data-role="chief"][data-kind="sent"]').last().waitFor({ state: 'attached' });
   assert.equal(await store.getByText(/¿Qué decisión dejamos registrada/).count(), 0);
@@ -307,7 +345,13 @@ export default async function liveDemo(page, origin) {
     const phone = await store.boundingBox();
     const map = await page.locator('.dx-demo-map').boundingBox();
     const other = await chief.boundingBox();
-    if (width === 1360) assert.ok(other.x + other.width < map.x);
+    const voice = await phoneCall.boundingBox();
+    if (width === 1360) assert.ok(voice.x + voice.width < map.x);
+    if (width >= 1024) {
+      assert.ok(other.x + other.width < voice.x);
+      assert.equal(voice.y, phone.y);
+      assert.equal(voice.height, phone.height);
+    } else assert.ok(other.y + other.height < voice.y);
     assert.ok(width > 600 ? phone.x + phone.width < other.x : phone.y + phone.height < other.y);
     if (process.env.QA_DEMO_SCREENSHOTS)
       await page.screenshot({ path: process.env.QA_DEMO_SCREENSHOTS + '-' + width + '.png', fullPage: true });
@@ -371,6 +415,8 @@ export default async function liveDemo(page, origin) {
   assert.deepEqual(posts, ['start', 'reset']);
   assert.equal(await page.getByText(record[0].text, { exact: true }).count(), 0);
   assert.equal(await chat.getByText('Sin mensajes todavía').count(), 2);
+  await phoneCall.getByText('Llamada pendiente').waitFor();
+  assert.equal(await phoneCall.getByText(record[2].text).count(), 0);
   assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth));
   if (process.env.QA_DEMO_SCREENSHOTS)
     await page.screenshot({ path: process.env.QA_DEMO_SCREENSHOTS + '-reset.png', fullPage: true });

@@ -83,14 +83,39 @@ function resetAllowed(state) {
   return !state.cases.some(c=>c.steps.some(s=>['SAFETY','OPT_OUT','UNKNOWN','SENDING','QUEUED','PENDING'].includes(s.status)));
 }
 
+function matchesRun(plan, cases) {
+  const [c] = cases;
+  return plan && cases.length === 1 && c.id && !c.simulated && c.ruleId === plan.ruleId &&
+    c.projectId === plan.projectId && c.constraintIds.length === 1 && c.constraintIds[0] === plan.constraintId;
+}
+
+// Voice history can include other projects. Only expose turns from this
+// round's supplier attempts, without the call payload, phone numbers or logs.
+async function supplierTranscripts(db, plan, cases, phone, calls) {
+  const result = new Map();
+  if (!phone || !calls.length || !matchesRun(plan, cases)) return result;
+  const steps = await db.supplyStep.findMany({
+    where: {tenantId:plan.tenantId, projectId:plan.projectId, caseId:cases[0].id, channel:'CALL',
+      destination:phone, stage:{in:['SUPPLIER_CALL','SUPPLIER_CALL_RETRY']}},
+    select: {providerJobId:true},
+  });
+  for (const call of calls) {
+    if (!call.id || !steps.some(s => s.providerJobId === call.id) || call.tenantId !== plan.tenantId ||
+        call.projectId !== plan.projectId || call.to !== phone || call.direction !== 'outbound' ||
+        call.transportMode !== 'real' || !call.trial) continue;
+    result.set(call.id, call.transcript
+      .filter(t => ['assistant','user'].includes(t.role) && t.text.trim())
+      .map(({role,text}) => ({role,text:text.trim()})));
+  }
+  return result;
+}
+
 // Only completed outbound jobs have a WhatsApp site event. Never rebuild the
 // body from current stock, templates or a step's internal description.
 async function sentMessages(db, plan, cases, contacts) {
   const result = new Map();
   const [c] = cases;
-  if (!plan || cases.length !== 1 || !c.id || c.simulated || c.ruleId !== plan.ruleId ||
-      c.projectId !== plan.projectId || c.constraintIds.length !== 1 || c.constraintIds[0] !== plan.constraintId)
-    return result;
+  if (!matchesRun(plan, cases)) return result;
   const scope = {tenantId:plan.tenantId, projectId:plan.projectId};
   const steps = await db.supplyStep.findMany({
     where:{...scope, caseId:c.id, channel:'WHATSAPP'},
@@ -319,7 +344,7 @@ async function attach(app, pauseTraffic, rounds, reload) {
       ...(start && {schedule:{wbs:row.wbsCode,start,durationDays:task.durationDays}})};
     return savedWork;
   }
-  async function status() {
+  async function status(includeTranscript = false) {
     const run = await read();
     const closed = expired() || !!run?.stopped;
     const cases = run ? await monitor.list(run.ctx,run.plan.projectId) : [];
@@ -328,6 +353,9 @@ async function attach(app, pauseTraffic, rounds, reload) {
     const state = await device();
     if (closed || finished) state.qr = null;
     const calls = run ? (await voice.getStatus(run.ctx,key)).recentCalls : [];
+    const transcripts = includeTranscript
+      ? await supplierTranscripts(db, run?.plan, cases, contacts.SUPPLIER.phone, calls)
+      : undefined;
     const work = await workPlan(run?.plan);
     const snapshot = {...state,runId,work,people,skipField,followup,finished,sender:env.SUPPLY_WHATSAPP_SENDER.slice(-4),expires,closed,voiceReady,model:voice.liveModel,warning,created:run?.created,
       enabled:!!run?.enabled && !closed,claimed:!!run?.claimed,
@@ -336,6 +364,7 @@ async function attach(app, pauseTraffic, rounds, reload) {
         ...(s.channel==='WHATSAPP' && sent.has(s.stage) && {message:sent.get(s.stage)}),
         ...(s.channel==='INTERNAL' && s.stage.startsWith('CHIEF_') && {detail:s.detail})}))})),
       calls:calls.map(c=>({status:c.status,provider:!!c.callSid,stream:!!c.streamSid,
+        connectedAt:c.logs.find(l=>l.event==='stream.start')?.timestamp,transcript:transcripts?.get(c.id),
         audioIn:c.logs.some(l=>l.event==='audio.received'),audioOut:c.logs.some(l=>l.event==='audio.sent'),
         summary:c.endedAt?c.summary?.slice(0,500):undefined,reply:c.transcript.some(t=>t.role==='user' && t.text?.trim()),at:c.createdAt,ended:c.endedAt}))};
     return {...snapshot, hasPrevious:!!rounds.hasPrevious, canReset:!!rounds.reset && resetAllowed({...snapshot,cases})};
@@ -366,7 +395,7 @@ async function attach(app, pauseTraffic, rounds, reload) {
         return snapshot ? res.json(snapshot) : res.sendStatus(404);
       }
       if (req.method === 'GET' && req.path === '/report') return res.json(await report());
-      if (req.method === 'GET' && req.path === '/status') return res.json(await status());
+      if (req.method === 'GET' && req.path === '/status') return res.json(await status(true));
       if (req.method !== 'POST' || !['/start','/pause','/retry-busy','/reset'].includes(req.path)) return res.sendStatus(404);
       // Stale tabs and retries must never operate on the following round.
       if (rounds.reset && req.headers['x-demo-run']!==runId) return res.sendStatus(409);
@@ -382,4 +411,4 @@ async function attach(app, pauseTraffic, rounds, reload) {
   return {active:active && !completed && (followup || !initial?.claimed),
     dispose(){clearInterval(timer);clearTimeout(cutoff)}};
 }
-module.exports = {attach,provision,sentMessages,resetAllowed,authorized,nextAction,decisionComplete,reconcileClosedDraft};
+module.exports = {attach,provision,sentMessages,supplierTranscripts,resetAllowed,authorized,nextAction,decisionComplete,reconcileClosedDraft};
