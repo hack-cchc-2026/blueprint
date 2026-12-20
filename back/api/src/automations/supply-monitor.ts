@@ -26,7 +26,7 @@ import { VoiceService } from '../voice/voice.service';
 import { VoiceHistory } from '../voice/voice-history';
 import { WhatsappService } from '../whatsapp/whatsapp.service';
 import { supplyPriorities } from './supply-priority';
-import { assertPilotActive, openSupplyQuestion, pilot } from './supply-pilot';
+import { assertPilotActive, inPilotScope, openSupplyQuestion, pilot } from './supply-pilot';
 import { voiceResult } from './voice-result';
 import {
   assertManager,
@@ -113,6 +113,8 @@ export class SupplyMonitor {
     assertPilotActive();
     const modes = checkedModes(this.modes(ctx.tenantId));
     const projectId = rule.projectId!;
+    if (pilot() && !inPilotScope(projectId, rule.id))
+      throw new ForbiddenException('La obra o regla no está autorizada en este ensayo.');
     if (modes.CALL === 'sim') {
       if (pilot()) throw new ConflictException('Usa la simulación de vista previa antes del ensayo privado.');
       return modes;
@@ -137,7 +139,7 @@ export class SupplyMonitor {
         matches[0].blocked ||
         config.notifyChief !== true ||
         JSON.stringify(config.channelLadder) !== '["CALL","ESCALATE_INTERNAL"]' ||
-        rule.trigger.type !== 'WEEKLY_PLAN_SHORTAGE'
+        !['WEEKLY_PLAN_SHORTAGE', 'PO_DELAYED_OR_NO_DISPATCH'].includes(rule.trigger.type)
       )
         throw new ConflictException(
           'El ensayo requiere una demanda identificada, aviso a jefatura y una sola llamada.',
@@ -181,7 +183,7 @@ export class SupplyMonitor {
 
   private async actor(rule: AutomationRule) {
     assertPilotActive();
-    if (pilot() && (rule.projectId !== process.env.SUPPLY_PROJECT_ID || !(rule.armedModes as Modes | null)?.pilot))
+    if (pilot() && (!inPilotScope(rule.projectId, rule.id) || !(rule.armedModes as Modes | null)?.pilot))
       throw new ForbiddenException();
     if (!rule.enabled || !rule.continuous || !rule.armedByUserId || !rule.projectId) throw new ForbiddenException();
     const user = await this.db.user.findFirst({
@@ -227,10 +229,8 @@ export class SupplyMonitor {
     const config = rule.actions[0].params;
     const items = (await candidates(this.db, scope, rule, new Date())).filter(
       (item) =>
-        !pilot() ||
-        (scope.projectId === process.env.SUPPLY_PROJECT_ID &&
-          item.constraintIds.length === 1 &&
-          item.constraintIds[0] === process.env.SUPPLY_CONSTRAINT_ID),
+        !pilot() || !inPilotScope(scope.projectId, rule.id) ||
+        (item.constraintIds.length === 1 && item.constraintIds[0] === process.env.SUPPLY_CONSTRAINT_ID),
     );
     return Promise.all(
       items.map(async (item) => {
@@ -249,7 +249,8 @@ export class SupplyMonitor {
               reason: person.reason || (item.blocked ? 'Restricción de seguridad o datos incompatibles.' : null),
             };
           });
-        return { title: item.title, remaining: item.remaining, unit: item.unit, participants };
+        return { title: item.title, remaining: item.remaining, unit: item.unit, participants,
+          ...(pilot() && { constraintIds: item.constraintIds, orderId: item.orderId }) };
       }),
     );
   }
@@ -757,12 +758,14 @@ export class SupplyMonitor {
       c.material,
       definition(live).actions[0].params,
     );
-    const previous = people(c)[role];
     const current = audience[role];
+    // A supplier call relies on the confirmations of the original crew.
+    const required = role === 'SUPPLIER'
+      ? channels.filter(r => r !== 'SITE_CHIEF' || params(c).notifyChief)
+      : [role];
     if (
-      current.reason ||
-      previous.id !== current.id ||
-      previous.phone !== current.phone ||
+      required.some(r => audience[r].reason || people(c)[r].id !== audience[r].id ||
+        people(c)[r].phone !== audience[r].phone) ||
       !(await this.db.supplyCase.count({ where: { id: c.id, stage: c.stage, project: { status: 'ACTIVE' } } }))
     )
       throw new ConflictException('Destinatario o caso modificado.');

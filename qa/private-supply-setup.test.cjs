@@ -2,7 +2,7 @@
 const test = require('node:test');
 const assert = require('node:assert/strict');
 const { randomBytes } = require('node:crypto');
-const { options } = require('./private-supply-setup.cjs');
+const { options, pilotRules } = require('./private-supply-setup.cjs');
 
 const mobile = n => '+569' + String(n).padStart(8, '0');
 const input = {
@@ -13,6 +13,20 @@ const input = {
   SUPPLY_SITE_CHIEF_PHONE: mobile(3), SUPPLY_SUPPLIER_PHONE: mobile(4), SUPPLY_WHATSAPP_SENDER: mobile(4),
 };
 const at = new Date('2026-12-20T02:45:00Z');
+test('only a listed project and one of its two supply rules may be selected', () => {
+  const projects = [{code:'A',name:'Alerce'},{code:'B',name:'Roble',required:22,stock:0}];
+  const cfg = {...input,WA_PROJECT_CODE:'B',SUPPLY_PROJECTS_JSON:JSON.stringify(projects),SUPPLY_RULE:'A2'};
+  const result = options(cfg,at);
+  assert.deepEqual(result.projects,projects);
+  assert.equal(result.selectedRule,'A2');
+  assert.deepEqual(pilotRules({}).filter(r => r.data.continuous).map(r => r.code),['A1','A2']);
+  for (const patch of [{WA_PROJECT_CODE:'C'},{SUPPLY_RULE:'A3'},
+    {SUPPLY_PROJECTS_JSON:JSON.stringify([...projects,projects[0]])},
+    {SUPPLY_PROJECTS_JSON:JSON.stringify([{...projects[1],stock:22}])},
+    {SUPPLY_PROCUREMENT_PASSWORD:input.SUPPLY_ADMIN_PASSWORD}]) {
+    assert.throws(() => options({...cfg,...patch},at));
+  }
+});
 
 test('defaults to a one-hour Chilean shift, including overnight', () => {
   const cfg = options(input, at);

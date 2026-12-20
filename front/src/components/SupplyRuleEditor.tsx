@@ -89,6 +89,27 @@ export function SupplyRuleEditor({ user, projects, contacts, catalog, rule, inte
   const canManage = canManageSupply(user, draft);
   const action = draft.actions[0];
   const params = action.params;
+  const [directory, setDirectory] = useState<{
+    projectId: string; rows: Awaited<ReturnType<typeof api.supplyTeam>>; failed?: boolean;
+  }>();
+  useEffect(() => {
+    const projectId = draft.projectId;
+    if (!projectId || !canManage) return;
+    let current = true;
+    api.supplyTeam(projectId).then(
+      rows => { if (current) setDirectory({projectId, rows}); },
+      () => { if (current) setDirectory({projectId, rows:[], failed:true}); },
+    );
+    return () => { current = false; };
+  }, [draft.projectId, canManage]);
+  const team = directory && directory.projectId === draft.projectId ? directory : undefined;
+  const assignees = (params.assignees ?? {}) as Record<string, string>;
+  const roles = (['FIELD_WORKER','WAREHOUSE_KEEPER','SITE_CHIEF'] as const)
+    .filter(role => role !== 'SITE_CHIEF' || params.notifyChief);
+  const teamReady = !!team && !team.failed && roles.every(role => {
+    const matches = team.rows.filter(p => p.role === role && (!assignees[role] || p.id === assignees[role]));
+    return matches.length === 1 && !matches[0].reason;
+  });
   const weekly = draft.trigger.type === 'WEEKLY_PLAN_SHORTAGE';
   const thresholdKey = weekly ? 'minShortageQty' : 'minDelayDays';
   const whatsapp = Array.isArray(params.channelLadder) && params.channelLadder.includes('WHATSAPP');
@@ -211,7 +232,7 @@ export function SupplyRuleEditor({ user, projects, contacts, catalog, rule, inte
         </label>
         <label className="block">Obra a vigilar
           <select className={control} value={draft.projectId ?? ''} disabled={!!saved}
-            onChange={e => change({projectId:e.target.value},{targetMode:'PO_SUPPLIER_MATCH',contactId:'',notifyChief:false})}>
+            onChange={e => change({projectId:e.target.value},{targetMode:'PO_SUPPLIER_MATCH',contactId:'',notifyChief:false,assignees:{}})}>
             {sites.map(p => <option key={p.id} value={p.id}>{p.name} ({p.code})</option>)}
           </select>
         </label>
@@ -246,10 +267,43 @@ export function SupplyRuleEditor({ user, projects, contacts, catalog, rule, inte
         </label>
         <label className="flex items-start gap-2">
           <input type="checkbox" className="size-4 shrink-0" checked={params.notifyChief === true} disabled={user.tenantRole === 'MEMBER'}
-            onChange={e => change({}, {notifyChief:e.target.checked})}/>
+            onChange={e => {
+              const next = {...assignees};
+              if (!e.target.checked) delete next.SITE_CHIEF;
+              change({}, {notifyChief:e.target.checked, assignees:next});
+            }}/>
           Avisar al jefe de obra por WhatsApp del resultado o escalamiento
         </label>
         {user.tenantRole === 'MEMBER' && <p className="font-normal">Los envíos por WhatsApp requieren administración de empresa u operaciones.</p>}
+        {canManage && <div className="space-y-3 border-t border-[var(--dx-line)] pt-3">
+          <h3 className="text-base">Responsables de esta regla</h3>
+          <p className="font-normal">Si hay varias personas con el mismo cargo, elige quién recibirá los mensajes.</p>
+          {!team ? <p role="status">Consultando equipo…</p> : team.failed
+            ? <p role="alert">No se pudo consultar el equipo. Vuelve a abrir la regla.</p>
+            : roles.map(role => {
+              const options = team.rows.filter(p => p.role === role);
+              const id = assignees[role] ?? '';
+              const stale = !!id && !options.some(p => p.id === id);
+              const issue = stale ? 'El titular ya no está disponible.' : id
+                ? options.find(p => p.id === id)?.reason
+                : options.length === 1 ? options[0].reason : options.length ? 'Elige un titular.' : 'Asigna el cargo en Equipo y permisos.';
+              return <label className="block" key={role}>Titular de {PROJECT_ROLE_TEXT[role]}
+                <select className={control} value={id} onChange={e => {
+                  const next = {...assignees};
+                  if (e.target.value) next[role] = e.target.value;
+                  else delete next[role];
+                  change({}, {assignees:next});
+                }}>
+                  <option value="">{options.length === 1 ? 'Automático · ' + options[0].name : 'Seleccionar titular'}</option>
+                  {stale && <option value={id} disabled>Titular no disponible</option>}
+                  {options.map(p => <option key={p.id} value={p.id} disabled={!!p.reason}>
+                    {[p.name, p.phone, p.reason].filter(Boolean).join(' · ')}
+                  </option>)}
+                </select>
+                {issue && <span className="text-[var(--dx-rust)] font-normal">{issue}</span>}
+              </label>;
+            })}
+        </div>}
       </fieldset>
       <div className="min-w-0 space-y-4 border-[var(--dx-line)] border-t lg:border-t-0 lg:border-l p-4 sm:p-5 text-[13px]">
         <h3 className="font-semibold text-base">Cómo se gestiona cada faltante</h3>
@@ -282,7 +336,8 @@ export function SupplyRuleEditor({ user, projects, contacts, catalog, rule, inte
         {error && <p role="alert" className="text-red-800">{error}</p>}
         <div className="flex flex-wrap justify-end gap-2">
           <button disabled={busy} className={button} onClick={() => setConfirming(false)}>Volver</button>
-          <button disabled={busy} className={button + ' dx-submit'} onClick={() => void activate()}>Confirmar activación</button>
+          {!teamReady && <p role="alert">Revisa los titulares de esta regla antes de activar.</p>}
+          <button disabled={busy || !teamReady} className={button + ' dx-submit'} onClick={() => void activate()}>Confirmar activación</button>
         </div>
       </div>
     </WorkspaceDialog>}

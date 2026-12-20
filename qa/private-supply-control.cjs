@@ -21,6 +21,8 @@ function checkPreview(data, pilot, env, mode) {
   ensure(data.mode === 'DRY_RUN' && data.itemsMatched === 1 && data.supplyPreview?.length === 1 &&
     data.missionsCreated === 0, 'Vista previa ambigua.');
   const [item] = data.supplyPreview;
+  if (pilot.constraintId) ensure(item.constraintIds?.length === 1 && item.constraintIds[0] === pilot.constraintId &&
+    item.orderId === pilot.orderId, 'La orden o el faltante cambió.');
   ensure(item.remaining === pilot.shortage && item.participants.length === 4, 'Revisar saldo o participantes.');
   const targets = participants.map(role => phone(env, role));
   ensure(new Set(targets).size === 4 && targets.every(t => /^\+569\d{8}$/.test(t)) &&
@@ -31,6 +33,22 @@ function checkPreview(data, pilot, env, mode) {
       p.channel === (role === 'SUPPLIER' ? 'CALL' : 'WHATSAPP'), 'Verifica el contacto ' + role);
   }
   return item;
+}
+
+function selectRule(rules, pilot, env, inspectOnly = false) {
+  const matches = rules.filter(r => r.id === pilot.ruleId && r.projectId === pilot.projectId && r.continuous);
+  ensure(matches.length === 1, 'La regla elegida no está disponible en esta obra.');
+  const [rule] = matches;
+  // Always allow status and emergency pause, including older installations.
+  if (inspectOnly) return rule;
+  ensure(env.SUPPLY_RULE_ID === pilot.ruleId && pilot.rules?.[env.SUPPLY_RULE || 'A1']?.id === pilot.ruleId &&
+    rule.trigger.type === pilot.trigger && ['WEEKLY_PLAN_SHORTAGE','PO_DELAYED_OR_NO_DISPATCH'].includes(pilot.trigger),
+    'La regla no coincide con el alcance privado.');
+  ensure(!rules.some(r => r.id !== rule.id && r.enabled), 'Pausa las otras reglas antes de iniciar el ensayo.');
+  const assigned = rule.actions[0]?.params.assignees;
+  ensure(['FIELD_WORKER','WAREHOUSE_KEEPER','SITE_CHIEF'].every(role =>
+    !!pilot.assignees?.[role] && assigned?.[role] === pilot.assignees[role]), 'Cambió un titular del ensayo.');
+  return rule;
 }
 
 async function main(command) {
@@ -56,10 +74,8 @@ async function main(command) {
   const login = await api('auth/login', { email: env.SUPPLY_ADMIN_EMAIL, password: env.SUPPLY_ADMIN_PASSWORD });
   token = login.accessToken;
   ensure(token && login.user.tenant.id === pilot.tenantId && login.user.tenantRole === 'TENANT_ADMIN', 'Revisa administración del piloto.');
-  const rules = await api('automations?projectId=' + pilot.projectId);
-  const [rule] = rules;
-  ensure(rules.length === 1 && rule.id === id && rule.projectId === pilot.projectId && rule.continuous,
-    'Hay reglas o proyectos ajenos al piloto.');
+  const rules = await api('automations');
+  const rule = selectRule(rules, pilot, env, ['pause','status','watch'].includes(command));
   if (command === 'pause') {
     if (rule.enabled) await api('automations/' + id, { enabled: false }, 'PATCH');
     console.log('Regla pausada.');
@@ -101,7 +117,7 @@ async function main(command) {
       c.steps.map(s => ({ action: s.stage, status: s.status, evidence: !!s.evidence })) });
   }
   if (command === 'status') return;
-  ensure(rule.respectWorkingHours && rule.trigger.type === 'WEEKLY_PLAN_SHORTAGE' &&
+  ensure(rule.respectWorkingHours && rule.trigger.type === pilot.trigger &&
     rule.actions.length === 1 && rule.actions[0].params.notifyChief === true &&
     JSON.stringify(rule.actions[0].params.channelLadder) === '["CALL","ESCALATE_INTERNAL"]',
     'Verifica la secuencia de aprobación.');
@@ -136,7 +152,7 @@ async function main(command) {
   await api('automations/missions/' + c.missionId + '/trial-call', {}, 'POST', true);
   console.log('Intento reservado. Comprueba el resultado en el historial.');
 }
-module.exports = { checkPreview, voiceReadyForTrial };
+module.exports = { checkPreview, voiceReadyForTrial, selectRule };
 if (require.main === module) main(process.argv[2] || 'preview').catch(e => {
   console.error(e.name === 'Error' ? e.message : 'No se pudo validar la instancia privada.');
   process.exitCode = 1;

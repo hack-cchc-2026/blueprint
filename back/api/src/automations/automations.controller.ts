@@ -27,6 +27,11 @@ export class AutomationsController {
     return this.automationsService.getCatalog(user);
   }
 
+  @Get('supply/team')
+  supplyTeam(@CurrentUser() user: AuthUserContext, @Query('projectId') projectId: string) {
+    return this.automationsService.supplyTeam(user, projectId);
+  }
+
   @Get('supply')
   supplyCases(@CurrentUser() user: AuthUserContext, @Query('projectId') projectId: string) {
     return this.supply.list(user, projectId);

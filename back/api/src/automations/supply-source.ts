@@ -5,11 +5,72 @@ import {
   type SiteWorkingItem,
 } from '@destraba/shared';
 import type { AutomationRule } from '@destraba/database';
+import { ConflictException } from '@nestjs/common';
+import { z } from 'zod';
 import { normalized } from '../common/normalized';
 import type { ContactsService } from '../contacts/contacts.service';
 import type { PrismaService } from '../prisma/prisma.service';
 import { projectionInclude, siteProjection } from '../planning/site-projection';
-import { channels, digits, type Audience, type Role, type Scope } from './supply-policy';
+import { channels, digits, masked, type Audience, type Role, type Scope } from './supply-policy';
+
+const userId = z.string().min(1).max(128).regex(/^[\w-]+$/).optional();
+export const Assignees = z.object({
+  FIELD_WORKER: userId, WAREHOUSE_KEEPER: userId, SITE_CHIEF: userId,
+}).strict().default({});
+type InternalRole = keyof z.infer<typeof Assignees>;
+
+export async function supplyTeam(db: PrismaService, scope: Scope) {
+  const people = await db.userProjectRole.findMany({
+    where: {
+      ...scope, role: { in: ['FIELD_WORKER', 'WAREHOUSE_KEEPER', 'SITE_CHIEF'] },
+      project: { status: 'ACTIVE' }, user: { isActive: true, membership: { isNot: null } },
+    },
+    select: { role: true, userId: true, user: { select: { fullName: true, phone: true } } },
+    orderBy: [{ user: { fullName: 'asc' } }, { userId: 'asc' }],
+  });
+  const disabled = await db.notificationRule.findMany({
+    where: {
+      tenantId: scope.tenantId, userId: { in: people.map(p => p.userId) },
+      enabled: false, eventType: 'STOCK_SHORTAGE', channel: 'WHATSAPP',
+    },
+    select: { userId: true },
+  });
+  const optedOut = new Set(disabled.map(d => d.userId));
+  return people.map(({ role, userId, user }) => {
+    const phone = normalizeContactPhone(user.phone);
+    return {
+      role: role as InternalRole, id: userId, name: user.fullName, phone: phone || '',
+      reason: !phone ? 'Teléfono no válido.' : optedOut.has(userId) ? 'Avisos de stock desactivados.' : null,
+    };
+  });
+}
+
+export async function teamOptions(db: PrismaService, scope: Scope) {
+  return (await supplyTeam(db, scope)).map(person => ({ ...person, phone: masked(person.phone) }));
+}
+
+function assigned(team: Awaited<ReturnType<typeof supplyTeam>>, role: InternalRole, id?: string) {
+  const matches = team.filter(p => p.role === role && (!id || p.id === id));
+  if (matches.length === 1) return matches[0];
+  return { id: '', name: '', phone: '', reason: id
+    ? 'El titular elegido ya no tiene este cargo activo en la obra.'
+    : 'Selecciona un titular para este cargo en la obra.' };
+}
+
+export async function validateTeam(db: PrismaService, scope: Scope, params: Record<string, unknown>, activating: boolean) {
+  const ids = Assignees.parse(params.assignees);
+  if (!activating && !Object.keys(ids).length) return;
+  const team = await supplyTeam(db, scope);
+  const used = new Set<string>();
+  for (const role of ['FIELD_WORKER', 'WAREHOUSE_KEEPER', 'SITE_CHIEF'] as const) {
+    if (role === 'SITE_CHIEF' && !params.notifyChief && !ids[role]) continue;
+    if (!activating && !ids[role]) continue;
+    const person = assigned(team, role, ids[role]);
+    if (person.reason) throw new ConflictException(person.reason);
+    if (used.has(digits(person.phone))) throw new ConflictException('El mismo teléfono figura en más de un cargo.');
+    used.add(digits(person.phone));
+  }
+}
 
 export function definition(rule: AutomationRule): AutomationRuleDefinition {
   return {
@@ -28,19 +89,8 @@ export async function resolveAudience(
   material: string,
   params: Record<string, unknown>,
 ) {
-  const people = await db.userProjectRole.findMany({
-    where: { ...scope, user: { isActive: true, membership: { isNot: null } } },
-    include: { user: true },
-  });
-  const disabled = await db.notificationRule.findMany({
-    where: {
-      tenantId: scope.tenantId,
-      userId: { in: people.map((p) => p.userId) },
-      enabled: false,
-      eventType: 'STOCK_SHORTAGE',
-      channel: 'WHATSAPP',
-    },
-  });
+  const ids = Assignees.parse(params.assignees);
+  const team = await supplyTeam(db, scope);
   const external = await contacts.resolveBestExternalContact({
     ...scope,
     supplierName: supplier,
@@ -48,32 +98,17 @@ export async function resolveAudience(
     contactType: 'SUPPLIER',
     ...(params.targetMode === 'SPECIFIC_CONTACT' && { contactId: String(params.contactId) }),
   });
-  const audience = {} as Audience;
-  for (const role of channels) {
-    const bindings = people.filter((p) => p.role === role);
-    const person =
-      role === 'SUPPLIER'
-        ? external?.contactType === 'SUPPLIER'
-          ? external
-          : null
-        : bindings.length === 1
-          ? bindings[0].user
-          : null;
-    const phone = normalizeContactPhone(person?.phone);
-    const reason = !person
-      ? 'Falta un destinatario único para este cargo u orden.'
-      : !phone
-        ? 'Teléfono no válido.'
-        : disabled.some((d) => d.userId === person.id)
-          ? 'El destinatario desactivó los avisos de stock.'
-          : null;
-    audience[role] = {
-      id: person?.id || '',
-      name: person ? ('fullName' in person ? person.fullName : person.name) : '',
-      phone: phone || '',
-      reason,
-    };
-  }
+  const supplierContact = external?.contactType === 'SUPPLIER' ? external : null;
+  const phone = normalizeContactPhone(supplierContact?.phone);
+  const audience: Audience = {
+    FIELD_WORKER: assigned(team, 'FIELD_WORKER', ids.FIELD_WORKER),
+    WAREHOUSE_KEEPER: assigned(team, 'WAREHOUSE_KEEPER', ids.WAREHOUSE_KEEPER),
+    SITE_CHIEF: assigned(team, 'SITE_CHIEF', ids.SITE_CHIEF),
+    SUPPLIER: {
+      id: supplierContact?.id || '', name: supplierContact?.name || '', phone: phone || '',
+      reason: !supplierContact ? 'Falta un proveedor único para esta orden.' : !phone ? 'Teléfono no válido.' : null,
+    },
+  };
   const roles: Role[] = channels.filter((r) => r !== 'SITE_CHIEF' || params.notifyChief === true);
   for (const role of roles) {
     if (

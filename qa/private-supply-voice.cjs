@@ -57,7 +57,7 @@ async function configure(mode) {
   const destination = contacts.SUPPLY_SUPPLIER_PHONE;
   check(destination === contacts.SUPPLY_WHATSAPP_SENDER && /^\+569\d{8}$/.test(destination) &&
     destination !== phone && Date.parse(scope.SUPPLY_PILOT_EXPIRES_AT) > Date.now() &&
-    scope.SUPPLY_PROJECT_ID && scope.SUPPLY_CONSTRAINT_ID, 'Revisa el alcance y el vencimiento.');
+    scope.SUPPLY_PROJECT_ID && scope.SUPPLY_CONSTRAINT_ID && scope.SUPPLY_RULE_ID, 'Revisa el alcance y el vencimiento.');
   // The same trial key survives API restarts. Never rotate it on an uncertain response.
   if (!existsSync(resolve(base, 'trial.env')))
     writeFileSync(resolve(base, 'trial.env'), 'VOICE_TRIAL_KEY=' + fresh() + '\n', { flag: 'wx', mode: 0o600 });

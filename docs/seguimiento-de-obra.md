@@ -36,9 +36,11 @@ Los avisos por decisión económica siguen las reglas de notificación de decisi
 
 ## Coordinación continua
 
+Para configurar el equipo completo y ensayar las automatizaciones, sigue la [guía de alta de la constructora y prueba de punta a punta](empresa-y-ensayo.md).
+
 La migración `0016_continuous_supply` incorpora el cargo de obrero y conserva el estado de cada coordinación en PostgreSQL. Las reglas existentes siguen con su configuración anterior. Cada regla continua se guarda pausada y se activa por obra en **Automatizaciones → Coordinar abastecimiento**. La simulación muestra qué órdenes y personas coinciden, los teléfonos enmascarados, los motivos de exclusión y los modos de los canales.
 
-1. Asigna una persona activa a terreno y otra a bodega. Para el resumen opcional asigna una jefatura de obra. En Contactos vincula al proveedor con la empresa de la orden. Resuelve duplicados antes de activar.
+1. En **Responsables de esta regla** elige titulares de terreno, bodega y, para el resumen opcional, jefatura. Si hay una sola persona activa para un cargo puedes usar la opción automática. En Contactos vincula al proveedor con la empresa de la orden. Verifica que los teléfonos sean distintos antes de activar.
 2. Elige entre faltantes semanales publicados con avisos y órdenes abiertas atrasadas o sin despacho. Para ensayar el ciclo con el navegador cerrado usa ambos canales en modo simulado. Para contactar por WhatsApp real se necesita administración de empresa u operaciones con emisor vinculado. El piloto de voz requiere administración de empresa.
 3. Revisa las coincidencias y el horario. La activación incluye órdenes ya abiertas. La API revisa reglas cada minuto y vuelve a los casos pendientes cada 15 segundos, por lotes de hasta 25. Procesa hasta cuatro obras en paralelo. La carga semanal también despierta el seguimiento. Las fechas y el stock del ERP se actualizan al consultar la fuente en una nueva carga.
 4. Abre **Automatizaciones → Seguimiento de obra**. La prioridad considera fechas de necesidad, tareas y compromisos, existencias y efecto en la ruta crítica. La cronología separa intentos, respuestas, guía, aprobación y verificación. Pausar detiene la regla. Cancelar requiere motivo y conserva lo ocurrido. Un envío ya aceptado por el canal puede seguir su curso.
@@ -64,6 +66,7 @@ Las rutas llevan el prefijo `/api/v1` y la sesión de la persona que opera.
 | Ruta | Entrada |
 | --- | --- |
 | `GET /automations/supply?projectId=…` | Casos, prioridad, evidencia, plazos e historial de la obra |
+| `GET /automations/supply/team?projectId=…` | Titulares disponibles por cargo, teléfono enmascarado y motivo de exclusión. Administración de obra, administración de empresa y Operaciones pueden consultarlos. |
 | `POST /automations/supply/:id/action` | `CANCEL`, `RESUME` o `VERIFY_RECEIPT` con un `reason` |
 | `POST /automations/missions/:id/trial-call` | Administración de empresa, misión en espera de autorización, encabezado privado de ensayo y cuerpo vacío |
 | `POST /planning/weekly/review` | Formulario con `projectId` y `file` |

@@ -4,6 +4,12 @@ import type { PrismaService } from '../prisma/prisma.service';
 
 export const pilot = () => process.env.SUPPLY_PILOT === 'true';
 
+// The project and shortage alone can match both a weekly and a purchase-order rule.
+export function inPilotScope(projectId?: string | null, ruleId?: string) {
+  return !!projectId && !!ruleId && projectId === process.env.SUPPLY_PROJECT_ID &&
+    ruleId === process.env.SUPPLY_RULE_ID && !!process.env.SUPPLY_CONSTRAINT_ID;
+}
+
 // Compare with the wall clock, independently of a scheduled scan's effective date.
 export function pilotActive() {
   const utc = process.env.SUPPLY_PILOT_EXPIRES_AT || '';
@@ -43,7 +49,7 @@ async function supplyQuestions(db: PrismaService, input: ReplyScope): Promise<Qu
   const { tenantId, projectId, fromPhone, capturedAt, reference } = input;
   if (!db.supplyStep) return [];
   const env = process.env;
-  if (pilot() && (!pilotActive() || !env.SUPPLY_PROJECT_ID || !env.SUPPLY_CONSTRAINT_ID ||
+  if (pilot() && (!pilotActive() || !env.SUPPLY_PROJECT_ID || !env.SUPPLY_CONSTRAINT_ID || !env.SUPPLY_RULE_ID ||
       (projectId && projectId !== env.SUPPLY_PROJECT_ID) ||
       !pilotRecipient('WHATSAPP', '+' + fromPhone))) return [];
   // Previously issued codes can identify a correction even after a first
@@ -73,7 +79,7 @@ async function supplyQuestions(db: PrismaService, input: ReplyScope): Promise<Qu
         project: { status: 'ACTIVE' }, NOT: { caseKey: { startsWith: 'sim/' } },
         stage: { in: ['CHECK_STOCK', 'CONTACT_SUPPLIER'] },
         rule: { enabled: true, continuous: true, armedModes: { path: ['WHATSAPP'], equals: 'real' } },
-        ...(pilot() && { constraintIds: { equals: [env.SUPPLY_CONSTRAINT_ID!] } }),
+        ...(pilot() && { ruleId: env.SUPPLY_RULE_ID, constraintIds: { equals: [env.SUPPLY_CONSTRAINT_ID!] } }),
       },
     },
     select: { id: true, projectId: true },
@@ -150,7 +156,7 @@ export async function assertPilotReservation(db: PrismaService, ctx: AuthUserCon
   const { stepId, projectId, channel, destination } = input;
   const constraintId = process.env.SUPPLY_CONSTRAINT_ID;
   if (ctx.tenantRole !== 'TENANT_ADMIN' || !stepId || !projectId || !constraintId ||
-      projectId !== process.env.SUPPLY_PROJECT_ID || !pilotRecipient(channel, destination) ||
+      projectId !== process.env.SUPPLY_PROJECT_ID || !process.env.SUPPLY_RULE_ID || !pilotRecipient(channel, destination) ||
       (input.channel === 'CALL'
         ? !input.requestId || !input.objective
         : !input.sender || '+' + input.sender !== process.env.SUPPLY_WHATSAPP_SENDER)) throw denied();
@@ -158,7 +164,7 @@ export async function assertPilotReservation(db: PrismaService, ctx: AuthUserCon
     where: {
       id: stepId, tenantId: ctx.tenantId, projectId, channel, destination, status: 'SENDING', providerJobId: null,
       coordination: {
-        constraintIds: { equals: [constraintId] }, NOT: { caseKey: { startsWith: 'sim/' } },
+        ruleId: process.env.SUPPLY_RULE_ID, constraintIds: { equals: [constraintId] }, NOT: { caseKey: { startsWith: 'sim/' } },
         rule: { enabled: true, continuous: true, armedByUserId: ctx.userId, armedModes: { path: ['pilot'], equals: true } },
         ...(input.channel === 'CALL' && {
           stage: 'CONTACT_SUPPLIER',

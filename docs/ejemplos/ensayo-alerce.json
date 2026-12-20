@@ -1,0 +1,19 @@
+{
+  "project": "Edificio Alerce",
+  "front": "Piso 2",
+  "material": "Cerámicos esmaltados",
+  "sku": "CER-01",
+  "task": "Revestimiento en segundo piso",
+  "wbs": "REV-02",
+  "weeklyRef": "SEM-01",
+  "order": "OC-PRUEBA-01",
+  "required": 42,
+  "stock": 8,
+  "firstReceipt": 14,
+  "firstGuide": "ALERCE-A",
+  "secondGuide": "ALERCE-B",
+  "fieldReply": "Faltan 34 unidades de cerámicos esmaltados.",
+  "warehouseReply": "Tenemos 8 unidades disponibles.",
+  "supplierReply": "Confirmo la llegada de 34 unidades mañana entre las 13 y las 16.",
+  "deliveryWindow": ["13:00", "16:00"]
+}

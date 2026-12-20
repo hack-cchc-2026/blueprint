@@ -1,8 +1,10 @@
 # Ensayo privado de abastecimiento
 
+Para preparar la constructora completa y coordinar a los participantes, sigue el [recorrido desde el alta hasta el cierre](empresa-y-ensayo.md). Esta guía cubre la infraestructura de una sola prueba.
+
 La imagen de PostgreSQL 16 incluye pgvector para las migraciones compartidas. La indexación, sincronización y consulta de memoria vectorial se desactivan en el piloto privado.
 
-La copia está en [127.0.0.1:55341](http://127.0.0.1:55341). Usa PostgreSQL, Redis y una API separados. El piloto considera una única partida con demanda, bodega y una orden de prueba. La planificación calcula el faltante. Las cantidades y los contactos se pueden ajustar al preparar otra obra.
+La copia se sirve en [127.0.0.1:55341](http://127.0.0.1:55341). Usa PostgreSQL, Redis y una API separados. Cada obra tiene su presupuesto, edificio, equipo, bodega, orden, Gantt, partida semanal y seis reglas pausadas. La configuración inicial incluye Alerce y Roble. Solo la obra seleccionada recibe los cuatro teléfonos privados.
 
 ## Preparar una copia nueva
 
@@ -14,7 +16,16 @@ piloto_compose() { docker compose --env-file /dev/null -f qa/private-supply.comp
 node qa/private-supply-init.cjs init
 ```
 
-En `.dev-data/piloto-obra/contacts.env` completa los cuatro teléfonos E.164, el slug y el ID de cliente de WhatsApp. El emisor de este ensayo es el proveedor. Los otros tres roles usan WhatsApp. Ajusta la partida, demanda, material, stock y franja en `setup.env` si corresponde. Los parámetros están en [la preparación](../qa/private-supply-setup.cjs). La configuración predeterminada usa la hora de Santiago y una autorización de 59 minutos con vencimiento absoluto.
+En `.dev-data/piloto-obra/contacts.env` completa los cuatro móviles chilenos en formato `+569XXXXXXXX`, el slug y el ID de cliente de WhatsApp. El emisor de este ensayo es el proveedor. Los otros tres roles usan WhatsApp. Define `WA_PROJECT_CODE` con el código de la obra a probar. En `setup.env` ajusta la cartera y la regla antes de importar.
+
+```dotenv
+SUPPLY_PROJECTS_JSON='[{"code":"OBRA-01","name":"Edificio Alerce","required":42,"stock":8},{"code":"OBRA-02","name":"Edificio Roble","required":20,"stock":5}]'
+SUPPLY_RULE=A1
+```
+
+Los códigos deben ser únicos. Cada obra hereda la partida, el material y el horario de [la preparación](../qa/private-supply-setup.cjs). Si se omiten las cantidades se usan `SUPPLY_REQUIRED` y `SUPPLY_STOCK`. La regla A1 consulta faltantes semanales y A2 consulta órdenes atrasadas o sin despacho. Ambas deben detectar el mismo faltante de prueba. A3 a A6 quedan disponibles para inspección y simulación. La autorización de 59 minutos empieza al ejecutar `scope` y vincula la obra, el ID de la regla y la traba. El horario de trabajo usa la hora de Santiago.
+
+La inicialización genera una clave distinta para cada cuenta web de la obra elegida. Además de la cuenta administradora, los correos se forman con el cargo en minúsculas seguido de `@piloto.example.test`. Los cargos son `FIELD_WORKER`, `WAREHOUSE_KEEPER`, `SITE_CHIEF`, `PROCUREMENT`, `HSE_OFFICER` y `AUDITOR_ITO`. Por ejemplo, `procurement@piloto.example.test` usa `SUPPLY_PROCUREMENT_PASSWORD` en `setup.env`. Entrega a cada participante solo su credencial. El suplente de terreno no tiene teléfono y las reglas fijan al titular por ID.
 
 Guarda `TWILIO_AUTH_TOKEN` de la cuenta titular de la línea en `.dev-data/piloto-obra/.env`. El resto de las variables de Twilio y OpenAI se leen del `.env` local del proyecto al configurar los canales reales. No publiques estos archivos ni la salida de `docker compose config`.
 
@@ -27,7 +38,7 @@ piloto_compose restart web
 node qa/private-supply-control.cjs preview
 ```
 
-El importador exige una base vacía llamada `supply_pilot`, la migración 0016 y transportes simulados. La única regla se guarda pausada. La vista previa comprueba el saldo y los cuatro destinos, sin ejecutar la gestión. Para revisar la interfaz, los datos de acceso a la copia están en `setup.env`.
+El importador exige una base vacía llamada `supply_pilot`, la migración 0016 y transportes simulados. La vista previa comprueba la orden, el saldo, la traba y los cuatro destinos. Si hay una instalación anterior sin identificador de regla, conserva sus registros y usa solo `status` o `pause`. Para otra prueba autorizada usa una copia nueva y un nombre de proyecto Compose independiente con `-p` en todos los comandos. Verifica que el puerto esté disponible.
 
 ## Verificar la voz antes de activar
 

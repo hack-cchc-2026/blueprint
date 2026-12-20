@@ -1,7 +1,7 @@
 import { SupplyMonitor } from './supply-monitor';
-import { openWhatsappQuestion } from './supply-pilot';
+import { openWhatsappQuestion, pilot } from './supply-pilot';
 import { assertManager, checkRule, masked } from './supply-policy';
-import { definition } from './supply-source';
+import { Assignees, definition, teamOptions, validateTeam } from './supply-source';
 import { randomUUID } from 'node:crypto';
 import { sessionAllowed } from '../auth/demo-session';
 import { impactDetail, projectionInclude, siteProjection } from '../planning/site-projection';
@@ -99,6 +99,7 @@ const ConditionSchema = z.object({
 });
 
 const MissionParamsSchema = z.object({
+  assignees: Assignees,
   notifyChief: z.boolean().optional(),
   targetMode: z.enum(['PO_SUPPLIER_MATCH', 'SPECIFIC_CONTACT', 'PROJECT_ROLE', 'CONTACT_BY_TYPE']).optional(),
   contactType: z.enum(ContactTypes).optional(),
@@ -389,6 +390,13 @@ export class AutomationsService implements OnModuleInit, OnModuleDestroy {
     return rows.map((r) => this.mapRuleRow(r));
   }
 
+  async supplyTeam(ctx: AuthUserContext, projectId: string) {
+    if (!projectId) throw new BadRequestException('Selecciona una obra.');
+    assertManager(ctx, projectId);
+    await this.requireProject(ctx, projectId);
+    return teamOptions(this.prisma, { tenantId: ctx.tenantId, projectId });
+  }
+
   async createRule(ctx: AuthUserContext, input: unknown) {
     const parsed = CreateRuleSchema.safeParse(input);
     if (!parsed.success) {
@@ -402,7 +410,12 @@ export class AutomationsService implements OnModuleInit, OnModuleDestroy {
     this.ensureCanWrite(ctx, projectId);
     await this.requireProject(ctx, projectId);
 
-    if (parsed.data.continuous) checkRule(ctx,parsed.data);
+    if (pilot() && parsed.data.enabled) throw new ForbiddenException('Guarda la regla pausada durante el ensayo.');
+    if (parsed.data.continuous) {
+      checkRule(ctx,parsed.data);
+      await validateTeam(this.prisma, { tenantId: ctx.tenantId, projectId: projectId! },
+        parsed.data.actions[0].params, parsed.data.enabled);
+    }
     const created = await this.prisma.automationRule.create({
       data: {
         tenantId: ctx.tenantId,
@@ -466,14 +479,21 @@ export class AutomationsService implements OnModuleInit, OnModuleDestroy {
 
     const continuous = parsed.data.continuous ?? existing.continuous;
     const enabled = parsed.data.enabled ?? existing.enabled;
+    if (pilot() && enabled && (!continuous || parsed.data.actions || parsed.data.trigger || parsed.data.conditions))
+      throw new ForbiddenException('Solo puedes activar el seguimiento autorizado sin modificarlo.');
     if (existing.continuous) {
       assertManager(ctx,existing.projectId!);
       if (nextProjectId !== existing.projectId || !continuous)
         throw new BadRequestException('Crea otra regla para cambiar la obra o el tipo de seguimiento.');
     }
     if (continuous) {
-      checkRule(ctx,{ ...definition(existing), ...parsed.data, projectId:nextProjectId });
+      const next = { ...definition(existing), ...parsed.data, projectId:nextProjectId };
+      checkRule(ctx, next);
       if (existing.enabled && enabled) throw new ConflictException('Pausa la regla antes de modificar el seguimiento.');
+      if (enabled || parsed.data.actions) {
+        await validateTeam(this.prisma, { tenantId: ctx.tenantId, projectId: nextProjectId! },
+          next.actions[0].params, enabled);
+      }
     }
     const updated = await this.prisma.automationRule.update({
       where: { id: existing.id, tenantId: ctx.tenantId, projectId: existing.projectId, updatedAt:existing.updatedAt },
@@ -896,6 +916,7 @@ export class AutomationsService implements OnModuleInit, OnModuleDestroy {
     options: z.infer<typeof RunRuleSchema>,
   ) {
     const { dryRun, autoSimulateReply } = options;
+    if (pilot() && !dryRun) throw new ForbiddenException('En el ensayo solo puedes simular reglas manuales.');
     if (rule.continuous && !dryRun) throw new BadRequestException('La vigilancia continua solo permite simulación manual.');
     if (rule.continuous) checkRule(ctx,rule);
     if (rule.projectId) authorizeProjectAccess(ctx, rule.projectId, dryRun ? 'read' : 'write');

@@ -18,7 +18,7 @@ function state(rule: UpsertAutomationPayload) {
 function describeRule(ctx: Context, rule: UpsertAutomationPayload, catalog: AutomationCatalogResponse) {
   function describe(step: AutomationStepItem, blocks: CatalogBlockItem[]) {
     const block = blocks.find(b => b.type === step.type);
-    const values = Object.entries(step.params).filter(([,v]) => v !== '').map(([k, v]) => {
+    const values = Object.entries(step.params).filter(([key,v]) => key !== 'assignees' && v !== '').map(([k, v]) => {
       const token = block?.tokens.find(t => t.kind === 'param' && t.key === k);
       const value = Array.isArray(v) ? v.join(' → ') : String(v);
       if (token?.kind !== 'param') return `${k} = ${value}`;
@@ -128,7 +128,20 @@ export const automationTools: Tool[] = [
     async (ctx, args) => {
       if (args.rule) {
         const rule = await existingRule(ctx, args.rule, args.project);
-        return { path, text: describeRule(ctx, rule, await api.automationsCatalog()) };
+        const detail = describeRule(ctx, rule, await api.automationsCatalog());
+        if (!rule.continuous || !rule.projectId || !canManageSupply(ctx.user,rule)) return {path,text:detail};
+        const team = await api.supplyTeam(rule.projectId);
+        const params = rule.actions[0].params;
+        const assigned = (params.assignees ?? {}) as Record<string,string>;
+        const labels = { FIELD_WORKER:'Terreno', WAREHOUSE_KEEPER:'Bodega', SITE_CHIEF:'Jefatura' };
+        const recipients = Object.entries(labels).filter(([role]) => role !== 'SITE_CHIEF' || params.notifyChief)
+          .map(([role,label]) => {
+            const matches = team.filter(p => p.role === role && (!assigned[role] || assigned[role] === p.id));
+            const person = matches.length === 1 ? matches[0] : null;
+            return label + ' · ' + (person ? [person.name,maskPhone(person.phone),person.reason].filter(Boolean).join(' · ')
+              : 'Revisar titular en Automatizaciones');
+          });
+        return { path, text:lines(detail,...recipients) };
       }
       const items = await scopedRules(ctx, args.project);
       const rows = items.filter(r => args.enabled === undefined || r.enabled === args.enabled)

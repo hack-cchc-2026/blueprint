@@ -10,6 +10,11 @@ compose() {
 trap 'compose down' EXIT
 compose up --build -d --wait web model worker erp
 compose run --rm --no-deps checks
+compose exec -T db createdb -U qa supply_pilot
+portfolio_db=postgresql://qa:fixture@db:5432/supply_pilot
+compose exec -T -e DATABASE_URL="$portfolio_db" api npm run db:migrate
+compose cp qa/private-supply-setup.cjs api:/app/private-supply-setup.cjs
+compose exec -T -e DATABASE_URL="$portfolio_db" api node < qa/private-supply-portfolio.cjs
 compose down
 compose up -d --wait web model worker erp
 compose exec -T api npm run db:seed

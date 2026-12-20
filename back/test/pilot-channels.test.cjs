@@ -18,7 +18,7 @@ const waOptions = { supply: true, supplyStepId: 'message-step', expectedSender: 
 
 function fixture(t) {
   const env = {
-    NODE_ENV: 'test', SUPPLY_PILOT: 'true',
+    NODE_ENV: 'test', SUPPLY_PILOT: 'true', SUPPLY_RULE_ID: 'rule',
     SUPPLY_PILOT_EXPIRES_AT: new Date(Date.now() + 60000).toISOString(),
     SUPPLY_PROJECT_ID: projectId, SUPPLY_CONSTRAINT_ID: 'need', SUPPLY_WHATSAPP_SENDER: supplier,
     SUPPLY_SUPPLIER_PHONE: supplier, SUPPLY_FIELD_WORKER_PHONE: crew[0],
@@ -46,6 +46,7 @@ function fixture(t) {
     assert.equal(where.projectId, projectId);
     assert.deepEqual(where.coordination.constraintIds, { equals: ['need'] });
     assert.equal(where.coordination.rule.armedByUserId, admin.userId);
+    assert.equal(where.coordination.ruleId, 'rule');
     assert.equal(where.coordination.rule.enabled, true);
     assert.equal(where.status, 'SENDING');
     if (where.channel === 'CALL' && where.id === options.supplyStepId &&
@@ -146,6 +147,7 @@ test('pilot stores plain crew replies to one active question and suppresses the 
   let active = 1;
   db.supplyStep.findMany = async ({ where, take }) => {
     assert.equal(take, 2);
+    assert.equal(where.coordination.ruleId, 'rule');
     assert.equal(where.projectId, projectId);
     assert.deepEqual(where.coordination.constraintIds, { equals: ['need'] });
     assert.equal(where.coordination.rule.enabled, true);

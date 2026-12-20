@@ -167,9 +167,16 @@ async function setup(slug, resume = false, orderOnly = false) {
   };
   if (!resume) {
     await hours([]);
+    const assignees = {};
     for (const role of ['FIELD_WORKER', 'WAREHOUSE_KEEPER', 'SITE_CHIEF', 'PROCUREMENT']) {
       await api(admin, 'users', { ...login(slug, role), fullName: names[role] || 'QA ' + role, phone: phone[role],
         projectAssignments: [{ projectId, role }] });
+      if (role !== 'PROCUREMENT') {
+        await api(admin, 'users', { ...login(slug, 'backup-' + role), fullName: 'Suplente ' + role,
+          projectAssignments: [{ projectId, role }] });
+        const user = await db.user.findFirstOrThrow({ where: { tenantId:scope.tenantId, email:login(slug, role).email } });
+        assignees[role] = user.id;
+      }
     }
     const supplierName = 'Insumos QA';
     await api(admin, 'contacts', { projectId, name: names.SUPPLIER || 'Proveedor QA', company: supplierName,
@@ -206,7 +213,7 @@ async function setup(slug, resume = false, orderOnly = false) {
       armedByUserId: admin.user.id, armedModes: { CALL: 'real', WHATSAPP: 'real' }, nextScanAt: clock,
       triggerJson: { id: 'w', type: orderOnly ? 'PO_DELAYED_OR_NO_DISPATCH' : 'WEEKLY_PLAN_SHORTAGE', params: {} }, conditionsJson: [],
       actionsJson: [{ id: 's', type: 'AGENTIC_CONTACT_MISSION', params: {
-        targetMode: 'PO_SUPPLIER_MATCH', notifyChief: true, channelLadder: ['CALL', 'ESCALATE_INTERNAL'],
+        assignees, targetMode: 'PO_SUPPLIER_MATCH', notifyChief: true, channelLadder: ['CALL', 'ESCALATE_INTERNAL'],
       } }],
     } });
   }
@@ -710,7 +717,7 @@ async function trialGate(informational = false) {
   await api(f.admin, f.site + '/working-hours',
     { timezone: 'UTC', start: '00:00', end: '23:59' }, 200, 'PATCH');
   Object.assign(fake, {
-    SUPPLY_PILOT: 'true', SUPPLY_PROJECT_ID: f.scope.projectId, SUPPLY_CONSTRAINT_ID: f.alert.constraintId,
+    SUPPLY_PILOT: 'true', SUPPLY_RULE_ID: f.rule.id, SUPPLY_PROJECT_ID: f.scope.projectId, SUPPLY_CONSTRAINT_ID: f.alert.constraintId,
     SUPPLY_PILOT_EXPIRES_AT: new Date(Date.now() + 600_000).toISOString(),
     SUPPLY_WHATSAPP_SENDER: phone.SUPPLIER,
     ...Object.fromEntries(Object.entries(phone).map(([role, number]) => ['SUPPLY_' + role + '_PHONE', number])),
@@ -719,6 +726,8 @@ async function trialGate(informational = false) {
   try {
     workers = [worker(db, voice(db)), worker(replica, voice(replica))];
     const rule = require('./api/dist/automations/supply-source').definition(f.rule);
+    await assert.rejects(workers[0].arm(ctx, { ...rule, id: 'other' }), {status: 403});
+    await assert.rejects(workers[0].arm(ctx, { ...rule, projectId: 'other' }), {status: 403});
     process.env.SUPPLY_FIELD_WORKER_PHONE = phone.SITE_CHIEF;
     await assert.rejects(workers[0].arm(ctx, rule), {status: 409});
     process.env.SUPPLY_FIELD_WORKER_PHONE = phone.FIELD_WORKER;

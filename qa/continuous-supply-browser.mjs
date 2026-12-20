@@ -40,6 +40,14 @@ export default async function continuousSupply(page, origin) {
   const supplier = await post('contacts', { projectId, name:'Proveedor QA', contactType:'SUPPLIER',
     specialty:'Acero', phone:'+56900000019' });
   const otherSite = await post('projects', { code:'OTRA', name:'Reserva QA' });
+  await post('users', { fullName:'Terreno suplente', email:'backup-' + email, password,
+    phone:'+56900000016',projectAssignments:[{projectId,role:'FIELD_WORKER'}] });
+  await post('users', { fullName:'Trabajador ajeno', email:'other-' + email, password,
+    phone:'+56900000017',projectAssignments:[{projectId:otherSite.id,role:'FIELD_WORKER'}] });
+  const directory = await get('automations/supply/team?projectId=' + projectId);
+  assert.equal(directory.length,4);
+  assert.ok(directory.every(p => /^••••\d{4}$/.test(p.phone)));
+  const primary = directory.find(p => p.name === 'Equipo FIELD_WORKER');
   await post('contacts', { projectId:otherSite.id, name:'Proveedor ajeno', contactType:'SUPPLIER', phone:'+56900000018' });
   await post('projects/' + projectId + '/material-receipts', {quantity:5,
     material:{kind:'new',name:'Acero',sku:'AC-01',unit:'kg'},idempotencyKey:randomUUID()});
@@ -69,6 +77,14 @@ export default async function continuousSupply(page, origin) {
   await button('Coordinar abastecimiento').click();
   await page.getByLabel('Obra a vigilar').selectOption(projectId);
   await page.getByLabel('Nombre de la regla').fill('Seguimiento QA');
+  const worker = page.getByLabel(/Titular de Obrero/);
+  await worker.selectOption(primary.id);
+  assert.doesNotMatch(await worker.innerText(),/Trabajador ajeno/);
+  await page.getByLabel('Obra a vigilar').selectOption(otherSite.id);
+  await worker.locator('option',{hasText:/^Trabajador ajeno/}).waitFor({state:'attached'});
+  assert.equal(await worker.inputValue(),'');
+  await page.getByLabel('Obra a vigilar').selectOption(projectId);
+  await worker.selectOption(primary.id);
   assert.doesNotMatch(await page.getByLabel('Proveedor a consultar').innerText(), /Proveedor ajeno/);
   await page.getByLabel('Proveedor a consultar').selectOption(supplier.id);
   const notify = page.getByRole('checkbox',{name:/Avisar al jefe de obra/});
@@ -77,6 +93,8 @@ export default async function continuousSupply(page, origin) {
   await button('Simular').click();
   const preview = page.getByRole('region',{name:'Destinatarios previstos'});
   await preview.getByText(/Proveedor QA/).first().waitFor();
+  assert.match(await preview.innerText(), /Equipo FIELD_WORKER/);
+  assert.doesNotMatch(await preview.innerText(), /Terreno suplente|Trabajador ajeno/);
   assert.ok(!(await preview.innerText()).includes(supplier.phone));
   assert.match(await preview.innerText(), /simulad/i);
   assert.equal((await get('automations/supply?projectId=' + projectId)).length,0);
@@ -88,6 +106,7 @@ export default async function continuousSupply(page, origin) {
   assert.equal(rule.continuous,true);
   assert.equal(rule.actions.length,1);
   assert.equal(rule.actions[0].params.notifyChief,true);
+  assert.equal(rule.actions[0].params.assignees.FIELD_WORKER,primary.id);
   assert.deepEqual(rule.actions[0].params.channelLadder,['CALL','ESCALATE_INTERNAL']);
   await button('Activar seguimiento').click();
   const approval = page.getByRole('dialog',{name:'Confirmar seguimiento continuo'});

@@ -865,6 +865,9 @@ export const api = {
       method: 'DELETE',
     }),
   automationsCatalog: () => request<AutomationCatalogResponse>('/automations/catalog'),
+  supplyTeam: (projectId: string) =>
+    request<Array<{ id: string; name: string; role: 'FIELD_WORKER' | 'WAREHOUSE_KEEPER' | 'SITE_CHIEF';
+      phone: string | null; reason: string | null }>>('/automations/supply/team?projectId=' + encodeURIComponent(projectId)),
   supplyCases: (projectId: string) =>
     request<SupplyCase[]>('/automations/supply?projectId=' + encodeURIComponent(projectId)),
   supplyTrialCall: (missionId: string, trialKey: string) =>

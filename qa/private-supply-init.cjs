@@ -20,7 +20,13 @@ if (command === 'init') {
   save('db.env', { POSTGRES_USER: 'pilot', POSTGRES_DB: 'supply_pilot', POSTGRES_PASSWORD: pass });
   save('private.env', { DATABASE_URL: 'postgresql://pilot:' + pass + '@db:5432/supply_pilot',
     JWT_ACCESS_SECRET: secret(), JWT_REFRESH_SECRET: secret() });
-  save('setup.env', { SUPPLY_ADMIN_EMAIL: 'admin@piloto.example.test', SUPPLY_ADMIN_PASSWORD: secret() });
+  const roles = ['FIELD_WORKER','WAREHOUSE_KEEPER','SITE_CHIEF','PROCUREMENT','HSE_OFFICER','AUDITOR_ITO'];
+  save('setup.env', { SUPPLY_ADMIN_EMAIL: 'admin@piloto.example.test', SUPPLY_ADMIN_PASSWORD: secret(),
+    ...Object.fromEntries(roles.map(role => ['SUPPLY_' + role + '_PASSWORD', secret()])),
+    SUPPLY_RULE:'A1',
+    SUPPLY_PROJECTS_JSON: "'" + JSON.stringify([{code:'OBRA-01',name:'Edificio Alerce'},
+      {code:'OBRA-02',name:'Edificio Roble',required:20,stock:5}]) + "'",
+  });
   if (!existsSync(path('.env'))) save('.env', { TWILIO_AUTH_TOKEN: '' });
   if (!existsSync(path('contacts.env'))) save('contacts.env', {
     WA_DEFAULT_TENANT_SLUG: 'piloto-obra', WA_CLIENT_ID: 'piloto-obra', WA_PROJECT_CODE: 'OBRA-01',
@@ -32,13 +38,16 @@ if (command === 'init') {
 } else if (command === 'scope') {
   const row = JSON.parse(readFileSync(0, 'utf8'));
   const input = parseEnv(readFileSync(path('contacts.env'), 'utf8'));
+  const setup = parseEnv(readFileSync(path('setup.env'), 'utf8'));
+  const rule = row.rules?.[setup.SUPPLY_RULE || 'A1'];
   if (row.enabled !== false || !row.shortage || row.tenantSlug !== input.WA_DEFAULT_TENANT_SLUG ||
+      !rule || rule.id !== row.ruleId || rule.type !== row.trigger ||
       row.projectCode !== input.WA_PROJECT_CODE || ![row.projectId, row.constraintId, row.ruleId]
         .every(id => typeof id === 'string' && /^[a-zA-Z0-9_-]+$/.test(id)) ||
       statSync(path('scope.env')).size || existsSync(path('case.json'))) throw new Error('Revisa el alcance del ensayo.');
   writeFileSync(path('case.json'), JSON.stringify(row), { mode: 0o600, flag: 'wx' });
   const until = new Date(Date.now() + 59 * 60000);
   writeFileSync(path('scope.env'), 'SUPPLY_PROJECT_ID=' + row.projectId + '\nSUPPLY_CONSTRAINT_ID=' + row.constraintId +
-    '\nSUPPLY_PILOT_EXPIRES_AT=' + until.toISOString() + '\n');
+    '\nSUPPLY_RULE_ID=' + row.ruleId + '\nSUPPLY_PILOT_EXPIRES_AT=' + until.toISOString() + '\n');
   console.log('Obra preparada. Vencimiento UTC ' + until.toISOString());
 } else throw new Error('Elige init o scope.');

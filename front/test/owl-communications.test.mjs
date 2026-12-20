@@ -196,6 +196,23 @@ test('real missions never accept fabricated replies', async t => {
   assert.ok(records.every(r => r.method === 'GET'));
 });
 
+test('rule detail shows the designated team without exposing IDs to the user or querying the directory for an auditor', async t => {
+  const records = mock(t, ({path}) => {
+    if (path.endsWith('/catalog')) return catalog;
+    if (path === '/automations/supply/team?projectId=p1') return [
+      {role:'FIELD_WORKER',name:'Suplente',id:'backup'},
+      {role:'FIELD_WORKER',name:'Titular',id:'internal-id',phone:'••••1234'},
+    ];
+    return [{...rule,continuous:true,actions:[{...rule.actions[0],params:{assignees:{FIELD_WORKER:'internal-id'}}}]}];
+  });
+  const args = {rule:rule.name};
+  const result = await prepare('list_automations',admin,args);
+  assert.match(result.text,/Terreno · Titular/);
+  assert.doesNotMatch(result.text,/Suplente|internal-id|object Object/);
+  assert.doesNotMatch((await prepare('list_automations',auditor,args)).text,/Titular|internal-id/);
+  assert.equal(records.filter(r=>r.path.includes('supply/team')).length,1);
+});
+
 test('continuous supply rules cannot initiate a second live run from the assistant', async t => {
   const records = mock(t, ({path}) => {
     if (path.endsWith('/preview')) return { summary:'Simulación',traces:[] };

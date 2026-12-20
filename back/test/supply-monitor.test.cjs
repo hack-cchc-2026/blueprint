@@ -4,6 +4,36 @@ const { ProjectRoles } = require('@destraba/shared');
 const { ContactsService } = require('../api/dist/contacts/contacts.service');
 const { AutomationsService } = require('../api/dist/automations/automations.service');
 const monitor = () => require('../api/dist/automations/supply-policy');
+test('role selection is scoped and never substitutes a revoked or opted-out assignee', async () => {
+  const { resolveAudience, teamOptions, validateTeam, Assignees } = require('../api/dist/automations/supply-source');
+  const scope = {tenantId:'tenant',projectId:'project'};
+  const rows = ['FIELD_WORKER','WAREHOUSE_KEEPER','SITE_CHIEF','FIELD_WORKER'].map((role,i) =>
+    ({role,userId:'u'+i,user:{fullName:'Crew '+i,phone:'+5690000000'+i}}));
+  const disabled = [];
+  const db = { userProjectRole:{findMany:async ({where})=>{
+    assert.equal(where.tenantId,scope.tenantId);
+    assert.equal(where.projectId,scope.projectId);
+    assert.equal(where.user.isActive,true);
+    return rows;
+  }},notificationRule:{findMany:async()=>disabled} };
+  const contacts = {resolveBestExternalContact:async()=>null};
+  const audience = assignees => resolveAudience(db,contacts,scope,null,'material',{assignees});
+  const selected = {FIELD_WORKER:'u3'};
+  assert.equal((await teamOptions(db,scope))[3].phone,'••••0003');
+  assert.ok((await audience({})).FIELD_WORKER.reason);
+  assert.equal((await audience(selected)).FIELD_WORKER.id,'u3');
+  await validateTeam(db,scope,{assignees:selected},true);
+  for (const id of ['foreign','u1']) await assert.rejects(validateTeam(db,scope,{assignees:{FIELD_WORKER:id}},false));
+  for (const ids of [{SUPPLIER:'u3'},{FIELD_WORKER:''},{FIELD_WORKER:['u3']}]) assert.throws(()=>Assignees.parse(ids));
+  disabled.push({userId:'u3'});
+  await assert.rejects(validateTeam(db,scope,{assignees:selected},true));
+  assert.match((await audience(selected)).FIELD_WORKER.reason,/desactivados/);
+  rows.pop();
+  assert.equal((await audience({})).FIELD_WORKER.id,'u0');
+  assert.ok((await audience(selected)).FIELD_WORKER.reason);
+  await assert.rejects(new AutomationsService(db).supplyTeam({tenantRole:'MEMBER',projectRoles:[]},scope.projectId),
+    {status:403});
+});
 test('field and store roles stay separate, explicit supplier cannot override an unrelated order', async () => {
   assert(ProjectRoles.includes('FIELD_WORKER'));
   const base = { id: 'id', projectId: 'a', contactType: 'SUPPLIER', company: 'Otro', phone: '+56900000000' };
