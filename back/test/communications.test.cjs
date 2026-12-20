@@ -463,6 +463,62 @@ test('Live keeps both speakers and trailing transcript fragments during close', 
   ]);
 });
 
+test('an informational supplier trial asks only about availability and lead times through the closing prompt', async t => {
+  t.mock.timers.enable({ apis: ['setTimeout'] });
+  const { phone, model, ctx } = await bridge(t);
+  Object.assign(ctx, {
+    trial: true,
+    objective: 'Consulta informativa de disponibilidad y plazos. Consultar al proveedor por cerámicos esmaltados y plazo estimado de entrega.',
+  });
+  model.open();
+  const { session } = model.sent[0];
+  model.message({ type: 'session.started' });
+  t.mock.timers.tick(150000);
+  const greeting = session.input[0].content[0].text;
+  const closing = model.sent.at(-1).content;
+  phone.close();
+  model.message({ type: 'session.closed', reason: 'close_requested' });
+  assert.match(greeting, /asistente de IA de Dextraba.*prueba.*sin pedido real.*disponibilidad/);
+  assert.match(session.instructions, /cerámicos esmaltados/);
+  assert.match(session.instructions, /plazo estimado de entrega.*rango horario/);
+  assert.match(session.instructions, /No (?:pidas|supongas).*cantidades/);
+  assert.match(session.instructions, /alguna duda/);
+  assert.match(closing, /alguna duda/);
+  assert.match(session.delegation.responses.instructions, /disponibilidad.*plazos/);
+  assert.doesNotMatch(JSON.stringify([session, closing]),
+    /acuerdos|confirma[r]? (?:un |el )?despacho|cantidad con su unidad|salida de planta|corrija o confirme|simular la entrega|saldo|compra/i);
+});
+
+test('a plain-language trial objective keeps a supplier inquiry free of quantity and dispatch requests', async t => {
+  const { phone, model, ctx } = await bridge(t);
+  Object.assign(ctx, { trial: true, objective: 'Preguntar al proveedor por disponibilidad y plazos, sin asumir cantidades.' });
+  model.open();
+  const { session } = model.sent[0];
+  phone.close();
+  model.close();
+  assert.match(session.instructions, /No pidas, supongas ni menciones cantidades/);
+  assert.match(session.input[0].content[0].text, /prueba sin pedido real/);
+  assert.doesNotMatch(JSON.stringify(session), /cantidad con su unidad|simular la entrega|Explora qué avanzó/);
+});
+
+test('supplier trial asks for delivery evidence and flags missing caller speech at session close', async t => {
+  const { phone, model, ctx } = await bridge(t);
+  Object.assign(ctx, { trial: true, objective: 'Consultar el despacho de 15 unidades de prueba.' });
+  model.open();
+  const { session } = model.sent[0];
+  model.message({ type: 'session.started' });
+  model.message({ type: 'session.output_transcript.delta', delta: '¿Llegan mañana?', start_ms: 0, end_ms: 450 });
+  phone.close();
+  model.message({ type: 'session.closed', reason: 'close_requested' });
+  assert.match(session.input[0].content[0].text, /simular/);
+  assert.match(session.input[0].content[0].text, /pedido real/);
+  assert.doesNotMatch(session.instructions, /Explora qué avanzó/);
+  assert.match(session.instructions, /cantidad.*fecha.*horari/);
+  assert.match(session.instructions, /salida de planta.*llegada a obra/);
+  assert.ok(ctx.logs.some(log => log.event === 'transcript.input_missing'));
+  assert.deepEqual(ctx.transcript.map(turn => turn.role), ['assistant']);
+});
+
 test('a trial keeps listening after an audio check and a thank you, then accepts a clear goodbye', t => {
   t.mock.timers.enable({ apis: ['setTimeout'] });
   const { phone, model, ctx } = bridge(t);
