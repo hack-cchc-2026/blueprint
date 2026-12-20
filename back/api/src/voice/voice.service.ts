@@ -191,7 +191,7 @@ export class VoiceService {
   }
 
   get liveModel(): string {
-    return process.env.OPENAI_LIVE_MODEL?.trim() || 'gpt-live-1.2';
+    return process.env.OPENAI_REALTIME_MODEL?.trim() || 'gpt-realtime';
   }
 
   private get trialRequired() {

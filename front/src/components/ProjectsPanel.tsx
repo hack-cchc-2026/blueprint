@@ -5,7 +5,6 @@ import { BuildingPlan } from '../industrial/BuildingPlan';
 import {
   Building2,
   Clock,
-  Box,
   Plus,
   Truck,
   Pencil,
@@ -19,7 +18,6 @@ import {
   X,
 } from 'lucide-react';
 import { DAY_LABELS, formatQuantity, ProjectEditor, workingShift, type Editor } from './ProjectEditor';
-import { InternalDispatches } from './InternalDispatches';
 import { formatClp, type AuthUser, type ProjectItem } from '../lib/api';
 
 interface ProjectsPanelProps {
@@ -55,7 +53,6 @@ function showBuilding(details: HTMLDetailsElement) {
 function ProjectShortcuts({ project }: { project: ProjectItem }) {
   const destinations = [
     { id: 'edificios-', label: 'Edificios', Icon: Building2, count: project.buildings.length },
-    { id: 'bodega-', label: 'Bodega', Icon: Box, count: project.stocks.length },
   ];
   if (project.purchaseOrders.length) {
     destinations.push({ id: 'ordenes-', label: 'Órdenes', Icon: Truck, count: project.purchaseOrders.length });
@@ -228,8 +225,7 @@ export function ProjectsPanel({ projectSlot, user, projects, onRefresh }: Projec
 
   const creating = editor?.kind === 'project' && !editor.project;
   const current = editor && currentEditor(editor, projects);
-  const form = editor &&
-    (canManage || (editor.kind === 'receipt' && current?.project?.warehouse?.receive)) && (
+  const form = editor && canManage && (
       <div className="dx-editor" ref={editorHost} tabIndex={-1}>
         <ProjectEditor
           key={editorKey(editor)}
@@ -253,7 +249,6 @@ export function ProjectsPanel({ projectSlot, user, projects, onRefresh }: Projec
     (acc, p) => acc + p.purchaseOrders.filter(needsDispatch).length,
     0,
   );
-
   const feedbackProject = feedback && projects.find(p => p.id === feedback.projectId);
   const notice = feedback && (
     <div role="status" className="dx-project-notice" ref={feedbackHost}>
@@ -294,8 +289,6 @@ export function ProjectsPanel({ projectSlot, user, projects, onRefresh }: Projec
           {projects.map((project) => {
             const active = editor?.project?.id === project.id ? editor : null;
             const here = feedbackProject === project && notice;
-            const canReceive = canManage || !!project.warehouse?.receive;
-            const prioritizeWarehouse = !canManage && canReceive;
             const wh = workingShift(project);
             const daysText = wh.days.map((d) => DAY_LABELS[d] || d).join(', ');
 
@@ -323,8 +316,8 @@ export function ProjectsPanel({ projectSlot, user, projects, onRefresh }: Projec
                   </div>
                   <ProjectShortcuts project={project} />
                 </div>
-                {feedback?.kind !== 'receipt' && feedback?.kind !== 'dispatch' && here}
-                {active && active.kind !== 'receipt' && active.kind !== 'dispatch' && form}
+                {feedback?.kind !== 'dispatch' && here}
+                {active && active.kind !== 'dispatch' && form}
                 <div className="dx-metrics dx-card">
                   <div>
                     <Wallet size={21} />
@@ -364,63 +357,6 @@ export function ProjectsPanel({ projectSlot, user, projects, onRefresh }: Projec
                   open={open}
                 />
 
-                <section
-                  id={'bodega-' + project.id}
-                  tabIndex={-1}
-                  aria-label="Bodega"
-                  className={`dx-card dx-stock ${prioritizeWarehouse ? 'dx-first' : ''}`}
-                >
-                  <div className="dx-row">
-                    <h2>
-                      <Box size={20} />
-                      Bodega <sup>{project.stocks.length}</sup>
-                    </h2>
-                    {canReceive && (
-                      <button
-                        type="button"
-                        disabled={busy || (!canManage && !project.resources?.length)}
-                        onClick={() => open({ kind: 'receipt', project })}
-                        className="dx-new"
-                      >
-                        <Plus className="w-4 h-4" /> {canManage ? 'Registrar material' : 'Recibir material'}
-                      </button>
-                    )}
-                  </div>
-                  {prioritizeWarehouse && !project.resources?.length && (
-                    <p className="text-[13px]">Solicita el alta de materiales a administración.</p>
-                  )}
-                  {project.erpReadOnly && (
-                    <p className="mb-2 text-[13px] text-[#4B525E]">
-                      Inventario local. Las recepciones se concilian por separado con el ERP de solo lectura.
-                    </p>
-                  )}
-                  {active?.kind === 'receipt' && form}
-                  {feedback?.kind === 'receipt' && here}
-                  {project.stocks.length === 0 && project.purchaseOrders.length === 0 && (
-                    <p className="text-[13px] text-[#6B7280]">Sin datos cargados todavía.</p>
-                  )}
-                  <div className="dx-stock-list">
-                    {project.stocks.map((s) => (
-                      <div key={s.id} className="dx-resource">
-                        <div>
-                          <div>{s.resource.name}</div>
-                          <span className="font-numeric text-xs text-[#6B7280]">{s.resource.sku}</span>
-                        </div>
-                        <span className="dx-quantity">
-                          {formatQuantity(s.availableQty, s.resource.unit)}
-                          <span className="sr-only"> en bodega</span>
-                        </span>
-                        {!!s.pendingErpReceiptQty && (
-                          <p className="w-full text-amber-800">
-                            Conciliación ERP pendiente ·{' '}
-                            {formatQuantity(s.pendingErpReceiptQty, s.resource.unit)} de ingreso local
-                          </p>
-                        )}
-                      </div>
-                    ))}
-                    <InternalDispatches project={project} refresh={onRefresh} busy={busy} />
-                  </div>
-                </section>
                 {project.purchaseOrders.length > 0 && (
                   <section
                     id={'ordenes-' + project.id}

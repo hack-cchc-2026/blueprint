@@ -2,7 +2,6 @@ import { Brand, Navigation, type NavItemConfig } from './industrial/Navigation';
 import './industrial/industrial.css';
 import { QuickFind } from './industrial/QuickFind';
 import { reveal } from './industrial/motion';
-import { canReportHse } from './lib/hse';
 import { identity as assistantIdentity } from './assistant/identity';
 import { HsePanel } from './components/HsePanel';
 import { lazy, Suspense, useCallback, useEffect, useRef, useState } from 'react';
@@ -167,13 +166,13 @@ export function App() {
   const [users, setUsers] = useState<TenantUserItem[]>([]);
   const [workspace, setWorkspace] = useState<'loading' | 'ready' | 'error'>('loading');
   const [assistantRevision, refreshView] = useState(0);
+  const [planningSubTab, setPlanningSubTab] = useState<'checklist' | 'gantt'>('checklist');
   const [liveToast, setLiveToast] = useState<{
     text: string;
     kind: 'constraint' | 'notification' | 'mission';
   } | null>(null);
 
   const [projectSlot, setProjectSlot] = useState<HTMLDivElement | null>(null);
-  const [reportSlot, setReportSlot] = useState<HTMLDivElement | null>(null);
   const path = location.pathname;
   const activeTab = resolveActiveTab(path);
   const userId = user?.id ?? null;
@@ -381,7 +380,6 @@ export function App() {
         <Brand />
         <span className="dx-company">{user.tenant.name}</span>
         <QuickFind items={visibleItems} projects={projects} />
-        <div ref={setReportSlot} className="dx-report" />
         <div className="dx-account">
           <div className="dx-identity">
             <strong>{user.fullName}</strong>
@@ -428,10 +426,8 @@ export function App() {
           <NavLink to="/trabas#bloqueos" className="lg:hidden flex items-center min-h-11 dx-blockers px-4">
             Ver bloqueos
           </NavLink>}
-        <HsePanel actionSlot={reportSlot} key={user.id} user={user} projects={projects} users={users}
+        <HsePanel key={user.id} user={user} projects={projects} users={users}
           decisions={path === '/trabas' || path === '/trabas/'}
-          quickAction={activeTab === 'projects' || activeTab === 'decisions' ||
-            (!isFullBleed && activeTab !== 'assistant' && user.projectRoles.some(r => r.role === 'HSE_OFFICER'))}
           onDecisions={() => routerNavigate('/trabas')} />
 
         {liveToast ? (
@@ -513,7 +509,51 @@ export function App() {
                 }
               />
               <Route path="/erp" element={<ErpPanel projects={erpProjects} />} />
-              <Route path="/portafolio" element={<div className="space-y-6">{lookaheadRouteElement}{planningRouteElement}</div>} />
+              <Route
+                path="/portafolio"
+                element={
+                  <div className="space-y-4">
+                    <div className="flex flex-wrap items-center justify-between gap-3 bg-white border border-[#E2E0D8] rounded-[8px] px-4 py-2.5">
+                      <div className="inline-flex items-center gap-1 bg-[#F4F3EE] p-1 rounded-[7px]" role="tablist" aria-label="Vistas de planificación">
+                        <button
+                          type="button"
+                          role="tab"
+                          aria-selected={planningSubTab === 'checklist'}
+                          onClick={() => setPlanningSubTab('checklist')}
+                          className={`px-3.5 py-1.5 rounded-[5px] text-[13px] font-semibold transition-colors ${
+                            planningSubTab === 'checklist'
+                              ? 'bg-[#132347] text-white shadow-xs'
+                              : 'text-[#4B525E] hover:text-[#132347]'
+                          }`}
+                        >
+                          Checklist y Destrabe
+                        </button>
+                        <button
+                          type="button"
+                          role="tab"
+                          aria-selected={planningSubTab === 'gantt'}
+                          onClick={() => setPlanningSubTab('gantt')}
+                          className={`px-3.5 py-1.5 rounded-[5px] text-[13px] font-semibold transition-colors ${
+                            planningSubTab === 'gantt'
+                              ? 'bg-[#132347] text-white shadow-xs'
+                              : 'text-[#4B525E] hover:text-[#132347]'
+                          }`}
+                        >
+                          Carta Gantt y CPM
+                        </button>
+                      </div>
+                      <button
+                        type="button"
+                        onClick={() => routerNavigate('/automatizaciones')}
+                        className="text-[12.5px] font-medium text-[#4B525E] hover:text-[#132347] underline underline-offset-2"
+                      >
+                        ⚙ Configurar automatizaciones
+                      </button>
+                    </div>
+                    {planningSubTab === 'checklist' ? lookaheadRouteElement : planningRouteElement}
+                  </div>
+                }
+              />
               <Route path="/trabas" element={planningRouteElement} />
               <Route path="/obras/:projectId" element={planningRouteElement} />
               <Route
@@ -570,7 +610,6 @@ export function App() {
                 element={
                   <AssistantPanel
                     key={JSON.stringify([user.tenant.id, user.id, projects.map(p => p.id)])}
-                    allowHse={canReportHse(user)}
                     defaultProjectName={projects[0]?.name}
                     onNavigate={navigateTo}
                   />

@@ -3,8 +3,6 @@ import { useEffect, useLayoutEffect, useRef, useState, type KeyboardEvent } from
 import { ArrowUpRight, CheckCircle2, AlertTriangle, Send, ClipboardList } from 'lucide-react';
 import { api } from '../lib/api';
 
-import { openHseReport } from '../lib/hse';
-
 const quickPrompts = (name?: string) => [
   '¿Qué obra tiene mayor exposición hoy en días, CLP y UF?',
   '¿Qué trabas activas tenemos y qué decisiones con folio aprobó jefatura?',
@@ -21,7 +19,6 @@ const CATEGORY_LABELS: Record<string, string> = {
 
 interface AssistantPanelProps {
   defaultProjectName?: string;
-  allowHse?: boolean;
   onNavigate?: (path: string, section: 'planning' | 'decisions' | 'projects') => void;
 }
 
@@ -63,7 +60,7 @@ function showResult(node: HTMLElement | null) {
   return reveal(node);
 }
 
-export function AssistantPanel({ defaultProjectName, allowHse, onNavigate }: AssistantPanelProps) {
+export function AssistantPanel({ defaultProjectName, onNavigate }: AssistantPanelProps) {
   const [status, setStatus] = useState<{ configured: boolean; model: string } | null>(null);
   const [question, setQuestion] = useState(
     defaultProjectName
@@ -275,9 +272,7 @@ export function AssistantPanel({ defaultProjectName, allowHse, onNavigate }: Ass
             >
               {classifying ? 'Revisando aviso...' : 'Clasificar aviso'}
             </button>
-            <p className="text-sm text-slate-600">La clasificación es un borrador. Para avisar al equipo, publica el reporte.</p>
-            {allowHse && <button type="button" onClick={() => openHseReport({ description: sampleReport })}
-              className="min-h-11 px-4 rounded-md bg-red-800 text-white">Reportar urgencia</button>}
+            <p className="text-sm text-slate-600">La clasificación es un borrador de apoyo bajo estándar 4M.</p>
           </form>
 
           {classifyError && (

@@ -29,12 +29,7 @@ export interface SendMissionEmailResult {
 @Injectable()
 export class EmailChannelService {
   private readonly logger = new Logger(EmailChannelService.name);
-  private readonly transportMode: 'real' | 'sim' =
-    process.env.EMAIL_TRANSPORT === 'sim'
-      ? 'sim'
-      : process.env.EMAIL_TRANSPORT === 'real' || Boolean((process.env.RESEND_API_KEY || '').trim())
-        ? 'real'
-        : 'sim';
+  private readonly transportMode: 'real' | 'sim' = 'real';
 
   constructor(
     private readonly prisma: PrismaService,
@@ -47,9 +42,9 @@ export class EmailChannelService {
 
   getStatus() {
     return {
-      configured: this.transportMode === 'sim' || (this.isRealConfigured && process.env.NODE_ENV !== 'demo'),
-      transportMode: this.transportMode,
-      provider: this.transportMode === 'real' ? 'Resend HTTP API' : 'Bandeja Simulada / Local',
+      configured: this.isRealConfigured && process.env.NODE_ENV !== 'demo',
+      transportMode: 'real' as const,
+      provider: 'Resend HTTP API',
       fromAddress: process.env.EMAIL_FROM || 'Destraba Obras <onboarding@resend.dev>',
     };
   }
@@ -57,14 +52,12 @@ export class EmailChannelService {
   async sendMissionEmail(input: SendMissionEmailInput): Promise<SendMissionEmailResult> {
     const sentAt = new Date().toISOString();
     let messageId = `mail_${Date.now()}_${Math.random().toString(36).slice(2, 8)}`;
-    let transport: 'resend' | 'sim' = 'sim';
+    let transport: 'resend' | 'sim' = 'resend';
 
     const resendKey = (process.env.RESEND_API_KEY || '').trim();
     const fromAddr = (process.env.EMAIL_FROM || 'Destraba Obras <onboarding@resend.dev>').trim();
 
-    // A simulation is chosen before attempting delivery. A failed provider
-    // request must never turn into a successful synthetic conversation.
-    if (!input.forceSim && this.transportMode === 'real') {
+    if (true) {
       if (process.env.NODE_ENV === 'demo') {
         throw new ForbiddenException('El correo real está restringido en la demo. Usa el simulador.');
       }
@@ -97,7 +90,7 @@ export class EmailChannelService {
           rawText: `Para: ${input.recipientName} <${input.toEmail}>\nAsunto: ${input.subject}\n\n${input.body}`,
           extractedJson: {
             direction: 'outbound',
-            simulated: transport === 'sim',
+            simulated: false,
             toEmail: input.toEmail,
             recipientName: input.recipientName,
             subject: input.subject,
@@ -107,50 +100,10 @@ export class EmailChannelService {
       })
       .catch(() => null);
 
-    let simulatedReply: SendMissionEmailResult['simulatedReply'];
-
-    if (input.simulateReply && transport === 'sim' && this.roleSimulator) {
-      const sim = await this.roleSimulator.simulateEmailReply({
-        tenantId: input.tenantId,
-        projectId: input.projectId ?? undefined,
-        toEmail: input.toEmail,
-        subject: input.subject,
-        outboundBody: input.body,
-        objective: input.objective,
-      });
-
-      simulatedReply = {
-        senderName: sim.senderName,
-        subject: sim.replySubject,
-        body: sim.replyText,
-      };
-
-      await this.prisma.siteEvent
-        .create({
-          data: {
-            tenantId: input.tenantId,
-            projectId: input.projectId ?? null,
-            channel: EventChannel.EMAIL,
-            externalId: `${messageId}_reply`,
-            senderRef: input.toEmail,
-            senderName: sim.senderName,
-            rawText: `Asunto: ${sim.replySubject}\n\n${sim.replyText}`,
-            extractedJson: {
-              direction: 'inbound',
-              fromEmail: input.toEmail,
-              subject: sim.replySubject,
-              simulated: true,
-            } as Prisma.InputJsonValue,
-          },
-        })
-        .catch(() => null);
-    }
-
     return {
       transport,
       messageId,
       sentAt,
-      simulatedReply,
     };
   }
 }

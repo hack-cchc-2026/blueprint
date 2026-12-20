@@ -1,7 +1,6 @@
 import { reveal } from '../industrial/motion';
-import { createPortal } from 'react-dom';
 import { useCallback, useEffect, useRef, useState, type FormEvent } from 'react';
-import { ShieldAlert, X } from 'lucide-react';
+import { X } from 'lucide-react';
 import type { AuthUser, ProjectItem, TenantUserItem } from '../lib/api';
 import { canReportHse, hseApi, type HseAlert, type HseDraft } from '../lib/hse';
 
@@ -171,8 +170,8 @@ function AlertCard({ item, user, onChange }: { item: HseAlert; user: AuthUser; o
   );
 }
 
-export function HsePanel({ actionSlot, user, projects, users, decisions, quickAction, onDecisions }: Team & {
-  actionSlot: HTMLElement | null; decisions: boolean; quickAction: boolean; onDecisions: () => void;
+export function HsePanel({ user, projects, users, decisions, onDecisions }: Team & {
+  decisions: boolean; onDecisions: () => void;
 }) {
   const [alerts, setAlerts] = useState<HseAlert[]>([]);
   const [draft, setDraft] = useState<HseDraft | null>(null);
@@ -228,7 +227,6 @@ export function HsePanel({ actionSlot, user, projects, users, decisions, quickAc
   const pending = alerts.filter(a => a.status !== 'RESOLVED');
   const closed = alerts.filter(a => a.status === 'RESOLVED');
   const banner = pending.find(a => a.status === 'OPEN' && !hidden.includes(a.id)) ?? pending.find(a => !hidden.includes(a.id));
-  const showReport = quickAction && allowed.length > 0;
 
   return (
     <div className="shrink-0 text-sm text-[#17191C] wrap-anywhere">
@@ -248,12 +246,7 @@ export function HsePanel({ actionSlot, user, projects, users, decisions, quickAc
           </div>
         </div>
       )}
-      {showReport && actionSlot && createPortal(
-        <button type="button" aria-label="Reportar urgencia" className="dx-urgent" onClick={() => setDraft({})}>
-          <ShieldAlert size={18} /><span><span className="dx-verb">Reportar </span>urgencia</span>
-        </button>, actionSlot
-      )}
-      {decisions && (showReport || alerts.length > 0) && (
+      {decisions && alerts.length > 0 && (
         <section aria-label="Seguridad en terreno" className="px-3 sm:px-6 lg:px-8 pt-3 max-w-[1280px]">
           <div className="flex flex-wrap items-center justify-between gap-2">
             <h2 className="font-semibold text-base">Urgencias de seguridad · {pending.length} activas</h2>

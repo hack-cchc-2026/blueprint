@@ -1,35 +1,26 @@
 import { BadRequestException, ConflictException } from '@nestjs/common';
 
-export type TransportMode = 'sim' | 'real';
+export type TransportMode = 'real' | 'sim';
 
-// One instance per channel. A request takes a snapshot before its first await.
-// A simulation can never switch a concurrent request to a different provider.
+// Production real-only transport: simulated mode is permanently disabled.
 export class TransportModes {
-  private readonly overrides = new Map<string, TransportMode>();
-  private readonly fallback: TransportMode;
-
-  constructor(configured?: string) {
-    this.fallback = configured === 'sim' ? 'sim' : 'real';
-  }
+  constructor(_configured?: string) {}
 
   set(tenantId: string, mode: unknown) {
-    if (!tenantId || (mode !== 'real' && mode !== 'sim')) {
-      throw new BadRequestException('Selecciona un modo válido.');
+    if (!tenantId || mode !== 'real') {
+      throw new BadRequestException('El modo simulado está deshabilitado. Solo se permite modo real.');
     }
-    this.overrides.set(tenantId, mode);
-    return { transportMode: mode };
+    return { transportMode: 'real' as const };
   }
 
-  get(tenantId: string): TransportMode {
-    return this.overrides.get(tenantId) ?? this.fallback;
+  get(_tenantId: string): TransportMode {
+    return 'real';
   }
 
-  forRequest(tenantId: string, input: unknown, forceSim = false): TransportMode {
-    if (forceSim) return 'sim';
-    const mode = this.get(tenantId);
-    if (input && typeof input === 'object' && 'transportMode' in input && input.transportMode !== mode) {
-      throw new ConflictException('El modo de envío cambió. Actualiza el estado antes de continuar.');
+  forRequest(_tenantId: string, input: unknown, _forceSim = false): TransportMode {
+    if (input && typeof input === 'object' && 'transportMode' in input && input.transportMode === 'sim') {
+      throw new BadRequestException('El modo simulado está deshabilitado. Usa transporte real.');
     }
-    return mode;
+    return 'real';
   }
 }

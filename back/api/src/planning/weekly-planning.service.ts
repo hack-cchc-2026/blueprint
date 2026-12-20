@@ -167,7 +167,7 @@ export class WeeklyPlanningService {
     // outside the transaction and recheck permissions and the site on commit.
     const site = await this.prisma.project.findFirst({
       where, select: {
-        id: true, code: true, status: true,
+        id: true, code: true, status: true, erpConfigJson: true,
         planVersions: { select: { versionNumber: true }, orderBy: { versionNumber: 'desc' }, take: 1 },
       },
     });
