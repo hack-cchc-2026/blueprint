@@ -281,3 +281,30 @@ test('pilot expiry is absolute and also checked after async resolution', async t
   assert.deepEqual(received, []);
   assert.equal(sent.length, 1);
 });
+
+test('reconnection recovers only the latest reply from the scoped open question', async t => {
+  configure(t);
+  const pilot = require('../worker-wa/dist/pilot').supplyPilot(references());
+  const address = field+'@c.us';
+  const message = {type:'chat',body:'Recibido',from:address,timestamp:Math.floor(Date.now()/1000),id:{_serialized:'qa'}};
+  let reads = 0;
+  const client = {info:{wid:{user:sender}},async getChatById(id) {
+    reads++;
+    assert.equal(id,address);
+    return {fetchMessages:async opts=>{assert.deepEqual(opts,{limit:1,fromMe:false});return [message]}};
+  }};
+  assert.equal(await pilot.recover(client,field),null);
+  await pilot.authorize(client,address,field,plainQuestion,ref);
+  await pilot.sent(field,ref);
+  for(const to of [chief,store,sender])assert.equal(await pilot.recover(client,to),null);
+  assert.equal(reads,0);
+  message.timestamp=Math.floor(Date.now()/1000);
+  assert.equal((await pilot.recover(client,field)).body,'Recibido');
+  message.timestamp-=60;
+  assert.equal(await pilot.recover(client,field),null);
+  message.timestamp+=60;
+  message.from=store+'@c.us';
+  assert.equal(await pilot.recover(client,field),null);
+  message.from=address;message.hasMedia=true;
+  assert.equal(await pilot.recover(client,field),null);
+});
