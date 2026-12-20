@@ -77,3 +77,25 @@ test('after an acknowledged choice only the requested person is contacted and a 
   assert.equal(next(...done, reply('CHIEF_RESULT', '1')).stage, 'CHIEF_RESULT_CLARIFY');
   assert.equal(next(...done, reply('CHIEF_RESULT', '5')).choice, 'PAUSE');
 });
+
+test('package counts prompt for the net total in plan units and are never summed', () => {
+  const asked = [
+    reply('CHIEF_DECISION', '3'),
+    { stage: 'CHIEF_PLAN', status: 'BOTH' },
+    sent('CHIEF_PLAN_ACK'),
+    reply('WAREHOUSE_RECOUNT', 'si hay 5'),
+    sent('WAREHOUSE_RECOUNT_ACK'),
+    reply('FIELD_RECHECK', '2 cajas'),
+  ];
+  assert.match(next(...asked).text, /plan está en unidades.*total de unidades/);
+  asked.push(reply('FIELD_RECHECK_CLARIFY', '1 caja'));
+  assert.match(next(...asked).text, /2 cajas → 1 caja.*total de unidades/);
+  const result = next(...asked, reply('FIELD_RECHECK_CLARIFY_2', '3 cajas'), sent('FIELD_RECHECK_ACK'));
+  assert.match(
+    result.text,
+    /5 unidades \(3 unidades menos que el registro\).*faltante neto sin confirmar.*2 cajas → 1 caja → 3 cajas/s,
+  );
+  const verified = next(...asked, reply('FIELD_RECHECK_CLARIFY_2', '24 unidades'), sent('FIELD_RECHECK_ACK'));
+  assert.match(verified.text, /faltante neto 24 unidades/);
+  assert.doesNotMatch(verified.text, /cajas/);
+});

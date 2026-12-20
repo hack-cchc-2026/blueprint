@@ -25,6 +25,7 @@ if (busy || chief) {
   global.setInterval = (fn, ms, ...args) => schedule(fn, ms===5000?750:ms===15000?2000:ms, ...args);
 }
 const late = env.QA_LATE_REPLY === 'true';
+let fieldRecheck=0;
 const received = [];
 const dials = [];
 require('node:child_process').spawn = (exe,args) => {
@@ -51,12 +52,13 @@ require('node:child_process').spawn = (exe,args) => {
       const answer = data.to.endsWith('4') ?
         data.message.includes('Resultado de la verificación') ? 'Preparar una propuesta' :
         data.message.includes('¿Qué acción prefieres') ? 'Ambas' : 'Sí' :
-        data.to.endsWith('3')?'6':'30 unidades';
+        data.to.endsWith('3')?'Si hay 5':['2 cajas','1 caja','3 cajas'][fieldRecheck++];
       if(answer==='Sí'){
         assert.match(data.message,/Miguel.*tres días.*8 unidades.*6 unidades.*2 unidades menos.*30 unidades.*42 unidades/s);
         setTimeout(()=>send('¿Cómo va el partido?'),50);
       }
-      if(answer==='Preparar una propuesta')assert.match(data.message,/6 unidades.*30 unidades/s);
+      if(answer==='1 caja')assert.match(data.message,/total de unidades/);
+      if(answer==='Preparar una propuesta')assert.match(data.message,/5 unidades.*3 unidades menos.*sin confirmar.*2 cajas → 1 caja → 3 cajas/s);
       setTimeout(()=>send(answer),650);
       return {delivered:true};
     }
@@ -164,12 +166,13 @@ async function test() {
   assert.equal((await call('retry-busy','POST')).status,409);
   assert.deepEqual(dials,Array(busy?2:1).fill('+56900000001'));
   if(chief){
+    assert.ok(final.finished && !final.qr);
     const evidence=await (await call('report')).json();
     assert.ok(evidence.some(s=>s.role==='CHIEF_CLARIFY' && s.text==='Ambas'));
     assert.ok(!evidence.some(s=>s.text.includes('partido')));
     assert.ok(final.cases[0].steps.some(s=>s.stage==='CHIEF_NEXT_ACK'&&s.status==='SENT'));
     assert.equal(final.cases[0].steps.filter(s=>s.stage==='CHIEF_DECISION').length,1);
-    assert.match(final.cases[0].steps.find(s=>s.stage==='CHIEF_DRAFT').detail,/tres días.*Nuevo conteo · 6 unidades.*Faltante neto informado · 30 unidades/s);
+    assert.match(final.cases[0].steps.find(s=>s.stage==='CHIEF_DRAFT').detail,/tres días.*Nuevo conteo · 5 unidades.*Faltante neto informado · pendiente de confirmar.*2 cajas → 1 caja → 3 cajas/s);
     assert.equal(received.filter(n=>n.endsWith('4')).length,6);
     const db=new (require('@prisma/client').PrismaClient)();
     assert.equal(await db.actionItem.count({where:{title:{startsWith:'Preparar propuesta interna'}}}),1);

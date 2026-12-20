@@ -47,10 +47,10 @@ const label=s=>names[s]||s.replaceAll('_',' ');
 function show(d){
  el('panel').hidden=false;
  for(const [id,name] of Object.entries(d.people))el(id).textContent=name;
- const finished=d.claimed&&!d.followup;
+ const finished=d.finished;
  const supplier=d.people.supplier.split(' · ')[0];
  el('error').textContent=notice||(d.warning?'Hay una operación pendiente de revisión.':'');
- el('title').textContent=d.closed?'Ensayo finalizado':d.enabled&&(d.connected||finished)?'Seguimiento en curso':d.connected?'WhatsApp de '+supplier+' vinculado':'Vincula el WhatsApp de '+supplier;
+ el('title').textContent=d.closed?'Ensayo finalizado':finished&&d.followup?'Decisión de jefatura registrada':d.enabled&&(d.connected||finished)?'Seguimiento en curso':d.connected?'WhatsApp de '+supplier+' vinculado':'Vincula el WhatsApp de '+supplier;
  el('subtitle').hidden=d.closed||d.connected||finished;
  el('wa').textContent=d.closed?'Sesión cerrada':finished?'Consultas de WhatsApp finalizadas':d.connected?'WhatsApp verificado · ••'+d.sender:d.qr?'Escanea el QR':'Esperando conexión…';
  el('tip').textContent=d.closed?'Se detuvieron los nuevos envíos.':finished?'Las respuestas y el aviso a jefatura quedan registrados en el informe.':d.connected?'Las respuestas se asocian automáticamente a cada consulta. Nadie necesita escribir códigos.':'El código se renueva automáticamente. No lo compartas.';

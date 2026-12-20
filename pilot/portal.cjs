@@ -26,6 +26,12 @@ function nextAction(cases, plan) {
   if (c.stage === 'CONTACT_SUPPLIER' && c.trialReady && c.missionId) return 'call';
 }
 
+function decisionComplete(steps) {
+  return steps.some(s=>['CHIEF_PLAN','CHIEF_NEXT'].includes(s.stage) &&
+    ['DRAFT','PAUSE','MANUAL'].includes(s.status) && steps.some(a=>
+      a.stage===s.stage+'_ACK' && ['SENT','DELIVERED'].includes(a.status)));
+}
+
 async function attach(app, stop) {
   const { fixtureOptions, prepare } = require('../qa/private-supply-setup.cjs');
   const service = (path, name) => app.get(require('../api/dist/' + path)[name]);
@@ -133,8 +139,14 @@ async function attach(app, stop) {
   }
   const initial = await read();
   const active = !expired() && !initial?.stopped;
+  // A restart after the last receipt needs only the report, not a fresh QR.
+  const completed = active && followup && initial?.claimed && decisionComplete(
+    await db.supplyStep.findMany({where:{tenantId:initial.plan.tenantId,projectId:initial.plan.projectId,
+      coordination:{ruleId:initial.plan.ruleId,constraintIds:{equals:[initial.plan.constraintId]}},
+      stage:{in:['CHIEF_PLAN','CHIEF_NEXT','CHIEF_PLAN_ACK','CHIEF_NEXT_ACK']}},
+      select:{stage:true,status:true}}));
   env.WA_PENDING_REPLIES = '';
-  if (active && initial?.enabled && (followup || !initial.claimed)) {
+  if (active && !completed && initial?.enabled && (followup || !initial.claimed)) {
     const pending = await db.supplyStep.findMany({where:{
       tenantId:initial.plan.tenantId, projectId:initial.plan.projectId, channel:'WHATSAPP',
       stage:{in:['FIELD_WORKER','FIELD_CLARIFY','FIELD_CLARIFY_2','WAREHOUSE_KEEPER','WAREHOUSE_CLARIFY','WAREHOUSE_CLARIFY_2',...(followup ? followupQuestions : [])]}, status:{in:['SENT','DELIVERED']},
@@ -171,10 +183,11 @@ async function attach(app, stop) {
   async function status() {
     const run = await read();
     const closed = expired() || !!run?.stopped;
-    const state = closed || (run?.claimed && !followup) ? {connected:false,status:'OFFLINE',qr:null} : await device();
     const cases = run ? await monitor.list(run.ctx,run.plan.projectId) : [];
+    const finished=!!(run?.claimed && (!followup || cases.some(c=>decisionComplete(c.steps))));
+    const state = closed || finished ? {connected:false,status:'OFFLINE',qr:null} : await device();
     const calls = run ? (await voice.getStatus(run.ctx,key)).recentCalls : [];
-    return {...state,people,followup,sender:env.SUPPLY_WHATSAPP_SENDER.slice(-4),expires,closed,voiceReady,model:voice.liveModel,warning,created:run?.created,
+    return {...state,people,followup,finished,sender:env.SUPPLY_WHATSAPP_SENDER.slice(-4),expires,closed,voiceReady,model:voice.liveModel,warning,created:run?.created,
       enabled:!!run?.enabled && !closed,claimed:!!run?.claimed,
       cases:cases.map(c => ({stage:c.stage,steps:c.steps.map(s=>({stage:s.stage.split('/')[0],
         status:s.status,channel:s.channel,at:s.createdAt,evidence:!!s.evidence,
@@ -204,6 +217,6 @@ async function attach(app, stop) {
       return res.sendStatus(409);
     }
   });
-  return active && (followup || !initial?.claimed);
+  return active && !completed && (followup || !initial?.claimed);
 }
-module.exports = {attach,authorized,nextAction};
+module.exports = {attach,authorized,nextAction,decisionComplete};

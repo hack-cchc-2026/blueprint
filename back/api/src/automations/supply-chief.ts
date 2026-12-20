@@ -174,6 +174,19 @@ export function chiefBrief(c: Context, required: number | null, summary: string)
   ].join('\n');
 }
 
+// Preserve reported package counts as context, never as plan quantities.
+function packageHistory(steps: Step[], questions: string[], unit: string) {
+  const counts = questions.flatMap((stage) => {
+    const turn = steps.find((s) => s.stage === stage && s.status === 'REPLIED');
+    const match = clean(turn?.evidence || '').match(
+      /^(?:(?:faltan?|quedan?|necesitamos|hay|son|tengo) )?(\d{1,6}) (cajas?|sacos?|paquetes?|pallets?)$/,
+    );
+    if (!match || sameUnit(match[2], unit)) return [];
+    return [match[1] + ' ' + match[2]];
+  });
+  return counts.length ? 'Reportes en envases · ' + counts.join(' → ') + '. Falta confirmar la equivalencia.' : '';
+}
+
 export function draftForReview(c: Context) {
   const stock = last(c.steps, [...stockQuestions]);
   const field = last(c.steps, [...fieldQuestions]);
@@ -186,7 +199,9 @@ export function draftForReview(c: Context) {
     'Borrador interno · ' + c.material,
     original,
     stock ? 'Nuevo conteo · ' + quantity(stock) : '',
+    stock && countOf(stock.evidence || '', c.unit) == null ? packageHistory(c.steps, stockQuestions, c.unit) : '',
     field ? 'Faltante neto informado · ' + quantity(field) : '',
+    field && countOf(field.evidence || '', c.unit) == null ? packageHistory(c.steps, fieldQuestions, c.unit) : '',
     'Conciliar el saldo con bodega y validar el faltante neto antes de cotizar. Confirmar fecha, precio y autorización antes de comprometer la entrega.',
   ]
     .filter(Boolean)
@@ -248,7 +263,7 @@ export function nextChiefStep(c: Context, now: Date): Output | undefined {
   const final = find('CHIEF_NEXT');
   const action = final || plan;
   const ack = action.stage + '_ACK';
-  const answered = (final ? resultQuestions : chiefQuestions).some(stage => find(stage)?.status === 'REPLIED');
+  const answered = (final ? resultQuestions : chiefQuestions).some((stage) => find(stage)?.status === 'REPLIED');
   if (!find(ack) && answered)
     return message('SITE_CHIEF', ack, '✅ Recibimos tu respuesta. ' + action.detail + ' ¡Gracias! 🙌', false);
   if (final || !['STOCK', 'FIELD', 'BOTH'].includes(plan.status) || !sent.includes(find(ack)?.status || '')) return;
@@ -271,15 +286,43 @@ export function nextChiefStep(c: Context, now: Date): Output | undefined {
     if (step.status !== 'REPLIED' || !step.evidence) {
       if (sent.includes(step.status) && step.deadline && step.deadline <= now) {
         const receipt = questions[0] + '_ACK';
-        if (!find(receipt) && questions.some(stage => find(stage)?.status === 'REPLIED'))
-          return message(role, receipt, '✅ Recibimos tu respuesta. La cifra quedó pendiente de revisión. ¡Gracias! 🙌', false);
+        if (!find(receipt) && questions.some((stage) => find(stage)?.status === 'REPLIED'))
+          return message(
+            role,
+            receipt,
+            '✅ Recibimos tu respuesta. La cifra quedó pendiente de revisión. ¡Gracias! 🙌',
+            false,
+          );
         results.push(name + ' · sin confirmación dentro del plazo.');
       } else waiting = true;
       continue;
     }
     const count = countOf(step.evidence, c.unit);
     const next = questions[questions.indexOf(step.stage) + 1];
-    if (count == null && next) return message(role, next, prompt + ' Responde con una cantidad y su unidad.');
+    const packages = count == null ? packageHistory(c.steps, questions, c.unit) : '';
+    if (count == null && next) {
+      const unit = unitLabel(2, c.unit);
+      const target = stock ? 'disponibles en bodega' : 'que faltan después de descontar las existencias';
+      if (packages) {
+        const context =
+          questions.indexOf(step.stage) === 0
+            ? 'El plan está en ' + unit + '.'
+            : packages + ' Si no sabes el total, responde «no sé».';
+        return message(
+          role,
+          next,
+          context +
+            ' ¿Cuál es el total de ' +
+            unit +
+            ' de ' +
+            c.material +
+            ' ' +
+            target +
+            '? Indica el total, no la cantidad por envase.',
+        );
+      }
+      return message(role, next, prompt + ' Indica el total en ' + unit + '.');
+    }
     const thanks = questions[0] + '_ACK';
     if (!find(thanks))
       return message(
@@ -289,11 +332,16 @@ export function nextChiefStep(c: Context, now: Date): Output | undefined {
         false,
       );
     if (!sent.includes(find(thanks)?.status || '')) waiting = true;
+    const delta =
+      stock && count != null && count !== c.available
+        ? ' (' + amount(Math.abs(count - c.available)) + (count < c.available ? ' menos' : ' más') + ' que el registro)'
+        : '';
     results.push(
       name +
         (stock ? ' · stock físico ' : ' · faltante neto ') +
-        (count == null ? 'sin confirmar' : amount(count)) +
-        '.',
+        (count == null ? 'sin confirmar' : amount(count) + delta) +
+        '.' +
+        (packages ? ' ' + packages : ''),
     );
   }
   if (waiting) return;
