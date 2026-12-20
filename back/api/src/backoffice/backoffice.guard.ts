@@ -4,9 +4,9 @@ import {
   Injectable,
   UnauthorizedException,
 } from '@nestjs/common';
-import { JwtService } from '@nestjs/jwt';
+import { JwtAuthGuard } from '../common/guards/jwt-auth.guard';
 import type { Request } from 'express';
-import { PrismaService } from '../prisma/prisma.service';
+import type { AuthUserContext } from '../common/tenant-context';
 
 export interface BackofficeActor {
   mode: 'BACKOFFICE_KEY' | 'TENANT_ADMIN';
@@ -15,7 +15,7 @@ export interface BackofficeActor {
   email: string;
 }
 
-export type BackofficeRequest = Request & { backofficeActor?: BackofficeActor };
+export type BackofficeRequest = Request & { user?: AuthUserContext; backofficeActor?: BackofficeActor };
 
 export function getBackofficeKey(): string {
   return process.env.BACKOFFICE_KEY?.trim() || '';
@@ -23,10 +23,7 @@ export function getBackofficeKey(): string {
 
 @Injectable()
 export class BackofficeGuard implements CanActivate {
-  constructor(
-    private readonly jwtService: JwtService,
-    private readonly prisma: PrismaService,
-  ) {}
+  constructor(private readonly session: JwtAuthGuard) {}
 
   async canActivate(context: ExecutionContext): Promise<boolean> {
     const req = context.switchToHttp().getRequest<BackofficeRequest>();
@@ -42,36 +39,17 @@ export class BackofficeGuard implements CanActivate {
       return true;
     }
 
-    // 2. Authenticated TENANT_ADMIN via Bearer JWT
-    const authHeader = req.headers.authorization;
-    if (authHeader?.startsWith('Bearer ')) {
-      const token = authHeader.slice(7).trim();
-      try {
-        const payload = await this.jwtService.verifyAsync<{
-          sub: string;
-          tenantId: string;
-          email: string;
-          tenantRole: string;
-        }>(token);
-        const user = await this.prisma.user.findFirst({
-          where: { id: payload.sub, tenantId: payload.tenantId, isActive: true },
-          include: { membership: true, tenant: true },
-        });
-        if (
-          user?.membership?.role === 'TENANT_ADMIN' &&
-          user.tenant.status === 'ACTIVE'
-        ) {
-          req.backofficeActor = {
-            mode: 'TENANT_ADMIN',
-            tenantId: user.tenantId,
-            userId: user.id,
-            email: user.email,
-          };
-          return true;
-        }
-      } catch {
-        // fall through to Unauthorized
-      }
+    // Share session validity, account status and current membership checks with the API.
+    await this.session.canActivate(context);
+    const user = req.user;
+    if (user?.tenantRole === 'TENANT_ADMIN') {
+      req.backofficeActor = {
+        mode: 'TENANT_ADMIN',
+        tenantId: user.tenantId,
+        userId: user.userId,
+        email: user.email,
+      };
+      return true;
     }
 
     throw new UnauthorizedException(

@@ -22,7 +22,7 @@ compose exec -T -e SUPPLY_PHASE=resume api node --input-type=module < qa/continu
 compose exec -T -e HISTORY_PHASE=read api node --input-type=module < qa/history-restart.mjs
 compose exec -T -e HSE_PHASE=verify api node --input-type=module < qa/hse-restart.mjs
 compose exec -T api node < qa/d03-scope.cjs
-for suite in d03 projects warehouse decisions weekly erp automations dispatch-browser-fixture; do
+for suite in backoffice-scope d03 projects warehouse decisions weekly erp automations dispatch-browser-fixture; do
   compose exec -T api node --input-type=module < "qa/$suite.mjs"
 done
 QA_ERP_ORIGIN="http://$(compose port erp 3910)" node qa/regression-browser.mjs "http://$(compose port web 80)"
