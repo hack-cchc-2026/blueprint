@@ -1,3 +1,4 @@
+import { supplyMessage } from './supply-message';
 import { fieldAgent, warehouseAgent, procurementAgent, deliveryAgent } from './supply-agents';
 import { randomUUID } from 'node:crypto';
 import {
@@ -844,17 +845,12 @@ export class SupplyMonitor {
     const ctx = await this.verifyRecipient(c, role);
     const target = people(c)[role];
     const ref = reply ? '#D' + randomUUID().slice(0, 8).toUpperCase() : undefined;
-    const text = [
-      'Hola ' +
-        target.name +
-        ', soy el asistente de Dextraba. ' +
-        (pilot() ? 'Prueba de coordinación, sin pedido real. ' : '') +
-        c.project.name +
-        '.',
-      body,
-    ]
-      .filter(Boolean)
-      .join('\n');
+    const rows = role === 'SUPPLIER' || !c.constraintIds.length ? [] : await this.db.planningConstraint.findMany({
+      where: { ...scopeOf(c), id: { in: c.constraintIds } },
+      select: { taskName:true, wbsCode:true, requiredQty:true, erpSummary:true },
+      orderBy: { wbsCode:'asc' },
+    });
+    const text = supplyMessage(c, rows, c.project.name, target.name, role, stage, body, pilot());
     const old = stepOf(c, stage);
     const step = old
       ? (

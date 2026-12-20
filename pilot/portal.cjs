@@ -114,6 +114,16 @@ async function attach(app, stop) {
   }
   const initial = await read();
   const active = !expired() && !initial?.stopped;
+  env.WA_PENDING_REPLIES = '';
+  if (active && initial?.enabled && !initial.claimed) {
+    const pending = await db.supplyStep.findMany({where:{
+      tenantId:initial.plan.tenantId, projectId:initial.plan.projectId, channel:'WHATSAPP',
+      stage:{in:['FIELD_WORKER','WAREHOUSE_KEEPER']}, status:{in:['SENT','DELIVERED']},
+      reference:{not:null}, deadline:{gt:new Date()},
+      coordination:{ruleId:initial.plan.ruleId,stage:{in:['CHECK_STOCK','REVIEW']},missionId:null}
+    },select:{destination:true}});
+    env.WA_PENDING_REPLIES = pending.map(s=>s.destination?.replace(/^\+/, '')).filter(Boolean).join(',');
+  }
   if (!active) await pause(initial);
   else {
     const timer = setInterval(() => {
@@ -136,7 +146,8 @@ async function attach(app, stop) {
       cases:cases.map(c => ({stage:c.stage,steps:c.steps.map(s=>({stage:s.stage.split('/')[0],
         status:s.status,channel:s.channel,at:s.createdAt,evidence:!!s.evidence}))})),
       calls:calls.map(c=>({status:c.status,provider:!!c.callSid,stream:!!c.streamSid,
-        reply:c.transcript.some(t=>t.role==='user' && t.text?.trim()),at:c.createdAt,ended:c.endedAt}))};
+        audioIn:c.logs.some(l=>l.event==='audio.received'),audioOut:c.logs.some(l=>l.event==='audio.sent'),
+        summary:c.endedAt?c.summary?.slice(0,500):undefined,reply:c.transcript.some(t=>t.role==='user' && t.text?.trim()),at:c.createdAt,ended:c.endedAt}))};
   }
   const http = app.getHttpAdapter().getInstance();
   http.disable('x-powered-by');

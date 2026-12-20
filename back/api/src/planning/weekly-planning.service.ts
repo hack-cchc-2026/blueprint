@@ -1,3 +1,4 @@
+import { weeklyAlertMessage } from '../automations/supply-message';
 import { Prisma } from '@destraba/database';
 import { assertHseClear, auditHseDenial, blocksTarget, lockHse, projectHseBlocks } from '../governance/hse-gates';
 import { lockProject } from '../projects/warehouse.service';
@@ -505,14 +506,7 @@ export class WeeklyPlanningService {
       if (alert.constraintId && coordinated?.has(alert.constraintId)) {
         alert.notificationNote = 'Seguimiento continuo. Revisa la gestión de abastecimiento en Automatizaciones.';
       }
-      const waText = [
-        `⚠️ *Alerta Preventiva Destraba · ${alert.projectName}*`,
-        `Planificación semanal (v${alert.planVersionNumber}) — quiebre de material detectado:`,
-        `• *Partida:* ${alert.wbsCode} · ${alert.taskName} (inicio ${alert.plannedStart})`,
-        `• *Material:* ${alert.materialName}`,
-        `• *Requerido vs Bodega:* ${alert.requiredQty} ${alert.unit} requeridos / ${alert.availableQty} disponibles (faltan ${alert.shortageQty})`,
-        `• *Consulta ERP:* ${alert.erpCheck.summary}`,
-      ].join('\n');
+      const waText = weeklyAlertMessage(alert);
       const voiceObjective = `Verificar stock físico y coordinar quiebre de "${alert.materialName}" en ${alert.projectName}. La partida "${alert.taskName}" (${alert.plannedStart}) requiere ${alert.requiredQty} ${alert.unit}, en bodega hay ${alert.availableQty}. ${alert.erpCheck.summary}`;
 
       const policy = { tenantId: ctx.tenantId, eventType: 'STOCK_SHORTAGE' as const };
@@ -816,15 +810,7 @@ export class WeeklyPlanningService {
         );
       }
 
-      const waText = [
-        `⚠️ *Alerta Preventiva Destraba · ${alert.projectName}*`,
-        `Al analizar la planificación semanal (v${alert.planVersionNumber}), detectamos un quiebre de material:`,
-        `• *Partida:* ${alert.wbsCode} · ${alert.taskName} (inicio ${alert.plannedStart})`,
-        `• *Material:* ${alert.materialName}`,
-        `• *Requerido vs Bodega:* ${alert.requiredQty} ${alert.unit} requeridos / ${alert.availableQty} disponibles (faltan ${alert.shortageQty})`,
-        `• *Consulta ERP:* ${alert.erpCheck.summary}`,
-        `Revisa el detalle y opciones de destrabe en la plataforma.`,
-      ].join('\n');
+      const waText = weeklyAlertMessage(alert);
 
       try {
         const res = await this.whatsappService.sendMessage(ctx, {

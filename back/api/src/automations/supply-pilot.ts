@@ -77,7 +77,12 @@ async function supplyQuestions(db: PrismaService, input: ReplyScope): Promise<Qu
       deadline: { gte: capturedAt },
       coordination: {
         project: { status: 'ACTIVE' }, NOT: { caseKey: { startsWith: 'sim/' } },
-        stage: { in: ['CHECK_STOCK', 'CONTACT_SUPPLIER'] },
+        // A discrepancy may reach the chief before the other crew member replies.
+        // Keep only that unanswered, time-bounded question open during review.
+        OR: [
+          { stage: { in: ['CHECK_STOCK', 'CONTACT_SUPPLIER'] } },
+          { stage: 'REVIEW', missionId: null },
+        ],
         rule: { enabled: true, continuous: true, armedModes: { path: ['WHATSAPP'], equals: 'real' } },
         ...(pilot() && { ruleId: env.SUPPLY_RULE_ID, constraintIds: { equals: [env.SUPPLY_CONSTRAINT_ID!] } }),
       },

@@ -49,7 +49,7 @@ function show(d){
  for(const [id,name] of Object.entries(d.people))el(id).textContent=name;
  const supplier=d.people.supplier.split(' · ')[0];
  el('error').textContent=notice||(d.warning?'Hay una operación pendiente de revisión.':'');
- el('title').textContent=d.closed?'Ensayo finalizado':d.enabled?'Seguimiento en curso':d.connected?'WhatsApp de '+supplier+' vinculado':'Vincula el WhatsApp de '+supplier;
+ el('title').textContent=d.closed?'Ensayo finalizado':d.enabled&&d.connected?'Seguimiento en curso':d.connected?'WhatsApp de '+supplier+' vinculado':'Vincula el WhatsApp de '+supplier;
  el('subtitle').hidden=d.closed||d.connected;
  el('wa').textContent=d.closed?'Sesión cerrada':d.connected?'WhatsApp verificado · ••'+d.sender:d.qr?'Escanea el QR':'Esperando conexión…';
  el('tip').textContent=d.closed?'Se detuvieron los nuevos envíos.':d.connected?'Las respuestas se asocian automáticamente a cada consulta. Nadie necesita escribir códigos.':'El código se renueva automáticamente. No lo compartas.';
@@ -61,7 +61,7 @@ function show(d){
  el('phase').textContent=d.closed?'Cerrado':d.cases.length?label(d.cases[0].stage):d.enabled?'Buscando faltantes':'Sin iniciar';
  const entries=[d.created?time(d.created)+' · Empresa y obra creadas':'Empresa pendiente de creación'];
  for(const c of d.cases)for(const s of c.steps)entries.push(time(s.at)+' · '+label(s.stage)+' · '+label(s.status));
- for(const c of d.calls)entries.push(time(c.at)+' · Twilio · '+c.status+(c.reply?' · Respuesta registrada':''));
+ for(const c of d.calls)entries.push(time(c.at)+' · Twilio · '+c.status+(c.reply?' · Respuesta registrada':'')+(c.summary?' · '+c.summary:''));
  el('log').replaceChildren(...entries.map(t=>{const li=document.createElement('li');li.textContent=t;return li}));
  el('expires').textContent='Cierre programado a las '+time(d.expires)+' de Chile';
  el('updated').textContent='Actualizado a las '+time(Date.now());

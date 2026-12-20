@@ -134,7 +134,20 @@ export class WhatsappSession {
       void this.transition('CONNECTED', {
         sessionId: randomUUID(),
         info: { pushname: client.info?.pushname || 'Destraba', number: client.info?.wid?.user || '' },
-      });
+      }).then(async () => {
+        if (!this.pilot || process.env.HOSTED_PILOT !== 'true') return;
+        for (const to of (process.env.WA_PENDING_REPLIES || '').split(',').filter(Boolean)) {
+          for (const ms of [3000, 12000, 30000]) {
+            await new Promise(resolve => setTimeout(resolve, ms));
+            if (this.stopped || this.client !== client || !this.pilot.active(client)) return;
+            const job = await this.pilot.recover(client, to).catch(() => null);
+            if (job && this.client === client && this.pilot.active(client)) {
+              await this.receive(job);
+              break;
+            }
+          }
+        }
+      }).catch(() => console.error('[worker-wa] No se pudo recuperar la respuesta pendiente.'));
     });
     client.on('auth_failure', () => this.reconnect('AUTH_FAILURE'));
     client.on('disconnected', () => this.reconnect('DISCONNECTED'));

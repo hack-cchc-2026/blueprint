@@ -158,6 +158,14 @@ function simulatedQuantity(amount: string, unit: string) {
 }
 
 function simulatedStockCheck(message: string) {
+  const part = /• \*Partida\* · ([^·\n]+)/.exec(message)?.[1].trim();
+  const material = /• \*Material\* · (.+)/.exec(message)?.[1];
+  const balance = /• \*Por cubrir\* · ([\d.,]+) (\S+)/.exec(message);
+  const available = /• \*En bodega\* · ([\d.,]+) (\S+)/.exec(message);
+  if (message.includes('Consulta a terreno') && part && material && balance)
+    return 'Simulación. En ' + part + ' faltan ' + balance[1] + ' ' + balance[2] + ' de ' + material + '.';
+  if (message.includes('Revisión de bodega') && available)
+    return 'Simulación. Confirmo stock físico de ' + available[1] + ' ' + available[2] + '.';
   const field = /¿Qué falta en (.+?) y cuánto necesitan\? El plan indica ([\d.,]+) (\S+) pendientes de (.+?)\. Cuéntame/i.exec(message);
   if (field) return 'Simulación. En ' + field[1] + ' faltan ' + simulatedQuantity(field[2], field[3]) + ' de ' + field[4] + '.';
   const stock = /¿Cuánto stock físico de .+? hay disponible\? El registro indica ([\d.,]+) (\S+)\. Confirma/i.exec(message);

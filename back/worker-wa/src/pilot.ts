@@ -72,6 +72,21 @@ export function supplyPilot(store?: ReferenceStore) {
       const end = start + 900;
       await store.set(key('window:' + to), JSON.stringify({ ref, start, end }), 'PXAT', Math.min(end * 1000, expiry));
     },
+    // On a new device, recover only the last direct reply to a question
+    // that is still pending in both PostgreSQL and this worker's Redis window.
+    async recover(client: Client, to: string): Promise<WaInboundJob | null> {
+      if (!active(client) || !allowed.has(to) || to === phone(env.SUPPLY_SITE_CHIEF_PHONE)) return null;
+      const raw = await store.get(key('window:' + to));
+      if (!raw) return null;
+      const { start, end, ref } = JSON.parse(raw);
+      if (!Number.isFinite(start) || !Number.isFinite(end) || end - start !== 900 || Date.now() >= end * 1000 ||
+          await store.get(key(ref)) !== 'internal:' + sender + ':' + to) return null;
+      const chat = await client.getChatById(to + '@c.us');
+      if (!chat || chat.isGroup) return null;
+      const [msg] = await chat.fetchMessages({limit: 1, fromMe: false});
+      if (!msg || msg.timestamp < start || msg.timestamp >= end || await directPhone(client, msg.from) !== to) return null;
+      return this.receive(client, msg);
+    },
     async receive(client: Client, msg: Message): Promise<WaInboundJob | null> {
       // Do not fetch chat metadata, attachments or contact details for unrelated messages.
       if (!active(client) || msg.fromMe || msg.isStatus || msg.broadcast || msg.isForwarded ||
