@@ -217,6 +217,10 @@ Revisa también el [ensayo de actualización desde 0008](../qa/README.md#actuali
 
 ## Ensayo privado de abastecimiento
 
+El [procedimiento para el equipo local](piloto-local.md) usa una base privada y un acceso temporal limitado a los tres puntos de entrada de voz. El proveedor puede ser el titular de WhatsApp cuando solo se lo contacta por teléfono.
+
+En el piloto, establece el mismo `SUPPLY_PILOT_EXPIRES_AT` en UTC terminado en `Z` en la API y el worker junto con la obra, el emisor y los cuatro teléfonos. La autorización vence aunque nadie cierre la sesión. El worker admite mensajes directos de texto con una única referencia asignada a ese número. Descarta el resto antes de descargar adjuntos. La API exige una reserva asociada al caso para cada comunicación externa.
+
 Usa la migración `0016_continuous_supply` y la misma versión de API e interfaz. Mantén una instancia de ensayo con base de datos, Redis, worker y cuenta de WhatsApp propios. El modo `SUPPLY_PILOT=true` reserva ese proceso para el ensayo. El temporizador omite las demás automatizaciones y el distribuidor de avisos generales permanece inactivo, incluidos los envíos automáticos de seguridad. Las alertas de seguridad se conservan en la aplicación. **Nunca actives el piloto en la instancia operativa de una obra.**
 
 1. Prepara la copia con ambos canales en `sim`, sin reglas activas. Crea la obra, asigna los roles, registra existencias y la OC, y publica la demanda de prueba con avisos. Comprueba la asignación en la vista previa. Elige una sola restricción con su identificador de planificación.

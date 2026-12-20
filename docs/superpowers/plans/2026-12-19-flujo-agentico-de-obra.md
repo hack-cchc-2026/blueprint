@@ -160,10 +160,10 @@ sh qa/regression.sh
 
 **Preparación de los canales**
 
-- [ ] Comprobar el emisor de WhatsApp. En la revisión inicial coincidía con el teléfono de Miguel. Confirmar que corresponde a la cuenta de trabajo autorizada para escribir al equipo o vincular la adecuada. La demo restringe los envíos reales. Usar un entorno privado autorizado y mantener intactas las restricciones.
+- [x] Comprobar el emisor de WhatsApp. El titular del número vinculado es el proveedor y se autorizó usarlo para escribir a las tres personas del equipo. Se confirmó la coincidencia completa con el teléfono de la copia privada. Verificar otra vez al conectar el worker de ensayo.
 - [ ] Verificar la configuración de Twilio, la firma de los callbacks, el WebSocket público y el acceso al modelo. Al revisar el entorno local faltaba `TWILIO_AUTH_TOKEN`. La disponibilidad de una llave de ensayo sin consumir sigue sin verificarse. Usar una sesión autorizada y consultar `GET /api/v1/voice/status` sin registrar secretos. Consultar también la reserva persistida al determinar `canCall` para reconocer un intento anterior a un reinicio.
 - [ ] Pasar por la misma ruta de misión que se verificó en QA. Limitar la voz al número validado de Miguel, una reserva por intento y un máximo de tres minutos. Para el ensayo con llave, transmitirla solo en el encabezado privado admitido y conservar la reserva persistente. Si la llave ya se usó, detener el ensayo.
-- [ ] Revisar los cuatro destinos contra la lista privada del usuario. Excluir cuentas de ejemplo, terceros, grupos, correo, reglas paralelas y llamadas de respaldo. La simulación de la ejecución debe mostrar los destinatarios previstos y **una sola llamada**.
+- [x] Revisar los cuatro destinos contra la lista privada del usuario. La vista previa de la copia aislada mostró los tres destinatarios de WhatsApp y **una sola llamada** al proveedor. Se excluyeron terceros, grupos, correo, otras reglas y llamadas de respaldo.
 
 **Recorrido adaptable**
 
