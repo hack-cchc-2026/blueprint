@@ -645,6 +645,7 @@ test('agentic mission climbs CALL -> WHATSAPP -> EMAIL -> ESCALATE_INTERNAL ladd
         },
       },
       siteEvent: {
+        findMany: async () => [],
         create: async ({ data }) => {
           siteEvents.push(data);
           return data;
@@ -768,14 +769,18 @@ test('agentic mission climbs CALL -> WHATSAPP -> EMAIL -> ESCALATE_INTERNAL ladd
     rules[0].actionsJson[0].params.channelLadder = ['WHATSAPP'];
     await automations.runRule(ctx, poChaseRule.id, { dryRun: false });
     const wa = waSent.at(-1);
-    const ref = wa.message.match(/#D[A-F0-9]{8}/)[0];
+    assert.doesNotMatch(wa.message, /#D[A-F0-9]{8}|incluye .*al responder/i);
+    const sent = attempts.at(-1);
     const inbound = {
       tenantId: ctx.tenantId, projectId: project.id, fromPhone: contact.phone,
       chatId: '56933330002@c.us', isGroup: false,
-      text: ref + ' Confirmado despacho parcial mañana 08:30 hrs, 2.200 kg.',
+      capturedAt: sent.createdAt,
+      text: 'Confirmado despacho parcial mañana 08:30 hrs, 2.200 kg.',
     };
-    for (const changes of [{ isGroup:true }, { projectId:null }, { projectId:'other' }, { chatId:'qa@g.us' },
-      { fromPhone:'+57933330002' }, { text:'Reunión confirmada mañana' }]) {
+    for (const changes of [{ isGroup:true }, { projectId:'other' }, { chatId:'qa@g.us' },
+      { fromPhone:'+57933330002' }, { text:'#D12345678 texto' }, { text:'#D12345678 #D11111111' },
+      { capturedAt: new Date(+sent.createdAt - 2000) }, { capturedAt: new Date(+missions[1].nextRetryAt + 1000) },
+      { text:'Accidente en obra' }]) {
       assert.equal(await automations.handleInboundWhatsappReply({...inbound,...changes}), false);
     }
     assert.equal(await automations.handleInboundWhatsappReply(inbound), true);

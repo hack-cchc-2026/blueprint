@@ -148,3 +148,42 @@ La [prueba de ERP](erp-browser.mjs) mide la navegación automatizada desde Obras
 - Antes de migrar, comprobar las sumas de los archivos SQL y restaurar un respaldo reciente de producción en una base aislada de la misma versión. Conservar también los planes y la biblioteca de Lookahead, la bitácora de voz y los adjuntos fuera del sistema de archivos efímero. La API lee el fichero anterior de Lookahead al iniciar si se monta en la ruta configurada. Evita sobrescribir un plan ya migrado.
 - Verificar en ensayo las variables del entorno, los límites de voz, los proveedores simulados y las colas. Revisar el puerto de la API y el origen `API_UPSTREAM` de nginx. Aplicar las migraciones con `npm run db:migrate` en la imagen de API, comprobar los datos y actualizar API, worker y web en ese orden. Verificar salud, permisos, SSE y el proxy WSS. No repetir llamadas automáticamente.
 - Para revertir, detener las escrituras del flujo afectado, preservar los eventos posteriores al respaldo y recuperar las imágenes compatibles. Revisar el arranque de cualquier versión previa para evitar un reinicio de la base ante un fallo de migración. Reconciliar los comprobantes antes de reanudar las operaciones.
+
+## Continuous supply rehearsal
+
+The [integration suite](continuous-supply.mjs) starts on the isolated QA network with two PostgreSQL clients and the fake WA worker. It runs across the same API restart as the history tests. The clock advances independently of the browser. The agents read a real plan, roles, OC, receipts and tasks in a disposable database. Fake network adapters capture the outbound destinations, inject natural replies and check legacy codes and write a voice history, including a late transcript. [Browser checks](continuous-supply-browser.mjs) exercise the editor and monitoring panel at 390 and 1440 pixels.
+
+For a separate four-person rehearsal, run `sh qa/rehearse-supply.sh < "$PRIVATE_SCENARIO_FILE"` with a local, private JSON file outside Git. The script uses a unique Compose project, no project environment file, an internal network, a test model and a disposable database. It passes the directory through standard input, checks the four destinations and tears down the containers. All calls and messages are simulated. Never use this script to contact a live number.
+
+The four required JSON keys are `FIELD_WORKER`, `WAREHOUSE_KEEPER`, `SUPPLIER` and `SITE_CHIEF`. Each contains a name and a distinct Chilean mobile number in the fields `name` and `phone`. Add a fifth key named `scenario` to change the worksite, material, order, shift, field feedback, warehouse count, supplier response or delivery quantities. The following example shows just the value of that key.
+
+```json
+{
+  "project": "Edificio Alerce",
+  "front": "Piso 2",
+  "material": "Cerámicos esmaltados",
+  "sku": "CER-07",
+  "task": "Revestimiento de muros",
+  "wbs": "REV-07",
+  "weeklyRef": "SEM-07",
+  "order": "OC-602",
+  "required": 42,
+  "stock": 8,
+  "firstReceipt": 14,
+  "firstGuide": "G-602-A",
+  "secondGuide": "G-602-B",
+  "fieldReply": "En el piso 2 faltan 34 unidades de cerámicos esmaltados para REV-07.",
+  "warehouseReply": "Revisé la bodega. Tenemos 8 unidades disponibles.",
+  "supplierReply": "Sí, confirmo la llegada de 34 unidades mañana entre las 13 y las 16.",
+  "hours": [
+    "07:30",
+    "17:30"
+  ],
+  "deliveryWindow": [
+    "13:00",
+    "16:00"
+  ]
+}
+```
+
+This scenario expects 34 pending units, 20 after the first guide and zero after the second. A valid commitment requires a real date or an unambiguous relative date, a confirmed quantity with unit and a time or time window. Separate regression cases verify corrections, failed calls, unsupported claims, HSE, revocation and early receipts.

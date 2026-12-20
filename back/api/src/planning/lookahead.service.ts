@@ -1,9 +1,16 @@
+import { AutomationsService } from '../automations/automations.service';
+import { assertManager } from '../automations/supply-policy';
+import { pilot } from '../automations/supply-pilot';
+import { evaluateWorkingHoursWindow, type WorkingHoursPolicy } from '@destraba/shared';
+import { addDaysIso, calendar, fromHistory, prepareAutomations, validated, editAutomation,
+  createAutomation, completion, controlSummary, type TaskAutomation, type PlanOptions } from './lookahead-control';
+export { computeIsoWeekNumber } from './lookahead-control';
 import * as fs from 'fs';
 import * as path from 'path';
 import {
+  ForbiddenException,
   BadRequestException,
   ConflictException,
-  ForbiddenException,
   Injectable,
   NotFoundException,
   Optional,
@@ -97,11 +104,15 @@ export interface LookaheadConstraintItem {
 }
 
 export interface LookaheadTask {
+  automations?: TaskAutomation[];
+  completionStatus?: 'PENDING' | 'COMPLETED' | 'DELAYED';
+  delayReason?: string;
+  shiftDays?: number;
   owner?: string;
   id: string;
   wbsCode: string;
   ganttRef?: string;
-  weekNumber: 1 | 2 | 3;
+  weekNumber: number;
   name: string;
   zone: string;
   plannedStart: string;
@@ -126,15 +137,20 @@ export interface ErpProjectSummary {
 }
 
 export interface LookaheadPlanRecord {
+  status?: string;
+  startWeekNumber?: number;
+  endWeekNumber?: number;
+  startDate?: string;
+  endDate?: string;
+  buildingId?: string;
+  buildingName?: string;
+  buildingCode?: string;
   version?: number;
   updatedBy?: string;
   updatedAt?: string;
   id: string;
   tenantId: string;
   projectId: string;
-  buildingId: string;
-  buildingName: string;
-  buildingCode: string;
   projectName: string;
   projectCode: string;
   title: string;
@@ -485,6 +501,7 @@ export class LookaheadService {
     private readonly voiceService: VoiceService,
     private readonly whatsappService: WhatsappService,
     @Optional() private readonly erpService?: ErpService,
+    @Optional() private readonly automations?: AutomationsService,
   ) {
     this.storagePath =
       process.env.LOOKAHEAD_LOG_PATH ||
@@ -503,23 +520,9 @@ export class LookaheadService {
     const old = JSON.parse(fs.readFileSync(this.storagePath, 'utf-8')) as PersistedLookaheadStore;
     for (const plan of old.plans) {
       const { tenantId, projectId } = plan;
-      const project = await this.prisma.project.findFirst({
-        where: { tenantId, id: projectId },
-        include: { buildings: { orderBy: [{ createdAt: 'asc' }, { id: 'asc' }], take: 1 } },
-      });
-      const building = project?.buildings[0];
-      if (!project || !building) continue;
-      const buildingId = (plan as any).buildingId || building.id;
-      const payload = this.json({
-        ...plan,
-        buildingId,
-        buildingName: (plan as any).buildingName || building.name,
-        buildingCode: (plan as any).buildingCode || building.code,
-      });
-      await this.prisma.lookaheadState.createMany({
-        skipDuplicates: true,
-        data: [{ tenantId, projectId, buildingId, planId: plan.id, payload }],
-      });
+      if (!await this.prisma.project.findFirst({ where: { tenantId, id: projectId } })) continue;
+      await this.prisma.lookaheadState.createMany({ skipDuplicates: true,
+        data: [{ tenantId, projectId, buildingId: plan.buildingId, planId: plan.id, payload: this.json(plan) }] });
     }
     for (const [tenantId, templates] of Object.entries(old.templatesByTenant ?? {})) {
       if (!await this.prisma.tenant.findUnique({ where: { id: tenantId } })) continue;
@@ -544,15 +547,26 @@ export class LookaheadService {
   async listPlans(ctx: AuthUserContext, projectId?: string, buildingId?: string) {
     if (projectId) authorizeProjectAccess(ctx, projectId, 'read');
     return this.prisma.$transaction(async tx => {
+      if (buildingId) {
+        if (!projectId) throw new BadRequestException('Selecciona una obra para consultar el edificio.');
+        const rows = await tx.lookaheadPlan.findMany({
+          where: { tenantId: ctx.tenantId, projectId, buildingId, project: { status: 'ACTIVE' } },
+          include: { project: { select: { name: true, code: true } } },
+          orderBy: [{ createdAt: 'desc' }, { id: 'desc' }],
+        });
+        const current = await tx.lookaheadState.findFirst({ where: { tenantId: ctx.tenantId, projectId, buildingId } });
+        const history = rows.filter(r => r.id !== current?.planId).map(fromHistory);
+        if (current) history.unshift({ ...(current.payload as unknown as LookaheadPlanRecord), version: current.version });
+        return this.addHseBlocks(tx, ctx.tenantId, history);
+      }
       const rows = await tx.lookaheadState.findMany({ where: {
         tenantId: ctx.tenantId, project: { status: 'ACTIVE' },
         projectId: projectId || (ctx.tenantRole === 'MEMBER' ? { in: ctx.projectRoles.map(r => r.projectId) } : undefined),
-        ...(buildingId ? { buildingId } : {}),
       } });
-      return this.addHseBlocks(tx, ctx.tenantId, rows.map(row => {
-        const payload = row.payload as unknown as LookaheadPlanRecord;
-        return { ...payload, buildingId: payload.buildingId || row.buildingId, version: row.version };
-      }));
+      const plans = rows.map(row => ({
+        ...(row.payload as unknown as LookaheadPlanRecord), version: row.version,
+      })).sort((a, b) => b.uploadedAt.localeCompare(a.uploadedAt));
+      return this.addHseBlocks(tx, ctx.tenantId, plans);
     }, { isolationLevel: 'RepeatableRead' });
   }
 
@@ -578,13 +592,39 @@ export class LookaheadService {
     });
   }
 
+  // Store the revision alongside the project snapshot used by the safety gates.
+  // Older building plans keep their own ID. Editing one never replaces a later publication.
+  private async history(tx: Prisma.TransactionClient, plan: LookaheadPlanRecord, previous?: string) {
+    const { id, tenantId, projectId, buildingId, buildingName, title, sourceFilename, uploadedBy, horizonWeeks } = plan;
+    const dates = calendar(plan.tasks.map(t => t.weekNumber), plan.tasks.map(t => t.plannedStart), plan.startDate);
+    const data = {
+      ...dates, startWeekNumber: plan.startWeekNumber ?? dates.startWeekNumber,
+      endWeekNumber: plan.endWeekNumber ?? dates.endWeekNumber, endDate: plan.endDate ?? dates.endDate,
+      buildingId, buildingName, title, sourceFilename, uploadedBy, horizonWeeks,
+      status: plan.status ?? 'DRAFT', tasksJson: this.json(plan.tasks), erpSummaryJson: this.json(plan.erpSummary),
+    };
+    if (previous) {
+      const changed = await tx.lookaheadPlan.updateMany({
+        where: { id, tenantId, projectId, updatedAt: new Date(previous) }, data,
+      });
+      if (!changed.count) throw new ConflictException('La revisión del edificio cambió. Vuelve a cargarla.');
+      return;
+    }
+    await tx.lookaheadPlan.upsert({
+      where: { tenantId_id: { tenantId, id } }, create: { id, tenantId, projectId, ...data }, update: data,
+    });
+  }
+
   private async save(ctx: AuthUserContext, plan: LookaheadPlanRecord, action: string,
     library?: { templates: ChecklistTemplate[]; version: number },
-    release?: { lookaheadConstraintId: string; wbsCode: string; safety: boolean }) {
-    const { projectId, tenantId, buildingId } = plan;
+    release?: { lookaheadConstraintId?: string; wbsCode: string; safety: boolean }) {
+    const { projectId, tenantId } = plan;
     authorizeProjectAccess(ctx, projectId, 'write');
     const version = plan.version ?? 0;
-    plan.version = version + 1;
+    const historical = !version && action !== 'LOOKAHEAD_PLAN_CREATED' && action !== 'LOOKAHEAD_PLAN_UPLOADED';
+    const previous = plan.updatedAt;
+    if (!historical) plan.version = version + 1;
+    prepareAutomations(plan.tasks);
     plan.updatedBy = ctx.fullName;
     plan.updatedAt = new Date().toISOString();
     const stale = () => new ConflictException('El plan cambió. Actualiza la vista antes de continuar.');
@@ -596,9 +636,14 @@ export class LookaheadService {
         // Always acquire locks in the same order as linked HSE publication.
         await lockHse(tx, projectId);
       }
+      const buildingId = plan.buildingId ?? null;
       const data = { tenantId, projectId, buildingId, planId: plan.id, version: plan.version, payload: this.json(plan) };
-      if (!version) await tx.lookaheadState.create({ data });
+      if (historical) {
+        if (!previous) throw stale();
+        await this.history(tx, plan, previous);
+      } else if (!version) await tx.lookaheadState.create({ data });
       else if (!(await tx.lookaheadState.updateMany({ where: { tenantId, projectId, buildingId, version }, data })).count) throw stale();
+      if (!historical) await this.history(tx, plan);
       if (library) {
         const payload = this.json(library.templates);
         if (!library.version) await tx.lookaheadLibrary.create({ data: { tenantId, payload } });
@@ -615,19 +660,13 @@ export class LookaheadService {
     return plan;
   }
 
-  private async getErpContext(ctx: AuthUserContext, projectId: string, buildingId: string) {
+  private async getErpContext(ctx: AuthUserContext, projectId: string) {
     authorizeProjectAccess(ctx, projectId, 'write');
     const tenantId = ctx.tenantId;
-    const [project, building, lookaheadState, prismaResources, budgetAccounts, contacts, users] = await Promise.all([
+    const [project, prismaResources, budgetAccounts, contacts, users] = await Promise.all([
       this.prisma.project.findFirst({
         where: { id: projectId, tenantId, status: 'ACTIVE' },
-      }),
-      this.prisma.projectBuilding.findFirst({
-        where: { id: buildingId, tenantId, projectId, status: 'ACTIVE' },
-      }),
-      this.prisma.lookaheadState.findUnique({
-        where: { tenantId_projectId_buildingId: { tenantId, projectId, buildingId } },
-        select: { version: true },
+        include: { lookaheadStates: { select: { version: true, buildingId: true } }, buildings: { where: { status: 'ACTIVE' }, select: { id: true, name: true, code: true } } },
       }),
       this.prisma.resourceItem.findMany({
         where: { tenantId, projectId },
@@ -656,9 +695,6 @@ export class LookaheadService {
 
     if (!project) {
       throw new NotFoundException('Obra no encontrada en tu constructora.');
-    }
-    if (!building) {
-      throw new NotFoundException('Edificio no encontrado para esta obra.');
     }
 
     // Merge live Defontana ERP mock data when enabled for this project
@@ -750,7 +786,7 @@ export class LookaheadService {
       openPoCount,
     };
 
-    return { project, building, lookaheadState, resources, budgetAccounts, contacts, users, erpSummary, templates: await this.listTemplates(ctx) };
+    return { project, resources, budgetAccounts, contacts, users, erpSummary, templates: await this.listTemplates(ctx) };
   }
 
   private matchErpForConstraint(
@@ -844,7 +880,7 @@ export class LookaheadService {
     raw: {
       wbsCode: string;
       ganttRef?: string;
-      weekNumber: 1 | 2 | 3;
+      weekNumber: number;
       name: string;
       zone: string;
       plannedStart: string;
@@ -862,13 +898,10 @@ export class LookaheadService {
     const executionMode: ExecutionMode =
       raw.executionMode || matchedTemplate?.defaultExecutionMode || 'SUBCONTRATISTA';
 
-    const subcontractor =
-      erpCtx.contacts.find(
-        (c) =>
-          c.contactType === 'SUBCONTRACTOR' ||
-          normalizeText(c.specialty || '').includes('ceram') ||
-          normalizeText(c.specialty || '').includes('sanitar'),
-      );
+    const contractors = erpCtx.contacts.filter(c => c.contactType === 'SUBCONTRACTOR');
+    const assigned = contractors.filter(c => c.projectId === erpCtx.project.id);
+    const candidates = assigned.length ? assigned : contractors;
+    const subcontractor = candidates.length === 1 ? candidates[0] : undefined;
 
     const now = new Date().toISOString();
     const constraints: LookaheadConstraintItem[] = [];
@@ -1006,12 +1039,25 @@ export class LookaheadService {
     };
   }
 
+  private planScope(project: { buildings: {id: string; name: string; code: string}[] }, options: PlanOptions, tasks: LookaheadTask[]) {
+    const building = options.buildingId ? project.buildings.find(b => b.id === options.buildingId) : undefined;
+    if (options.buildingId && !building) throw new BadRequestException('El edificio no pertenece a la obra.');
+    const span = calendar(tasks.map(t => t.weekNumber), tasks.map(t => t.plannedStart), options.startDate);
+    for (const task of tasks) {
+      if (!task.plannedStart) {
+        task.plannedStart = addDaysIso(span.startDate, (task.weekNumber - span.startWeekNumber) * 7);
+        task.plannedEnd ||= addDaysIso(task.plannedStart, 4);
+      }
+    }
+    return { ...span, buildingId: building?.id, buildingName: building?.name, buildingCode: building?.code, status: 'DRAFT' };
+  }
+
   async createBathroomDemoPlan(
     ctx: AuthUserContext,
     projectId: string,
-    buildingId: string,
+    options: PlanOptions = {},
   ): Promise<LookaheadPlanRecord> {
-    const erpCtx = await this.getErpContext(ctx, projectId, buildingId);
+    const erpCtx = await this.getErpContext(ctx, projectId);
     const demoRows = [
       {
         wbsCode: 'B-S1',
@@ -1055,19 +1101,20 @@ export class LookaheadService {
       demoRows.map((row) => this.buildTaskWithChecklist(ctx.tenantId, row, erpCtx)),
     );
 
+    if (options.startDate) for (const task of tasks) {
+      task.plannedStart = addDaysIso(options.startDate, (task.weekNumber - 1) * 7);
+      task.plannedEnd = addDaysIso(task.plannedStart, 4);
+    }
     const record: LookaheadPlanRecord = {
       id: makeId('lkp'),
-      version: erpCtx.lookaheadState?.version ?? 0,
+      version: erpCtx.project.lookaheadStates.find(r => r.buildingId === (options.buildingId ?? null))?.version ?? 0,
       tenantId: ctx.tenantId,
       projectId: erpCtx.project.id,
-      buildingId: erpCtx.building.id,
-      buildingName: erpCtx.building.name,
-      buildingCode: erpCtx.building.code,
       projectName: erpCtx.project.name,
       projectCode: erpCtx.project.code,
-      title: `Planificación 3 Semanas · Terminación Baño · ${erpCtx.building.name}`,
+      title: 'Planificación 3 Semanas · Terminación Baño',
       sourceFilename: 'planificacion-bano-3-semanas.csv',
-      horizonWeeks: 3,
+      ...this.planScope(erpCtx.project, options, tasks),
       uploadedBy: ctx.email,
       uploadedAt: new Date().toISOString(),
       erpSummary: erpCtx.erpSummary,
@@ -1081,14 +1128,11 @@ export class LookaheadService {
   async uploadLookaheadPlan(
     ctx: AuthUserContext,
     projectId: string,
-    buildingId: string,
     file: Express.Multer.File,
+    options: PlanOptions = {},
   ): Promise<LookaheadPlanRecord> {
     if (!file || !file.buffer?.length) {
       throw new BadRequestException('Adjunta un archivo Excel (.xlsx) o CSV.');
-    }
-    if (!buildingId) {
-      throw new BadRequestException('Selecciona un edificio antes de subir la planificación.');
     }
 
     authorizeProjectAccess(ctx, projectId, 'write');
@@ -1108,9 +1152,10 @@ export class LookaheadService {
         }
         const name = validated[idx].taskName;
 
-        const weekRaw = Number(norm.semana || norm.week || 1);
-        if (![1,2,3].includes(weekRaw)) throw new BadRequestException('Fila ' + (idx+2) + '. Semana inválida.');
-        const weekNumber = (Math.min(3, Math.max(1, Math.round(weekRaw || 1))) as 1 | 2 | 3);
+        const week = norm.semana || norm.week || '1';
+        const weekNumber = Number(week);
+        if (!/^\d+$/.test(week) || weekNumber < 1 || weekNumber > 53)
+          throw new BadRequestException('Fila ' + (idx+2) + '. Semana inválida. Usa un entero de 1 a 53.');
         const modeRaw = normalizeText(norm.modalidad || norm.ejecucion || norm.tipo_mano_obra || '');
         const executionMode: ExecutionMode | undefined = modeRaw.includes('casa')
           ? 'POR_LA_CASA'
@@ -1141,24 +1186,22 @@ export class LookaheadService {
       );
     }
 
-    const erpCtx = await this.getErpContext(ctx, projectId, buildingId);
+    const erpCtx = await this.getErpContext(ctx, projectId);
     const tasks = await Promise.all(
       parsedTasks.map((row) => this.buildTaskWithChecklist(ctx.tenantId, row, erpCtx)),
     );
 
+    const span = this.planScope(erpCtx.project, options, tasks);
     const record: LookaheadPlanRecord = {
       id: makeId('lkp'),
-      version: erpCtx.lookaheadState?.version ?? 0,
+      version: erpCtx.project.lookaheadStates.find(r => r.buildingId === (options.buildingId ?? null))?.version ?? 0,
       tenantId: ctx.tenantId,
       projectId: erpCtx.project.id,
-      buildingId: erpCtx.building.id,
-      buildingName: erpCtx.building.name,
-      buildingCode: erpCtx.building.code,
       projectName: erpCtx.project.name,
       projectCode: erpCtx.project.code,
-      title: `Planificación 3 Semanas · ${erpCtx.building.name} · ${file.originalname.replace(/\.[^.]+$/, '')}`,
+      title: `Planificación ${span.horizonWeeks} Semanas · ${file.originalname.replace(/\.[^.]+$/, '')}`,
       sourceFilename: file.originalname,
-      horizonWeeks: 3,
+      ...span,
       uploadedBy: ctx.email,
       uploadedAt: new Date().toISOString(),
       erpSummary: erpCtx.erpSummary,
@@ -1188,17 +1231,183 @@ export class LookaheadService {
     plan.erpSummary = context.erpSummary;
   }
 
-  private async findPlanAndTask(ctx: AuthUserContext, planId: string, taskId: string) {
-    const row = await this.prisma.lookaheadState.findFirst({
-      where: { planId, tenantId: ctx.tenantId, project: { status: 'ACTIVE' } },
-    });
+  private async loadPlan(ctx: AuthUserContext, planId: string, access: 'read' | 'write') {
+    const where = { tenantId: ctx.tenantId, project: { status: 'ACTIVE' } };
+    const current = await this.prisma.lookaheadState.findFirst({ where: { ...where, planId } });
+    if (current) {
+      authorizeProjectAccess(ctx, current.projectId, access);
+      return { ...(current.payload as unknown as LookaheadPlanRecord), version: current.version };
+    }
+    const row = await this.prisma.lookaheadPlan.findFirst({ where: { ...where, id: planId },
+      include: { project: { select: { name: true, code: true } } } });
     if (!row) throw new NotFoundException('Planificación no encontrada.');
-    authorizeProjectAccess(ctx, row.projectId, 'write');
-    const payload = row.payload as unknown as LookaheadPlanRecord;
-    const plan: LookaheadPlanRecord = { ...payload, buildingId: payload.buildingId || row.buildingId, version: row.version };
+    authorizeProjectAccess(ctx, row.projectId, access);
+    return fromHistory(row);
+  }
+
+  private async findPlanAndTask(ctx: AuthUserContext, planId: string, taskId: string) {
+    const plan = await this.loadPlan(ctx, planId, 'write');
     const task = plan.tasks.find((t) => t.id === taskId);
     if (!task) throw new NotFoundException('Tarea no encontrada en la planificación.');
     return { plan, task };
+  }
+
+  async updateTaskAutomation(ctx: AuthUserContext, planId: string, taskId: string, id: string, input: unknown) {
+    const { plan, task } = await this.findPlanAndTask(ctx, planId, taskId);
+    const auto = task.automations?.find(a => a.id === id);
+    if (!auto) throw new NotFoundException('Gestión no encontrada en la partida.');
+    if (plan.status === 'ACTIVE' || auto.linkedMissionId) throw new ConflictException('La planificación ya se activó.');
+    Object.assign(auto, validated(editAutomation, input));
+    return this.save(ctx, plan, 'LOOKAHEAD_AUTOMATION_UPDATED');
+  }
+
+  async createTaskAutomation(ctx: AuthUserContext, planId: string, taskId: string, input: unknown) {
+    const { plan, task } = await this.findPlanAndTask(ctx, planId, taskId);
+    if (plan.status === 'ACTIVE') throw new ConflictException('La planificación ya se activó.');
+    const data = validated(createAutomation, input);
+    const proposal = data.generateWithAi
+      ? await this.aiService.generateTaskAutomationProposal(task.name, data.name) : null;
+    (task.automations ??= []).push({
+      id: makeId('auto'), name: proposal?.name ?? data.name,
+      objectivePrompt: data.objectivePrompt ?? proposal?.objectivePrompt ?? data.name,
+      executionOwner: data.executionOwner ?? 'AGENT', enabled: data.enabled ?? true,
+      channels: data.channels ?? ['WHATSAPP'],
+    });
+    return this.save(ctx, plan, 'LOOKAHEAD_AUTOMATION_CREATED');
+  }
+
+  async updateTaskCompletion(ctx: AuthUserContext, planId: string, taskId: string, input: unknown) {
+    const { plan, task } = await this.findPlanAndTask(ctx, planId, taskId);
+    const change = validated(completion, input);
+    if (change.moveToNextWeek && (change.completionStatus !== 'DELAYED' || !change.delayReason))
+      throw new BadRequestException('Indica el motivo del atraso antes de reprogramar.');
+    task.completionStatus = change.completionStatus;
+    task.delayReason = change.completionStatus === 'DELAYED' ? change.delayReason : undefined;
+    if (change.moveToNextWeek) {
+      if (task.weekNumber >= 53) throw new BadRequestException('Inicia el plan del próximo año.');
+      task.weekNumber++;
+      task.shiftDays = (task.shiftDays ?? 0) + 7;
+      task.plannedStart = addDaysIso(task.plannedStart, 7);
+      task.plannedEnd = addDaysIso(task.plannedEnd, 7);
+      if (task.weekNumber > plan.endWeekNumber!) {
+        plan.endWeekNumber = task.weekNumber;
+        plan.horizonWeeks++;
+        plan.endDate = addDaysIso(plan.endDate!, 7);
+      }
+    }
+    return this.save(ctx, plan, change.moveToNextWeek ? 'LOOKAHEAD_TASK_MOVED' : 'LOOKAHEAD_TASK_STATUS',
+      undefined, { wbsCode: task.ganttRef || task.wbsCode, safety: false });
+  }
+
+  // Reserve every mission and the activation in the same transaction before
+  // dispatch. Retries of the HTTP request can never send a second copy.
+  private async launch(ctx: AuthUserContext, planId: string, mode: 'real' | 'sim', week?: number) {
+    if (!this.automations || pilot()) throw new ConflictException('No se pueden activar estas gestiones en el piloto privado.');
+    if (mode !== 'sim' && mode !== 'real') throw new BadRequestException('Modo de envío inválido.');
+    const plan = await this.loadPlan(ctx, planId, 'write');
+    const { tenantId, projectId } = plan;
+    assertManager(ctx, projectId);
+    const checkin = week !== undefined;
+    if (checkin && (!Number.isInteger(week) || week < 1 || week > plan.horizonWeeks || plan.status !== 'ACTIVE'))
+      throw new BadRequestException('Selecciona una semana del plan activo.');
+    const { users, contacts, project } = await this.getErpContext(ctx, projectId);
+    if (plan.buildingId && !project.buildings.some(b => b.id === plan.buildingId))
+      throw new ConflictException('El edificio ya no está activo en la obra.');
+    if (mode === 'real' && !evaluateWorkingHoursWindow(new Date(), project.workingHoursJson as WorkingHoursPolicy).withinWindow)
+      throw new ConflictException('Fuera del horario de la obra.');
+    const chief = ['FIELD_CHIEF','SITE_CHIEF','SITE_ADMIN'].map(role => ({
+      role, people: users.filter(u => u.projectRoles.some(r => r.role === role)),
+    })).find(r => r.people.length);
+    const label = [plan.projectName, plan.buildingName].filter(Boolean).join(' · ');
+    const message = 'Check-in Cierre Semanal · ' + label + ' · Semana ' + ((plan.startWeekNumber ?? 1) + (week ?? 1) - 1) +
+      '. ¿Qué partidas se completaron y cuáles siguen bloqueadas?';
+    const ids = await this.prisma.$transaction(async tx => {
+      await lockHse(tx, projectId);
+      const row = await tx.lookaheadPlan.findFirst({ where: { id: planId, tenantId, projectId } });
+      if (!row) throw new NotFoundException('Revisión no encontrada.');
+      if (!checkin && row.status === 'ACTIVE') return [];
+      if (checkin && await tx.agentMission.findFirst({ where: {
+        tenantId, projectId, lookaheadPlanId: planId, entityType: 'LOOKAHEAD_CHECKIN', entityId: String(week),
+      } })) return [];
+      const active = await tx.lookaheadState.findFirst({ where: { tenantId, projectId, planId } });
+      if (plan.version ? active?.version !== plan.version : row.updatedAt.toISOString() !== plan.updatedAt)
+        throw new ConflictException('La planificación cambió. Actualiza la vista.');
+      const jobs: string[] = [];
+      const reserve = async (task?: LookaheadTask, auto?: TaskAutomation) => {
+        const c = task?.constraints.find(c => c.id === auto?.constraintId);
+        if (auto && (!auto.enabled || auto.linkedMissionId || (auto.constraintId &&
+            (!c || c.approvalStatus !== 'APPROVED' || c.releaseStatus === 'LIBERADA')))) return;
+        const reminder = auto?.executionOwner === 'FIELD_CHIEF_REMINDER';
+        const supplier = !reminder && c?.erp?.supplierName;
+        const subcontractor = !reminder && c?.category === 'MANO_DE_OBRA' && task?.executionMode === 'SUBCONTRATISTA'
+          ? task.subcontractorName : undefined;
+        const candidates = supplier ? contacts.filter(d => d.contactType === 'SUPPLIER' &&
+          normalizeText(d.erpSupplierMatch || d.company || '') === normalizeText(supplier))
+          : subcontractor ? contacts.filter(d => d.contactType === 'SUBCONTRACTOR' && d.name === subcontractor) : [];
+        const local = candidates.filter(d => d.projectId === projectId);
+        const matches = local.length ? local : candidates;
+        const contact = matches.length === 1 ? matches[0] : undefined;
+        const person = !supplier && !subcontractor && chief?.people.length === 1 ? chief.people[0] : undefined;
+        if (!contact && !person) throw new ConflictException('Falta un destinatario único para ' + (auto?.name ?? 'el cierre semanal') + '.');
+        const channels = reminder || !auto ? ['WHATSAPP'] : auto.channels;
+        const mission = await tx.agentMission.create({ data: {
+          tenantId, projectId, lookaheadPlanId: planId, ruleId: null, actorUserId: ctx.userId,
+          simulated: mode === 'sim', contactId: contact?.id, targetUserId: person?.id,
+          targetRole: person ? chief!.role : undefined,
+          targetName: contact?.name ?? person!.fullName, targetRoleOrType: contact?.contactType ?? chief!.role,
+          targetPhone: contact?.phone ?? person?.phone ?? null, targetEmail: contact?.email ?? person?.email ?? null,
+          entityType: checkin ? 'LOOKAHEAD_CHECKIN' : 'LOOKAHEAD_TASK',
+          entityId: auto?.id ?? String(week), entityTitle: task ? [label, task.wbsCode, auto!.name].join(' · ') : label,
+          objectivePrompt: auto ? (reminder ? 'Recordatorio de gestión propia. ' : '') + auto.objectivePrompt : message,
+          channelLadderJson: [...channels, 'ESCALATE_INTERNAL'], currentChannel: channels[0],
+          expectedFieldsJson: ['estado', 'plazo'], status: 'LOOKAHEAD_READY', nextRetryAt: new Date(),
+        } });
+        jobs.push(mission.id);
+        if (auto) auto.linkedMissionId = mission.id;
+      };
+      if (checkin) await reserve();
+      else {
+        for (const task of plan.tasks) for (const auto of task.automations ?? []) await reserve(task, auto);
+        plan.status = 'ACTIVE';
+        await this.history(tx, plan, row.updatedAt.toISOString());
+        if (active) {
+          plan.version = active.version + 1;
+          await tx.lookaheadState.update({ where: { tenantId_planId: { tenantId, planId } },
+            data: { version: plan.version, payload: this.json(plan) } });
+        }
+      }
+      await this.governance.appendAuditEntry(tx, { tenantId, projectId, actorUserId: ctx.userId,
+        actorEmail: ctx.email, action: checkin ? 'LOOKAHEAD_WEEKLY_CHECKIN' : 'LOOKAHEAD_PLAN_ACTIVATED',
+        payload: { planId, mode, launchedCount: jobs.length, week: week ?? null } });
+      return jobs;
+    });
+    for (const id of ids) await this.automations.startLookaheadMission(ctx, id);
+    const checkinMission = checkin && ids.length ? await this.prisma.agentMission.findFirst({
+      where: { id: ids[0], tenantId, projectId }, select: { attempts: { select: { status: true } } },
+    }) : null;
+    const sent = checkinMission?.attempts.some(a => ['WAITING_REPLY', 'REPLIED_ACHIEVED', 'REPLIED_INCOMPLETE'].includes(a.status));
+    return { plan, launchedCount: ids.length, messageSent: sent ? message : undefined };
+  }
+
+  activatePlan(ctx: AuthUserContext, planId: string, mode: 'real' | 'sim' = 'sim') {
+    return this.launch(ctx, planId, mode);
+  }
+
+  triggerWeeklyCheckin(ctx: AuthUserContext, planId: string, week: number, mode: 'real' | 'sim' = 'sim') {
+    if (!Number.isInteger(week)) throw new BadRequestException('Indica la semana.');
+    return this.launch(ctx, planId, mode, week);
+  }
+
+  async getControlSummary(ctx: AuthUserContext, query: { projectId: string; planId: string; buildingId?: string }) {
+    if (!query.planId || !query.projectId) throw new BadRequestException('Selecciona obra y planificación.');
+    const plan = await this.loadPlan(ctx, query.planId, 'read');
+    if (plan.projectId !== query.projectId || (query.buildingId && plan.buildingId !== query.buildingId))
+      throw new NotFoundException('Revisión no encontrada en el edificio.');
+    const scope = { tenantId: ctx.tenantId, projectId: plan.projectId };
+    const project = await this.prisma.project.findFirst({ where: { id: scope.projectId, tenantId: scope.tenantId, status: 'ACTIVE' } });
+    if (!project) throw new NotFoundException('Obra no encontrada.');
+    const missions = await this.prisma.agentMission.findMany({ where: { ...scope, lookaheadPlanId: plan.id } });
+    return controlSummary(plan, missions, project.siteFixedDailyClp);
   }
 
   private learnConstraintIntoTemplate(
@@ -1297,7 +1506,7 @@ export class LookaheadService {
     }
 
     if (decision === 'APPROVE' && item.category === 'MATERIALES') {
-      this.allocate(plan, await this.getErpContext(ctx, plan.projectId, plan.buildingId));
+      this.allocate(plan, await this.getErpContext(ctx, plan.projectId));
     }
     await this.save(ctx, plan, 'LOOKAHEAD_REVIEW', saveToTemplate && decision === 'APPROVE' ? library : undefined);
     return plan;
@@ -1328,7 +1537,7 @@ export class LookaheadService {
 
     let erp: ErpCheckSnapshot | undefined;
     let releaseStatus: ConstraintReleaseStatus = 'PENDIENTE';
-    const erpCtx = input.category === 'MATERIALES' ? await this.getErpContext(ctx, plan.projectId, plan.buildingId) : undefined;
+    const erpCtx = input.category === 'MATERIALES' ? await this.getErpContext(ctx, plan.projectId) : undefined;
     if (erpCtx) {
       erp = this.matchErpForConstraint(
         input.materialQuery || input.title,
@@ -1465,7 +1674,7 @@ export class LookaheadService {
     if (action === 'VERIFY_ERP' && item.category !== 'MATERIALES') {
       throw new BadRequestException('La verificación ERP solo libera restricciones de materiales.');
     }
-    const erpCtx = await this.getErpContext(ctx, plan.projectId, plan.buildingId);
+    const erpCtx = await this.getErpContext(ctx, plan.projectId);
 
     if (action === 'VERIFY_ERP') {
       const erp = this.matchErpForConstraint(

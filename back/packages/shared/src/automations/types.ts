@@ -83,6 +83,7 @@ export interface SiteWorkingItem {
   materialName?: string;
   poNumber?: string;
   supplierName?: string;
+  sku?: string;
   poDispatchRequested?: boolean;
   poDelayDays: number;
   overdueHours: number;
@@ -138,6 +139,7 @@ export interface AutomationActionStep {
 }
 
 export interface AutomationRuleDefinition {
+  continuous?: boolean;
   id: string;
   name: string;
   description?: string | null;

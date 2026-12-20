@@ -306,7 +306,9 @@ async function rotateTokens(session: Session, signal: AbortSignal) {
   return renewed.accessToken as string;
 }
 
-async function fetchAuthorized(path: string, options: RequestInit = {}, defaultHeaders: Record<string, string> = {}): Promise<{ res: Response; signal: AbortSignal }> {
+type AuthorizedOptions = RequestInit & { skipAuthRetry?: boolean };
+
+async function fetchAuthorized(path: string, {skipAuthRetry, ...options}: AuthorizedOptions = {}, defaultHeaders: Record<string, string> = {}): Promise<{ res: Response; signal: AbortSignal }> {
   const session = currentSession();
   const signal = options.signal ? AbortSignal.any([options.signal, lifetime.signal]) : lifetime.signal;
   const headers = { ...defaultHeaders, ...options.headers };
@@ -319,7 +321,7 @@ async function fetchAuthorized(path: string, options: RequestInit = {}, defaultH
     });
   };
   let res = await send(session?.accessToken);
-  if (res.status === 401 && session && (!path.startsWith('/auth/') || path === '/auth/me')) {
+  if (!skipAuthRetry && res.status === 401 && session && (!path.startsWith('/auth/') || path === '/auth/me')) {
     signal.throwIfAborted();
     const current = currentSession();
     let access = current?.accessToken;
@@ -381,7 +383,7 @@ export class ApiError extends Error {
   }
 }
 
-export async function request<T>(path: string, options: RequestInit = {}): Promise<T> {
+export async function request<T>(path: string, options: AuthorizedOptions = {}): Promise<T> {
   // The browser sets the multipart boundary when sending FormData.
   const headers = options.body instanceof FormData ? undefined : { 'Content-Type': 'application/json' };
   const { res, signal } = await fetchAuthorized(path, options, headers);
@@ -549,6 +551,12 @@ export const api = {
         section: 'planning' | 'decisions' | 'projects';
         detail: string;
       }>;
+      vectorMatches?: Array<{
+        sourceType: string;
+        title: string;
+        similarity: number;
+        excerpt: string;
+      }>;
     }>('/ai/ask', {
       method: 'POST',
       body: JSON.stringify({ question, projectId }),
@@ -609,7 +617,9 @@ export const api = {
           detail?: string;
         }>;
       }>;
-    }>('/voice/status', { headers: trialKey ? { 'X-Voice-Trial-Key': trialKey } : {} }),
+    }>('/voice/status', trialKey ? {
+      headers: { 'X-Voice-Trial-Key': trialKey }, cache:'no-store', redirect:'error',
+    } : {}),
   voiceCall: (payload: {
     transportMode?: 'real' | 'sim';
     requestId?: string;
@@ -663,22 +673,20 @@ export const api = {
     request<LookaheadTemplateItem>(`/planning/lookahead/templates/${encodeURIComponent(key)}/items/${encodeURIComponent(itemId)}`, { method: 'PATCH', body: JSON.stringify(body) }),
   deleteLookaheadTemplateItem: (key: string, itemId: string) =>
     request<{ ok: boolean }>(`/planning/lookahead/templates/${encodeURIComponent(key)}/items/${encodeURIComponent(itemId)}`, { method: 'DELETE' }),
-  listLookaheadPlans: (projectId?: string, buildingId?: string) => {
-    const qs = new URLSearchParams();
-    if (projectId) qs.set('projectId', projectId);
-    if (buildingId) qs.set('buildingId', buildingId);
-    const suffix = qs.toString() ? `?${qs.toString()}` : '';
-    return request<LookaheadPlanRecord[]>(`/planning/lookahead/plans${suffix}`);
-  },
-  createBathroomDemoPlan: (projectId: string, buildingId: string) =>
+  listLookaheadPlans: (projectId?: string, buildingId?: string) =>
+    request<LookaheadPlanRecord[]>(
+      `/planning/lookahead/plans${projectId ? `?projectId=${encodeURIComponent(projectId)}` : ''}` +
+      (projectId && buildingId ? `&buildingId=${encodeURIComponent(buildingId)}` : ''),
+    ),
+  createBathroomDemoPlan: (projectId: string, buildingId?: string) =>
     request<LookaheadPlanRecord>('/planning/lookahead/demo-bathroom', {
       method: 'POST',
       body: JSON.stringify({ projectId, buildingId }),
     }),
-  uploadLookaheadPlan: async (projectId: string, buildingId: string, file: File) => {
+  uploadLookaheadPlan: async (projectId: string, file: File, buildingId?: string) => {
     const form = new FormData();
+    if (buildingId) form.append('buildingId', buildingId);
     form.append('projectId', projectId);
-    form.append('buildingId', buildingId);
     form.append('file', file);
     const { res, signal } = await fetchAuthorized('/planning/lookahead/upload', {
       method: 'POST',
@@ -857,6 +865,17 @@ export const api = {
       method: 'DELETE',
     }),
   automationsCatalog: () => request<AutomationCatalogResponse>('/automations/catalog'),
+  supplyCases: (projectId: string) =>
+    request<SupplyCase[]>('/automations/supply?projectId=' + encodeURIComponent(projectId)),
+  supplyTrialCall: (missionId: string, trialKey: string) =>
+    request<{missionId:string; status:string}>('/automations/missions/' + encodeURIComponent(missionId) + '/trial-call', {
+      method:'POST', headers:{'X-Voice-Trial-Key':trialKey}, body:'{}',
+      skipAuthRetry:true, cache:'no-store', redirect:'error', signal:AbortSignal.timeout(45_000),
+    }),
+  supplyAction: (id: string, action: 'CANCEL' | 'RESUME' | 'VERIFY_RECEIPT', reason: string) =>
+    request('/automations/supply/' + encodeURIComponent(id) + '/action', {
+      method: 'POST', body: JSON.stringify({ action, reason }),
+    }),
   listAutomations: (projectId?: string) =>
     request<AutomationRuleItem[]>(
       `/automations${projectId ? `?projectId=${encodeURIComponent(projectId)}` : ''}`,
@@ -924,7 +943,258 @@ export const api = {
       method: 'POST',
       body: JSON.stringify(payload),
     }),
+
+  // ---- Vector Knowledge Base (pgvector RAG) ----
+  vectorStats: (projectId?: string) => {
+    const qs = projectId ? `?projectId=${encodeURIComponent(projectId)}` : '';
+    return request<VectorStatsResponse>(`/vector/stats${qs}`);
+  },
+  vectorDocuments: (params?: { projectId?: string; sourceType?: string; limit?: number }) => {
+    const qs = new URLSearchParams();
+    if (params?.projectId) qs.set('projectId', params.projectId);
+    if (params?.sourceType) qs.set('sourceType', params.sourceType);
+    if (params?.limit) qs.set('limit', String(params.limit));
+    const suffix = qs.toString() ? `?${qs.toString()}` : '';
+    return request<VectorDocumentItem[]>(`/vector/documents${suffix}`);
+  },
+  vectorSearch: (
+    query: string,
+    opts?: { projectId?: string; sourceTypes?: string[]; limit?: number },
+  ) =>
+    request<VectorSearchHitItem[]>('/vector/search', {
+      method: 'POST',
+      body: JSON.stringify({ query, ...opts }),
+    }),
+  vectorSync: (projectId?: string) =>
+    request<VectorSyncResponse>('/vector/sync', {
+      method: 'POST',
+      body: JSON.stringify({ projectId }),
+    }),
+
+  // ---- Internal Backoffice Onboarding SaaS ----
+  backofficeListTenants: (backofficeKey?: string) =>
+    backofficeRequest<{ actorMode: 'BACKOFFICE_KEY' | 'TENANT_ADMIN'; tenants: BackofficeTenantSummary[] }>(
+      '/backoffice/tenants',
+      { method: 'GET' },
+      backofficeKey,
+    ),
+  backofficeTestErp: (erpConfig: BackofficeErpConfig, backofficeKey?: string) =>
+    backofficeRequest<{
+      ok: boolean;
+      itemsCount: number;
+      ordersCount: number;
+      sampleItems: Array<{ sku: string; name: string; availableQty: number }>;
+      error?: string;
+    }>(
+      '/backoffice/erp/test',
+      { method: 'POST', body: JSON.stringify(erpConfig) },
+      backofficeKey,
+    ),
+  backofficeOnboardCompany: (
+    payload: BackofficeOnboardingPayload,
+    ganttFile?: File | null,
+    backofficeKey?: string,
+  ) => {
+    const form = new FormData();
+    form.append('payload', JSON.stringify(payload));
+    if (ganttFile) form.append('ganttFile', ganttFile);
+    return backofficeRequest<BackofficeOnboardingResult>(
+      '/backoffice/onboarding',
+      { method: 'POST', body: form },
+      backofficeKey,
+    );
+  },
+  backofficeConfigureProjectErp: (
+    tenantId: string,
+    projectId: string,
+    erpConfig: BackofficeErpConfig | null,
+    backofficeKey?: string,
+  ) =>
+    backofficeRequest<{ ok: boolean; erpProvider: string | null; vectorSync: VectorSyncResponse }>(
+      `/backoffice/tenants/${encodeURIComponent(tenantId)}/projects/${encodeURIComponent(projectId)}/erp`,
+      { method: 'PUT', body: JSON.stringify({ erpConfig }) },
+      backofficeKey,
+    ),
+  backofficeUploadProjectGantt: (
+    tenantId: string,
+    projectId: string,
+    file: File,
+    backofficeKey?: string,
+  ) => {
+    const form = new FormData();
+    form.append('file', file);
+    return backofficeRequest<{
+      ok: boolean;
+      tasksCount: number;
+      versionNumber: number;
+      vectorSync: VectorSyncResponse;
+    }>(
+      `/backoffice/tenants/${encodeURIComponent(tenantId)}/projects/${encodeURIComponent(projectId)}/gantt`,
+      { method: 'POST', body: form },
+      backofficeKey,
+    );
+  },
+  backofficeSyncVector: (tenantId: string, projectId?: string, backofficeKey?: string) =>
+    backofficeRequest<VectorSyncResponse>(
+      `/backoffice/tenants/${encodeURIComponent(tenantId)}/vector/sync`,
+      { method: 'POST', body: JSON.stringify({ projectId }) },
+      backofficeKey,
+    ),
 };
+
+async function backofficeRequest<T>(
+  path: string,
+  init: RequestInit,
+  backofficeKey?: string,
+): Promise<T> {
+  const headers = new Headers(init.headers);
+  if (!(init.body instanceof FormData) && !headers.has('Content-Type')) {
+    headers.set('Content-Type', 'application/json');
+  }
+  if (backofficeKey?.trim()) {
+    headers.set('x-backoffice-key', backofficeKey.trim());
+  } else {
+    const token = getAccessToken();
+    if (token) headers.set('Authorization', `Bearer ${token}`);
+  }
+  const res = await fetch(`${API_BASE}${path}`, { ...init, headers });
+  if (!res.ok) {
+    const text = await res.text().catch(() => '');
+    let msg = `Error ${res.status}`;
+    try {
+      const parsed = JSON.parse(text) as { message?: string | string[] };
+      if (Array.isArray(parsed.message)) msg = parsed.message.join('. ');
+      else if (parsed.message) msg = parsed.message;
+    } catch {
+      if (text) msg = text;
+    }
+    throw new ApiError(msg, res.status);
+  }
+  return (await res.json()) as T;
+}
+
+export interface VectorStatsResponse {
+  totalDocuments: number;
+  bySourceType: Record<string, number>;
+  embeddingModel: string;
+  openAiConfigured: boolean;
+  engine: string;
+  lastIndexedAt: string | null;
+}
+
+export interface VectorDocumentItem {
+  id: string;
+  projectId: string | null;
+  sourceType: string;
+  sourceId: string;
+  title: string;
+  content: string;
+  metadata: Record<string, unknown> | null;
+  embeddingModel: string;
+  updatedAt: string;
+}
+
+export interface VectorSearchHitItem {
+  id: string;
+  tenantId: string;
+  projectId: string | null;
+  sourceType: string;
+  sourceId: string;
+  title: string;
+  content: string;
+  metadata: Record<string, unknown> | null;
+  similarity: number;
+  updatedAt: string;
+}
+
+export interface VectorSyncResponse {
+  tenantId: string;
+  indexed: number;
+  bySourceType: Record<string, number>;
+  embeddingModel: string;
+  durationMs: number;
+}
+
+export interface BackofficeErpConfig {
+  provider: 'defontana' | 'cordillera';
+  displayName?: string;
+  baseUrl: string;
+  client: string;
+  user: string;
+  password: string;
+  companyId: string;
+  businessCenterId: string;
+  storageId: string;
+  includeUnits?: boolean;
+}
+
+export interface BackofficeOnboardingPayload {
+  companyName: string;
+  companySlug?: string;
+  rut?: string;
+  corporateFixedHrMonthlyClp: number;
+  adminFullName: string;
+  adminEmail: string;
+  adminPhone?: string;
+  adminPassword: string;
+  projectCode: string;
+  projectName: string;
+  projectLocation?: string;
+  siteFixedDailyClp: number;
+  workingDays: string[];
+  workingStart: string;
+  workingEnd: string;
+  buildings: Array<{ code: string; name: string; floors: number }>;
+  contacts: Array<{
+    name: string;
+    company?: string;
+    contactType: 'SUPPLIER' | 'SUBCONTRACTOR' | 'INSPECTOR' | 'INTERNAL' | 'OTHER';
+    specialty?: string;
+    phone?: string;
+    email?: string;
+    preferredChannel: 'CALL' | 'WHATSAPP' | 'EMAIL';
+  }>;
+  erpConfig?: BackofficeErpConfig | null;
+}
+
+export interface BackofficeOnboardingResult {
+  tenant: { id: string; slug: string; name: string };
+  adminUser: { id: string; email: string; fullName: string };
+  project: { id: string; code: string; name: string };
+  buildingsCount: number;
+  ganttTasksCount: number;
+  contactsCount: number;
+  erpConnected: boolean;
+  vectorSync: VectorSyncResponse;
+}
+
+export interface BackofficeTenantSummary {
+  id: string;
+  slug: string;
+  name: string;
+  rut: string | null;
+  corporateFixedHrMonthlyClp: number;
+  createdAt: string;
+  counts: {
+    users: number;
+    projects: number;
+    externalContacts: number;
+    vectorDocuments: number;
+  };
+  projects: Array<{
+    id: string;
+    code: string;
+    name: string;
+    location: string | null;
+    siteFixedDailyClp: number;
+    erpProvider: string | null;
+    erpDisplayName: string | null;
+    erpBaseUrl: string | null;
+    buildingsCount: number;
+    ganttTasksCount: number;
+    lookaheadPlansCount: number;
+  }>;
+}
 
 export interface LiveHseEvent {
   id: string;
@@ -1037,6 +1307,8 @@ export interface StarterTemplateItem {
 }
 
 export interface AutomationCatalogResponse {
+  modes?: Partial<Record<'CALL' | 'WHATSAPP' | 'EMAIL', 'real' | 'sim'>>;
+  senders?: Partial<Record<'CALL' | 'WHATSAPP', string | null>>;
   triggers: CatalogBlockItem[];
   conditions: CatalogBlockItem[];
   actions: CatalogBlockItem[];
@@ -1053,6 +1325,7 @@ export interface AutomationRuleItem {
   name: string;
   description: string | null;
   enabled: boolean;
+  continuous?: boolean;
   isStarter: boolean;
   starterKey: string | null;
   respectWorkingHours: boolean;
@@ -1070,6 +1343,7 @@ export interface UpsertAutomationPayload {
   name: string;
   description?: string | null;
   enabled?: boolean;
+  continuous?: boolean;
   respectWorkingHours?: boolean;
   trigger: AutomationStepItem;
   conditions: AutomationStepItem[];
@@ -1094,7 +1368,39 @@ export interface StepExecutionTraceItem {
   simulatedPreviews?: string[];
 }
 
+export interface SupplyCase {
+  id: string;
+  simulated?: boolean;
+  trialReady?: boolean;
+  trialDestination?: string | null;
+  needsReceiptVerification?: boolean;
+  projectId: string;
+  ruleId: string;
+  missionId: string | null;
+  constraintIds: string[];
+  stage: 'CHECK_STOCK' | 'CONTACT_SUPPLIER' | 'VALIDATE_COMMITMENT' | 'TRACK_RECEIPT' |
+    'VERIFY' | 'CLOSED' | 'REVIEW' | 'CANCELLED';
+  title: string;
+  remaining: number;
+  unit: string;
+  owner: string;
+  priority?: number;
+  priorityReason?: string;
+  detail: string;
+  nextCheckAt: string | null;
+  proposal: { promisedDate: string; evidence: string; quantity: string; time: string; simulated?: boolean } | null;
+  folio: string | null;
+  steps: Array<{ stage: string; channel: string; status: string; detail: string; evidence?: string | null; createdAt: string }>;
+  updatedAt: string;
+}
+
 export interface AutomationRunResult {
+  supplyPreview?: Array<{
+    title: string; remaining: number; unit: string;
+    participants: Array<{
+      role: string; name: string; phone: string; channel: string; mode: string; reason: string | null;
+    }>;
+  }>;
   projectRuns?: Array<Pick<AutomationRunHistoryItem, 'projectId' | 'projectName' | 'itemsEvaluated' |
     'itemsMatched' | 'mode' | 'status' | 'missionsCreated' | 'summary'> & { runId: string }>;
   runId: string;
@@ -1492,7 +1798,7 @@ export interface LookaheadTask {
   owner?: string;
   id: string;
   wbsCode: string;
-  weekNumber: 1 | 2 | 3;
+  weekNumber: number;
   name: string;
   zone: string;
   plannedStart: string;
@@ -1517,6 +1823,9 @@ export interface LookaheadErpProjectSummary {
 }
 
 export interface LookaheadPlanRecord {
+  startWeekNumber?: number;
+  buildingId?: string;
+  buildingName?: string;
   hseBlocks?: string[];
   version?: number;
   updatedBy?: string;
@@ -1524,9 +1833,7 @@ export interface LookaheadPlanRecord {
   id: string;
   tenantId: string;
   projectId: string;
-  buildingId: string;
-  buildingName: string;
-  buildingCode: string;
+  buildingCode?: string;
   projectName: string;
   projectCode: string;
   title: string;
@@ -1575,6 +1882,7 @@ export const PROJECT_ROLE_TEXT: Record<string, string> = {
   HSE_OFFICER: 'Prevencionista de Riesgos',
   WAREHOUSE_KEEPER: 'Bodeguero',
   PROCUREMENT: 'Adquisiciones',
+  FIELD_WORKER: 'Obrero',
   OPERATOR: 'Operador de Máquina',
   AUDITOR_ITO: 'Auditor / ITO',
 };

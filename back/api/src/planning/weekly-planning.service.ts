@@ -206,7 +206,7 @@ export class WeeklyPlanningService {
     const scope = { tenantId: ctx.tenantId, projectId };
     const project = await this.prisma.project.findFirst({
       where: { tenantId: ctx.tenantId, id: projectId, status: 'ACTIVE' },
-      select: { id: true, code: true, status: true },
+      select: { id: true, code: true, status: true, erpConfigJson: true },
     });
     if (!project) throw new NotFoundException('Obra no disponible.');
     const supply = await this.erp.weeklySupply(ctx, project, rows);
@@ -244,7 +244,7 @@ export class WeeklyPlanningService {
     // outside the transaction and recheck permissions and the site on commit.
     const site = await this.prisma.project.findFirst({
       where, select: {
-        id: true, code: true, status: true,
+        id: true, code: true, status: true, erpConfigJson: true,
         planVersions: { select: { versionNumber: true }, orderBy: { versionNumber: 'desc' }, take: 1 },
       },
     });
@@ -381,6 +381,7 @@ export class WeeklyPlanningService {
           slipBeforeReceipt: null,
           materialName, requiredQty, availableQty, shortageQty, unit,
           erpSku: supply ? matchedSku : null,
+          supplySupplier: openPo?.supplierName ?? null,
           erpPoNumber: openPo?.poNumber ?? null,
           erpSummary,
         };
@@ -487,7 +488,23 @@ export class WeeklyPlanningService {
   private async dispatchShortages(ctx: AuthUserContext, record: WeeklyUploadRecord) {
     const { projectId } = record;
     const alerts = record.alerts.filter(a => !a.notificationNote);
+    const ids = alerts.flatMap(a => a.constraintId ? [a.constraintId] : []);
+    // In the private rehearsal only the selected case may communicate.
+    if (process.env.SUPPLY_PILOT === 'true') {
+      for (const alert of alerts) alert.notificationNote = 'Ensayo privado. Revisa el seguimiento de la obra.';
+      return;
+    }
+    let coordinated: Set<string> | undefined;
+    try {
+      coordinated = await this.automationsService?.prepareSupply?.(ctx.tenantId, projectId, ids);
+    } catch {
+      for (const alert of alerts) alert.notificationNote = 'Revisa la vigilancia de abastecimiento. No se pudo confirmar la asignación y se evitaron avisos duplicados.';
+      return;
+    }
     for (const alert of alerts) {
+      if (alert.constraintId && coordinated?.has(alert.constraintId)) {
+        alert.notificationNote = 'Seguimiento continuo. Revisa la gestión de abastecimiento en Automatizaciones.';
+      }
       const waText = [
         `⚠️ *Alerta Preventiva Destraba · ${alert.projectName}*`,
         `Planificación semanal (v${alert.planVersionNumber}) — quiebre de material detectado:`,
@@ -506,10 +523,11 @@ export class WeeklyPlanningService {
         }
         const deliveries = await this.notificationDispatcher.dispatch({
           ...policy, ctx, projectId, projectName: alert.projectName,
+          coordinated: !!alert.constraintId && coordinated?.has(alert.constraintId),
           whatsappMessage: waText, voiceObjective,
         });
         // Disabled rules and missing recipients must never trigger an unconfigured call or message.
-        if (!deliveries.length) {
+        if (!deliveries.length && !alert.notificationNote) {
           alert.notificationNote = await this.notificationDispatcher.noDeliveryReason(policy);
         }
         for (const d of deliveries) {

@@ -5,7 +5,10 @@ import { z } from 'zod';
 import { trialDurationSeconds, trialObjective } from '@destraba/shared';
 import { VoiceService, type VoiceCallContext } from './voice.service';
 
-const END_CALL_TOOL = {
+const availabilitySummary =
+  'Resume en español solo la disponibilidad y los plazos estimados que indicó la persona. Conserva sus dudas y condiciones. No infieras compromisos ni cantidades.';
+
+const endCallTool = (informational: boolean) => ({
   type: 'function',
   name: 'end_call',
   strict: true,
@@ -20,14 +23,14 @@ const END_CALL_TOOL = {
       },
       summary: {
         type: 'string',
-        description:
+        description: informational ? availabilitySummary :
           'Resumen breve en español de lo conversado, acuerdos, avances o bloqueos reportados.',
       },
     },
     additionalProperties: false,
     required: ['reason', 'summary'],
   },
-};
+});
 
 const endCallArgs = z.object({ reason: z.string().trim().min(1), summary: z.string().trim().min(1) });
 
@@ -45,11 +48,39 @@ function isAcknowledgement(reply: string) {
   return words.every(word => acknowledgements.has(word));
 }
 
+function supplierObjective(ctx?: VoiceCallContext) {
+  return /\b(?:despach|entreg|llegada|proveedor|salida de planta)/i.test(ctx?.objective ?? '');
+}
+
+function availabilityTrial(ctx?: VoiceCallContext) {
+  if (!ctx?.trial || !ctx.objective) return false;
+  // The operator can also enter an objective directly in the voice panel.
+  const objective = ctx.objective;
+  return objective.startsWith('Consulta informativa de disponibilidad y plazos.') ||
+    (/\bdisponibilidad\b/i.test(objective) && /\bplazos?\b/i.test(objective) &&
+      /\bsin\s+(?:(?:asumir|indicar|mencionar|pedir|definir|solicitar)\s+)?cantidad(?:es)?\b/i.test(objective));
+}
+
 function buildSystemInstructions(ctx?: VoiceCallContext): string {
+  // This inquiry is independent of the disputed quantity. It cannot inherit
+  // prompts for evidence of a delivery commitment, even if it mentions delivery.
+  if (availabilityTrial(ctx)) {
+    return [
+      'Eres el asistente de IA de Dextraba. Habla en español natural de Chile, con frases breves y una sola pregunta por turno. Espera cada respuesta.',
+      'Es una prueba informativa sin pedido real. Pregunta por la disponibilidad del material indicado y el plazo estimado de entrega a obra. Si corresponde, consulta el rango horario aproximado.',
+      'No pidas, supongas ni menciones cantidades. Si te preguntan cuánto se necesita, explica que la cantidad está por definir y pide solo una orientación general.',
+      'No solicites cotizaciones ni reservas. No autorices gastos, no cierres tratos ni presentes una estimación como compromiso.',
+      'Si falta información, acepta la incertidumbre. Antes de terminar pregunta «¿Te queda alguna duda?» y escucha la respuesta.',
+      'Si se despide o pide terminar, respeta su decisión de inmediato y delega el cierre al asistente de apoyo. Despídete con «Gracias por tu tiempo, ¡chao!».',
+      trialClosingRule,
+      ctx?.objective,
+    ].join(' ');
+  }
   const base = [
     'Eres el asistente de voz de Destraba, una plataforma chilena de gestión de obras y destrabe de proyectos de construcción.',
     'Habla siempre en español natural de Chile, con tono profesional, claro, cordial y conciso (respuestas breves de 1 o 2 frases, ideales para teléfono).',
     'Ayuda a recopilar estado de avance, bloqueos, permisos o coordinaciones en obra.',
+    'No autorices compras, pagos ni sobrecostos. No des por recibido un material por una promesa de despacho.',
     'Cuando la persona se despida o pida terminar, delega el cierre al asistente de apoyo.',
     ctx?.trial
       ? 'Tras confirmar el cierre di solo «Gracias por tu tiempo, ¡chao!». No repitas el resumen.'
@@ -61,7 +92,9 @@ function buildSystemInstructions(ctx?: VoiceCallContext): string {
     base.push(
       'Es un ensayo con datos ficticios. No solicites datos privados ni hagas gestiones reales.',
       'Haz una sola pregunta por turno y espera la respuesta. Escucha, responde sus preguntas y adapta la siguiente pregunta a lo que te cuente.',
-      'Explora qué avanzó, qué le falta y cómo podría resolverlo. Si no hay bloqueos, pregunta por el siguiente hito.',
+      !ctx.objective || ctx.objective === trialObjective
+        ? 'Explora qué avanzó, qué le falta y cómo podría resolverlo. Si no hay bloqueos, pregunta por el siguiente hito.'
+        : 'Limítate al objetivo de este ensayo.',
       'Resume la propuesta y pide que la corrija o confirme. Espera su respuesta antes de ofrecer hablar de otro tema.',
       trialClosingRule,
     );
@@ -73,13 +106,26 @@ function buildSystemInstructions(ctx?: VoiceCallContext): string {
   }
   if (ctx?.objective) {
     base.push(`Objetivo específico de esta llamada: ${ctx.objective}`);
+    if (supplierObjective(ctx)) {
+      base.push(
+        'Para confirmar un despacho, pide al proveedor que indique la cantidad con su unidad, la fecha con día y mes y la franja horaria. Distingue salida de planta de llegada a obra y entrega parcial de total.',
+        'Pregunta solo por los datos que faltan, uno por turno. Repite lo entendido y espera que lo valide o corrija. Si solo indica disponibilidad, duda o rechaza el pedido, no infieras un acuerdo.',
+        'Si pide que no lo contacten de nuevo, respeta su decisión y despídete.',
+      );
+    }
   }
 
   return base.join(' ');
 }
 
 function buildGreetingPrompt(ctx?: VoiceCallContext): string {
+  if (availabilityTrial(ctx)) {
+    return 'Preséntate como asistente de IA de Dextraba. Di brevemente que es una prueba sin pedido real. Pregunta por la disponibilidad del material indicado, nombrándolo sin mencionar cantidades. Espera la respuesta antes de preguntar por el plazo estimado de entrega.';
+  }
   if (ctx?.trial) {
+    if (supplierObjective(ctx)) {
+      return 'Preséntate como asistente de IA de Dextraba. Explica que es una prueba de coordinación de obra que no genera un pedido real. Pregunta si pueden simular la entrega indicada en tu objetivo y espera su respuesta.';
+    }
     const opening = !ctx.objective || ctx.objective === trialObjective
       ? 'Pregunta «¿Cómo les fue hoy en la obra?»'
       : 'Haz una pregunta abierta sobre el objetivo de la llamada sin leer las instrucciones.';
@@ -180,6 +226,9 @@ export function attachVoiceMediaStreamServer(app: INestApplication): void {
 
     function finishSession() {
       if (phase === 'closed') return;
+      if (phase === 'closing' && !callContext.transcript.some(turn => turn.role === 'user' && turn.text.trim())) {
+        log('transcript.input_missing');
+      }
       phase = 'closed';
       clearTimers();
       if (live.readyState === WebSocket.OPEN || live.readyState === WebSocket.CONNECTING) {
@@ -215,6 +264,8 @@ export function attachVoiceMediaStreamServer(app: INestApplication): void {
         finishSession();
       }, 10_000);
       log('session.start', `model=${model} voice=${callContext.voice} backend=${backendModel}`);
+      const informational = availabilityTrial(callContext);
+      const tool = endCallTool(informational);
       send({
         type: 'session.start',
         session: {
@@ -238,7 +289,7 @@ export function attachVoiceMediaStreamServer(app: INestApplication): void {
               model: backendModel,
               instructions: [
                 'Solo gestiona el cierre de llamadas. Si el interlocutor se despide o pide terminar, usa end_call una sola vez.',
-                'Resume en español solo lo conversado, incluidos acuerdos, avances y bloqueos.',
+                informational ? availabilitySummary : 'Resume en español solo lo conversado, incluidos acuerdos, avances y bloqueos.',
                 'Cuando end_call devuelva hanging_up, confirma el cierre e indica al asistente de voz que se despida brevemente.',
                 ...(callContext.trial ? [
                   trialClosingRule,
@@ -247,7 +298,7 @@ export function attachVoiceMediaStreamServer(app: INestApplication): void {
                 ] : []),
                 'Si la persona quiere seguir hablando, no cierres la llamada.',
               ].join(' '),
-              tools: [callContext.trial ? { ...END_CALL_TOOL, description: trialClosingRule } : END_CALL_TOOL],
+              tools: [callContext.trial ? { ...tool, description: trialClosingRule } : tool],
               tool_choice: 'auto',
               parallel_tool_calls: false,
             },
@@ -343,7 +394,9 @@ export function attachVoiceMediaStreamServer(app: INestApplication): void {
                 if (phase !== 'active' || ending || live.readyState !== WebSocket.OPEN) return;
                 send({
                   type: 'session.instructions.append',
-                  content: 'Quedan menos de 30 segundos de ensayo. Avisa que queda poco tiempo, resume lo conversado y pregunta si desea agregar algo antes de cerrar.',
+                  content: availabilityTrial(callContext)
+                    ? 'Queda poco tiempo. Si aún no lo hiciste, pregunta si le queda alguna duda y escucha su respuesta. Respeta una despedida inmediata.'
+                    : 'Quedan menos de 30 segundos de ensayo. Avisa que queda poco tiempo, resume lo conversado y pregunta si desea agregar algo antes de cerrar.',
                 });
               }, (trialDurationSeconds - 30) * 1000);
             }

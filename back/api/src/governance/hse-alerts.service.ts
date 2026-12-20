@@ -121,7 +121,10 @@ export class HseAlertsService {
         if (!lead) throw new BadRequestException('El responsable debe estar activo y asignado a la obra.');
         data.assigneeName = lead.fullName;
         if (data.lookaheadConstraintId) {
-          const row = await tx.lookaheadState.findFirst({ where: { tenantId, projectId }, select: {payload:true, version:true} });
+          const plans = await tx.lookaheadState.findMany({ where: { tenantId, projectId },
+            select: { planId: true, payload: true, version: true } });
+          const row = plans.find(p => (p.payload as unknown as LookaheadPlanRecord).tasks.some(t =>
+            t.constraints.some(c => c.id === data.lookaheadConstraintId)));
           const plan = row?.payload as unknown as LookaheadPlanRecord | undefined;
           const item = plan?.tasks.flatMap(task => task.constraints).find(item =>
             item.id === data.lookaheadConstraintId && item.category === 'SEGURIDAD' && item.approvalStatus === 'APPROVED');
@@ -132,8 +135,11 @@ export class HseAlertsService {
           plan.updatedBy = user.fullName;
           plan.version = row.version + 1;
           const result = await tx.lookaheadState.updateMany({
-            where: { tenantId, projectId, version: row.version },
+            where: { tenantId, projectId, planId: row.planId, version: row.version },
             data: { version: plan.version, payload: plan as unknown as Prisma.InputJsonValue },
+          });
+          await tx.lookaheadPlan.updateMany({
+            where: { tenantId, projectId, id: row.planId }, data: { tasksJson: plan.tasks as unknown as Prisma.InputJsonValue },
           });
           if (!result.count) throw new ConflictException('Cambió el Lookahead. Actualiza la vista antes de publicar.');
         }

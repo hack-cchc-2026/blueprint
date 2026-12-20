@@ -128,8 +128,9 @@ export class ProjectsService {
     return projects.map(project => {
       const binding = erpBinding(ctx, project);
       const warehouse = warehousePermissions(ctx, project.id);
+      const { erpConfigJson: _credentials, ...visible } = project;
       return {
-        ...project, resources: warehouse.read ? project.resources : undefined, warehouse,
+        ...visible, resources: warehouse.read ? project.resources : undefined, warehouse,
         erpName: binding?.name, erpReadOnly: projectErpBinding(ctx, project).kind !== 'local',
       };
     });
@@ -175,6 +176,7 @@ export class ProjectsService {
       const project = await tx.project.update({
         where: { id: projectId, tenantId: ctx.tenantId, status: 'ACTIVE' },
         data: { ...changes, updatedAt: nextRevision(current.updatedAt) },
+        omit: { erpConfigJson: true },
       });
       await this.audit(tx, ctx, projectId, 'PROJECT_UPDATED', changes);
       return project;
@@ -423,6 +425,7 @@ export class ProjectsService {
       const project = await tx.project.update({
         where: { id: projectId, tenantId: ctx.tenantId, status: 'ACTIVE' },
         data: { workingHoursJson: hours.data, updatedAt: nextRevision(current.updatedAt) },
+        omit: { erpConfigJson: true },
       });
       await this.audit(tx, ctx, projectId, 'WORKING_HOURS_UPDATED', hours.data);
       return project;

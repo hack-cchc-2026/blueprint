@@ -1,4 +1,6 @@
 import { describeRecipients } from '../lib/weekly';
+import { proposalFor } from '../lib/supply';
+import { SupplyProposal, useSupplyCases } from './SupplyTracking';
 import { supplyLabel } from '../planning/FollowUp';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { ViewSkeleton } from '../industrial/ViewSkeleton';
@@ -66,6 +68,7 @@ function WeeklyProject({ projects, projectId, selectProject, decisionProjects, o
   const [uploading, setUploading] = useState(false);
   // Undefined until the first read settles. Null means there is no upload to show.
   const [latestUpload, setLatestUpload] = useState<WeeklyUploadRecord | null>();
+  const supply = useSupplyCases(latestUpload?.alerts.length ? projectId : undefined);
   const [deciding, setDeciding] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const fileInputRef = useRef<HTMLInputElement>(null);
@@ -121,7 +124,7 @@ function WeeklyProject({ projects, projectId, selectProject, decisionProjects, o
   useEffect(() => {
     const onSse = (event: Event) => {
       const detail = (event as CustomEvent).detail;
-      if (detail?.type === 'hse_alert' && detail.projectId === projectId) void loadAlerts();
+      if (['hse_alert','mission_updated'].includes(detail?.type) && detail.projectId === projectId) void loadAlerts();
     };
     window.addEventListener('destraba:sse-event', onSse);
     window.addEventListener('destraba:stream-open', loadAlerts);
@@ -394,6 +397,7 @@ function WeeklyProject({ projects, projectId, selectProject, decisionProjects, o
                 const shortage = alert.liveShortageQty ?? alert.shortageQty;
                 const unit = alert.unit === 'unidad' && shortage !== 1 ? 'unidades' : alert.unit;
                 const status = alert.resolutionStatus || 'PENDING_APPROVAL';
+                const proposal = proposalFor(supply.cases, projectId, alert.constraintId);
 
                 return (
                   <div
@@ -437,6 +441,7 @@ function WeeklyProject({ projects, projectId, selectProject, decisionProjects, o
                             Inicio {alert.plannedStart}
                           </span>}
                         </div>
+                        {proposal && shortage > 0 && <SupplyProposal proposal={proposal}/>}
                       </div>
 
                       {/* Human-in-the-loop single decision */}

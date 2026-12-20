@@ -1,0 +1,45 @@
+.industrial .dx-supply-steps {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.dx-supply-steps li {
+  position: relative;
+  padding: 3px 0 17px 36px;
+  line-height: 1.5;
+}
+
+.dx-supply-steps li:last-child { padding-bottom: 2px; }
+.dx-supply-steps li:not(:last-child)::before {
+  content: '';
+  position: absolute;
+  top: 14px;
+  bottom: -14px;
+  left: 12px;
+  border-left: 1px solid #9ab1c0;
+}
+.dx-supply-steps li > svg,
+.dx-supply-steps li:not(:has(> svg))::after {
+  content: '';
+  position: absolute;
+  left: 0;
+  top: 0;
+  height: 25px;
+  width: 25px;
+  padding: 4px;
+  border-radius: 50%;
+  color: #355268;
+  background: #e8f0f4;
+}
+.dx-supply-steps li:not(:has(> svg))::after {
+  top: 7px;
+  left: 7px;
+  width: 11px;
+  height: 11px;
+  padding: 0;
+  border: 2px solid #fff;
+  background: #527489;
+}
+.dx-supply-steps li:last-child::after { background: var(--dx-rust); }
+.dx-supply-dialog .dx-dialog-body { overflow-wrap: anywhere; }

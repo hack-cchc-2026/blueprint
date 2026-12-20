@@ -18,8 +18,10 @@ import { trialDurationSeconds, trialObjective } from '@destraba/shared';
 import { PrismaService } from '../prisma/prisma.service';
 import { TransportModes } from '../omnichannel/transport-mode';
 import { RoleSimulatorService } from '../omnichannel/role-simulator.service';
+import { VectorStoreService } from '../vector/vector-store.service';
 import { authorizeProjectAccess } from '../common/guards/project.guard';
 import type { AuthUserContext } from '../common/tenant-context';
+import { assertPilotActive, assertPilotReservation, pilot, pilotActive, pilotRecipient } from '../automations/supply-pilot';
 
 export interface VoiceTranscriptEntry {
   role: 'user' | 'assistant';
@@ -95,12 +97,12 @@ export class VoiceService {
   private readonly pending = new Map<VoiceCallContext, Promise<void>>();
   private readonly streams = new WeakSet<VoiceCallContext>();
   private readonly dirty = new WeakSet<VoiceCallContext>();
-  private trialClaimed = false;
   private readonly modes = new TransportModes(process.env.VOICE_TRANSPORT);
 
   constructor(
     private readonly prisma: PrismaService,
     @Optional() private readonly roleSimulator?: RoleSimulatorService,
+    @Optional() private readonly vectorStore?: VectorStoreService,
   ) {
     this.history = new VoiceHistory(prisma);
   }
@@ -180,12 +182,11 @@ export class VoiceService {
     return Boolean((process.env.OPENAI_API_KEY || '').trim());
   }
 
-  get liveModel(): string {
-    return process.env.OPENAI_LIVE_MODEL?.trim() || 'gpt-live-1.2';
-  }
+  // The Live session protocol and its audio model must change together.
+  readonly liveModel = 'gpt-live-1.2';
 
-  private get trialRequired() {
-    return process.env.AUTO_SEED_DEMO === 'true' || process.env.NODE_ENV === 'demo' ||
+  get trialRequired() {
+    return pilot() || process.env.AUTO_SEED_DEMO === 'true' || process.env.NODE_ENV === 'demo' ||
       Boolean(process.env.VOICE_ALLOWED_DESTINATION || process.env.VOICE_TRIAL_KEY);
   }
 
@@ -215,19 +216,43 @@ export class VoiceService {
       expected.length === given.length && timingSafeEqual(expected, given);
   }
 
+  private trialId(key: string) {
+    return 'voice-trial-' + createHash('sha256').update(key).digest('hex');
+  }
+
+  private async trialUsed(key: string) {
+    return Boolean(await this.prisma.auditLog.findUnique({
+      where: { id: this.trialId(key) }, select: { id: true },
+    }));
+  }
+
+  // Read-only check before claiming a waiting mission. Only createOutboundCall
+  // can consume the key, atomically with the provider request reservation.
+  async assertTrial(user: AuthUserContext, key: string, to: string): Promise<void> {
+    assertPilotActive();
+    if (!this.trialRequired || !this.trialAuthorized(user, key) ||
+        !e164.test(to) || to !== process.env.VOICE_ALLOWED_DESTINATION?.trim() ||
+        (pilot() && !pilotRecipient('CALL', to))) {
+      throw new ForbiddenException('La llamada real requiere autorización de ensayo y el destino habilitado.');
+    }
+    if (this.getTransportMode(user.tenantId) !== 'real') {
+      throw new ConflictException('El modo de voz actual no permite llamadas reales.');
+    }
+    if (!this.isConfigured) throw new ServiceUnavailableException('Configuración de voz incompleta.');
+    if (await this.trialUsed(key)) throw new ConflictException('El ensayo ya tiene un intento. Consulta el historial.');
+  }
+
   // One database claim per trial key, even across simultaneous requests or a restart.
   // Never release the claim after an ambiguous response from the provider.
   private async claimTrial(tx: Prisma.TransactionClient, user: AuthUserContext, key: string, attemptId: string) {
     try {
       await tx.auditLog.create({ data: {
-        id: 'voice-trial-' + createHash('sha256').update(key).digest('hex'),
+        id: this.trialId(key),
         tenantId: user.tenantId, actorUserId: user.userId,
         action: 'VOICE_TRIAL_CLAIMED', payloadJson: { attemptId },
       } });
-      this.trialClaimed = true;
     } catch (error) {
       if ((error as { code?: string }).code === 'P2002') {
-        this.trialClaimed = true;
         throw new ConflictException('El ensayo ya tiene un intento. Consulta el historial.');
       }
       throw new ServiceUnavailableException('No se pudo registrar el ensayo. No se marcó.');
@@ -238,8 +263,16 @@ export class VoiceService {
     return typeof id === 'string' && id ? this.history.find({ id }) : undefined;
   }
 
+  private checkPilotCall(call?: VoiceCallContext) {
+    if (pilot() && (!call?.trial || call.direction !== 'outbound' || !call.projectId ||
+        call.projectId !== process.env.SUPPLY_PROJECT_ID || !pilotRecipient('CALL', call.to))) {
+      throw new ForbiddenException('La llamada no corresponde al piloto autorizado.');
+    }
+  }
+
   async bindStream(contextId: string, callSid: string, streamSid: string) {
     const call = await this.getContext(contextId);
+    this.checkPilotCall(call);
     if (!call?.tenantId || call.transportMode !== 'real' || !call.callSid || call.callSid !== callSid ||
         !streamSid || typeof streamSid !== 'string' || call.streamSid || call.endedAt) {
       throw new NotFoundException('Llamada no disponible.');
@@ -363,6 +396,32 @@ export class VoiceService {
     ctx.status = status;
     if (terminalStatuses.has(status)) {
       ctx.endedAt = ctx.endedAt || new Date().toISOString();
+      if (!pilot() && this.vectorStore && ctx.tenantId) {
+        const transcriptLines = ctx.transcript
+          .map((t) => `${t.role === 'assistant' ? 'Agente IA' : 'Contacto'}: ${t.text}`)
+          .join('\n');
+        this.vectorStore.indexSafe({
+          tenantId: ctx.tenantId,
+          projectId: ctx.projectId ?? null,
+          sourceType: 'VOICE_CALL',
+          sourceId: ctx.callSid || ctx.id,
+          title: `Llamada IA (${ctx.direction}) ${ctx.to || ctx.from} · ${ctx.objective || 'Seguimiento'}`,
+          content: [
+            `Estado: ${ctx.status}. Propósito: ${ctx.objective || 'N/A'}.`,
+            ctx.summary ? `Resumen: ${ctx.summary}` : '',
+            transcriptLines ? `Transcripción:\n${transcriptLines}` : '',
+          ]
+            .filter(Boolean)
+            .join('\n'),
+          metadata: {
+            direction: ctx.direction,
+            status: ctx.status,
+            to: ctx.to,
+            from: ctx.from,
+            endedReason: ctx.endedReason,
+          },
+        });
+      }
     }
     this.saveStream(ctx);
   }
@@ -411,11 +470,16 @@ export class VoiceService {
     const transportMode = this.getTransportMode(user.tenantId);
     const real = transportMode === 'real';
     const missingFields = real ? this.missingFields : [];
+    if (real && pilot()) {
+      if (!pilotActive()) missingFields.push('SUPPLY_PILOT_EXPIRES_AT');
+      if (!pilotRecipient('CALL', process.env.VOICE_ALLOWED_DESTINATION || '')) missingFields.push('SUPPLY_SUPPLIER_PHONE');
+    }
     const configured = !missingFields.length;
     const restricted = real && this.trialRequired && !this.trialAuthorized(user, trialKey);
     const blockedReason = !configured ? 'Configuración de voz incompleta. Revisa los ajustes del servicio API.'
       : restricted ? 'Solo se permite el ensayo de voz autorizado. Para practicar, usa el simulador.'
-      : real && this.trialRequired && this.trialClaimed ? 'Ensayo ya utilizado. Consulta el intento registrado.' : null;
+      : real && this.trialRequired && trialKey && await this.trialUsed(trialKey)
+        ? 'Ensayo ya utilizado. Consulta el intento registrado.' : null;
     return {
       configured,
       requiresTrialKey: restricted && isAdmin && configured,
@@ -442,7 +506,9 @@ export class VoiceService {
     return `+${cleaned}`;
   }
 
-  async createOutboundCall(user: AuthUserContext, body: unknown, opts?: { forceSim?: boolean; trialKey?: string }) {
+  async createOutboundCall(user: AuthUserContext, body: unknown, opts?: {
+    forceSim?: boolean; trialKey?: string; supplyStepId?: string;
+  }) {
     const transportMode = this.modes.forRequest(user.tenantId, body, opts?.forceSim);
     const parsed = createCallSchema.safeParse(body);
     if (!parsed.success) {
@@ -454,6 +520,13 @@ export class VoiceService {
     const to = this.normalizePhone(parsed.data.to);
     if (!e164.test(to)) {
       throw new BadRequestException('Ingresa un número de teléfono válido con código de país.');
+    }
+    if (transportMode === 'real' && pilot()) {
+      await this.assertTrial(user, opts?.trialKey ?? '', to);
+      await assertPilotReservation(this.prisma, user, {
+        channel: 'CALL', destination: to, stepId: opts?.supplyStepId, projectId: parsed.data.projectId,
+        requestId: parsed.data.requestId, objective: parsed.data.objective,
+      });
     }
     let projectName: string | undefined;
 
@@ -515,6 +588,7 @@ export class VoiceService {
     // Reserve the request before dialing. A retry cannot initiate a second provider call.
     if (trial && this.isConfigured) {
       await this.prisma.$transaction(async tx => {
+        assertPilotActive();
         await this.claimTrial(tx, user, trialKey, contextId);
         await this.history.create(ctx, tx);
       });
@@ -585,6 +659,14 @@ export class VoiceService {
 
     const webhookUrl = `${this.publicBaseUrl}/api/v1/voice/incoming?contextId=${encodeURIComponent(contextId)}`;
 
+    // A slow database transaction can finish after the authorization expires.
+    // Keep the reservation, record the refusal and never submit the dial.
+    if (pilot() && !pilotActive()) {
+      ctx.endedReason = 'Expiró la autorización del piloto. No se marcó.';
+      this.markStatus(ctx, 'rejected');
+      await this.history.save(ctx);
+      throw new ForbiddenException(ctx.endedReason);
+    }
     try {
       const call = await this.getTwilioClient().calls.create({
         to,
@@ -660,12 +742,14 @@ export class VoiceService {
     }
     if (contextId) {
       const call = await this.getContext(contextId);
+      this.checkPilotCall(call);
       if (!call || call.transportMode !== 'real' || call.endedAt || (call.callSid && call.callSid !== callSid)) {
         throw new NotFoundException('Llamada no disponible.');
       }
       this.setCallMetadata(call, { callSid });
       await this.history.save(call);
     } else {
+      if (pilot()) throw new ForbiddenException('El piloto no admite llamadas entrantes.');
       const slug = process.env.VOICE_DEFAULT_TENANT_SLUG?.trim();
       const tenant = slug && await this.prisma.tenant.findFirst({
         where: { slug, status: 'ACTIVE' }, select: { id: true, name: true },

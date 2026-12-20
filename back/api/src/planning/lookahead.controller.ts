@@ -114,15 +114,13 @@ export class LookaheadController {
   createBathroomDemo(
     @CurrentUser() user: AuthUserContext,
     @Body('projectId') projectId: string,
-    @Body('buildingId') buildingId: string,
+    @Body('buildingId') buildingId?: string,
+    @Body('startDate') startDate?: string,
   ) {
     if (!projectId) {
       throw new BadRequestException('Selecciona una obra antes de cargar el plan.');
     }
-    if (!buildingId) {
-      throw new BadRequestException('Selecciona un edificio antes de cargar el plan.');
-    }
-    return this.lookaheadService.createBathroomDemoPlan(user, projectId, buildingId);
+    return this.lookaheadService.createBathroomDemoPlan(user, projectId, { buildingId, startDate });
   }
 
   @Post('upload')
@@ -135,15 +133,49 @@ export class LookaheadController {
     @CurrentUser() user: AuthUserContext,
     @UploadedFile() file: Express.Multer.File,
     @Body('projectId') projectId: string,
-    @Body('buildingId') buildingId: string,
+    @Body('buildingId') buildingId?: string,
+    @Body('startDate') startDate?: string,
   ) {
     if (!projectId) {
       throw new BadRequestException('Selecciona una obra antes de subir la planificación.');
     }
-    if (!buildingId) {
-      throw new BadRequestException('Selecciona un edificio antes de subir la planificación.');
-    }
-    return this.lookaheadService.uploadLookaheadPlan(user, projectId, buildingId, file);
+    return this.lookaheadService.uploadLookaheadPlan(user, projectId, file, { buildingId, startDate });
+  }
+
+  @Get('control')
+  control(@CurrentUser() user: AuthUserContext, @Query('projectId') projectId: string,
+    @Query('planId') planId: string, @Query('buildingId') buildingId?: string) {
+    return this.lookaheadService.getControlSummary(user, { projectId, planId, buildingId });
+  }
+
+  @Post('plans/:planId/tasks/:taskId/automations')
+  createAutomation(@CurrentUser() user: AuthUserContext, @Param('planId') planId: string,
+    @Param('taskId') taskId: string, @Body() input: unknown) {
+    return this.lookaheadService.createTaskAutomation(user, planId, taskId, input);
+  }
+
+  @Patch('plans/:planId/tasks/:taskId/automations/:id')
+  editAutomation(@CurrentUser() user: AuthUserContext, @Param('planId') planId: string,
+    @Param('taskId') taskId: string, @Param('id') id: string, @Body() input: unknown) {
+    return this.lookaheadService.updateTaskAutomation(user, planId, taskId, id, input);
+  }
+
+  @Patch('plans/:planId/tasks/:taskId/completion')
+  updateCompletion(@CurrentUser() user: AuthUserContext, @Param('planId') planId: string,
+    @Param('taskId') taskId: string, @Body() input: unknown) {
+    return this.lookaheadService.updateTaskCompletion(user, planId, taskId, input);
+  }
+
+  @Post('plans/:planId/activate')
+  activate(@CurrentUser() user: AuthUserContext, @Param('planId') planId: string,
+    @Body('transportMode') mode?: 'real' | 'sim') {
+    return this.lookaheadService.activatePlan(user, planId, mode);
+  }
+
+  @Post('plans/:planId/checkin')
+  checkin(@CurrentUser() user: AuthUserContext, @Param('planId') planId: string,
+    @Body('week') week: number, @Body('transportMode') mode?: 'real' | 'sim') {
+    return this.lookaheadService.triggerWeeklyCheckin(user, planId, week, mode);
   }
 
   @Patch('plans/:planId/tasks/:taskId/mode')

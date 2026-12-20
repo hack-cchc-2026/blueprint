@@ -17,7 +17,7 @@ export interface NavItemConfig {
 const groups: [string, NavTab[]][] = [
   ['Operación', ['projects', 'planning', 'decisions', 'erp']],
   ['Comunicación', ['whatsapp', 'calls', 'contacts', 'assistant']],
-  ['Gestión', ['automations', 'users']],
+  ['Gestión', ['automations', 'users', 'vector']],
 ];
 const shortcuts: Partial<Record<NavTab, string>> = {
   projects: 'Obras',

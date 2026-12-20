@@ -1,5 +1,7 @@
 import { useState, type FormEvent } from 'react';
-import { api, type AuthUser, type RealPlanningConstraint, type RealPlanningProject } from '../lib/api';
+import { api, type AuthUser, type RealPlanningConstraint, type RealPlanningProject, type SupplyCase } from '../lib/api';
+import { SupplyProposal } from '../components/SupplyTracking';
+import { commitmentFields } from '../lib/supply';
 import { supplyLabel } from '../lib/weekly';
 export { supplyLabel } from '../lib/weekly';
 
@@ -52,8 +54,13 @@ export function Estimate({ project, constraint: c, reload }: Props & { constrain
   </details>;
 }
 
-export function FollowUp({ user, project, task, reload }: Props & { user: AuthUser; task: RealPlanningProject['actionItems'][number] }) {
+export function FollowUp({ user, project, task, proposal, reload }: Props & {
+  user: AuthUser; task: RealPlanningProject['actionItems'][number]; proposal?: SupplyCase['proposal'];
+}) {
   const { busy, save, message } = useSave(reload);
+  // An incoming proposal can prefill untouched fields. Preserve human corrections across live updates.
+  const [date, setDate] = useState<string>();
+  const [evidence, setEvidence] = useState<string>();
   const c = project.constraints.find(item => item.id === task.constraintId);
   const has = (role: string) => user.projectRoles.some(r => r.projectId === project.id && r.role === role);
   const verify = task.status === 'DONE';
@@ -61,11 +68,13 @@ export function FollowUp({ user, project, task, reload }: Props & { user: AuthUs
   const canAct = has('SITE_ADMIN') || has(verify ? 'SITE_CHIEF' : owner);
   const waiting = c?.supplyState && !['RECEIVED', 'VERIFIED'].includes(c.supplyState);
   const action = verify ? 'verify' : waiting ? 'commit' : 'complete';
+  const fields = commitmentFields(action === 'commit' ? proposal : null);
   const label = { commit: 'Registrar compromiso', complete: 'Completar tarea', verify: 'Verificar tarea' }[action];
   return <div className="mt-2 space-y-2 break-words [overflow-wrap:anywhere]">
     {c && <p className="font-medium">{[c.wbsCode, supplyLabel(c.supplyState), c.erpPoNumber,
       waiting && 'Faltan ' + c.shortageQty + ' ' + c.unit].filter(Boolean).join(' · ')}</p>}
     {task.commitment && <p>Entrega comprometida el {task.promisedDate} · {task.commitment}</p>}
+    {proposal && action === 'commit' && !task.commitment && <SupplyProposal proposal={proposal}/>}
     {task.receipts?.map(r => <p key={r.folio} className="text-[#24584C]">
       {[r.folio, new Date(r.receivedAt).toLocaleDateString('es-CL'), r.poNumber, r.guide && 'Guía ' + r.guide,
         r.quantity + ' ' + c?.unit + ' aplicados'].filter(Boolean).join(' · ')}
@@ -79,10 +88,12 @@ export function FollowUp({ user, project, task, reload }: Props & { user: AuthUs
         api.followUp(project.id, task.id, { action, evidence: String(data.get('evidence')),
           ...(action === 'commit' && { promisedDate: String(data.get('date')) }) }))}>
         {action === 'commit' && <label className="block">Fecha comprometida
-          <input name="date" className={field} type="date" required />
+          <input name="date" className={field} type="date" required value={date ?? fields.date}
+            onChange={e => setDate(e.target.value)}/>
         </label>}
         <label className="block">{verify ? 'Evidencia de verificación' : waiting ? 'Respaldo del compromiso' : 'Evidencia de cumplimiento'}
-          <textarea name="evidence" className={field} required minLength={2} maxLength={1000} rows={2} />
+          <textarea name="evidence" className={field} required minLength={2} maxLength={1000} rows={2}
+            value={evidence ?? fields.evidence} onChange={e => setEvidence(e.target.value)}/>
         </label>
         {message}
         <button disabled={busy} className={submit}>{label}</button>

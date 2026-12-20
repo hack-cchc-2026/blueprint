@@ -15,8 +15,10 @@ compose up -d --wait web model worker erp
 compose exec -T api npm run db:seed
 compose exec -T -e HSE_PHASE=publish api node --input-type=module < qa/hse-restart.mjs
 compose exec -T -e HISTORY_PHASE=write api node --input-type=module < qa/history-restart.mjs
+compose exec -T -e SUPPLY_PHASE=start api node --input-type=module < qa/continuous-supply.mjs
 compose restart api
 compose up -d --wait api
+compose exec -T -e SUPPLY_PHASE=resume api node --input-type=module < qa/continuous-supply.mjs
 compose exec -T -e HISTORY_PHASE=read api node --input-type=module < qa/history-restart.mjs
 compose exec -T -e HSE_PHASE=verify api node --input-type=module < qa/hse-restart.mjs
 compose exec -T api node < qa/d03-scope.cjs
@@ -24,7 +26,7 @@ for suite in d03 projects warehouse decisions weekly erp automations dispatch-br
   compose exec -T api node --input-type=module < "qa/$suite.mjs"
 done
 QA_ERP_ORIGIN="http://$(compose port erp 3910)" node qa/regression-browser.mjs "http://$(compose port web 80)"
-for suite in lifecycle hse-gates hse-follow-up finance-parity dispatch communications-signals projects-seed; do
+for suite in lifecycle hse-gates hse-follow-up finance-parity dispatch communications-signals projects-seed lookahead-control; do
   compose exec -T api node --input-type=module < "qa/$suite.mjs"
 done
 # Fail without printing a credential. The marker was supplied by the decisions test.

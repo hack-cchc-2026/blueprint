@@ -24,6 +24,7 @@ import {
   BookUser,
   Building2,
   ChartGantt,
+  Database,
   TriangleAlert,
   MessageSquare,
   PhoneCall,
@@ -31,6 +32,7 @@ import {
   Search,
   LogOut,
   Workflow,
+  Wrench,
   X,
 } from 'lucide-react';
 import {
@@ -55,6 +57,10 @@ function lazyPanel<T extends ComponentType<any>>(loader: () => Promise<{ default
 
 const LoginPage = lazy(() => import('./components/LoginPage').then(m => ({ default: m.LoginPage })));
 const FloatingAssistant = lazy(() => import('./assistant/Assistant'));
+const [VectorMemoryPanel, loadVectorMemoryPanel] = lazyPanel(() =>
+  import('./components/VectorMemoryPanel').then(m => ({ default: m.VectorMemoryPanel })));
+const BackofficeOnboardingPage = lazy(() =>
+  import('./components/BackofficeOnboardingPage').then(m => ({ default: m.BackofficeOnboardingPage })));
 const DevTestPage = lazy(() => import('./components/DevTestPage').then(m => ({ default: m.DevTestPage })));
 const [ErpPanel, loadErpPanel] = lazyPanel(() =>
   import('./components/ErpPanel').then(m => ({ default: m.ErpPanel })));
@@ -87,7 +93,8 @@ export type NavTab =
   | 'whatsapp'
   | 'calls'
   | 'users'
-  | 'assistant';
+  | 'assistant'
+  | 'vector';
 
 const NAV_ITEMS: NavItemConfig[] = [
   { id: 'projects', to: '/', label: 'Obras y Edificios', icon: Building2, preload: loadProjectsPanel },
@@ -99,6 +106,7 @@ const NAV_ITEMS: NavItemConfig[] = [
   { id: 'whatsapp', to: '/whatsapp', label: 'WhatsApp', icon: MessageSquare, preload: loadWhatsappWebPanel },
   { id: 'calls', to: '/llamadas', label: 'Llamadas', icon: PhoneCall, preload: loadCallsInboxPanel },
   { id: 'users', to: '/equipo', label: 'Equipo y permisos', icon: Users, preload: loadUsersPanel },
+  { id: 'vector', to: '/memoria-vectorial', label: 'Memoria Vectorial', icon: Database, preload: loadVectorMemoryPanel },
   { id: 'assistant', to: '/consultas', label: 'Consultas rápidas', icon: Search, preload: loadAssistantPanel },
 ];
 
@@ -281,9 +289,9 @@ export function App() {
       await loadWorkspaceData(true, true);
     }
     // Detail panels own their query state. Only reload the affected panel.
-    if ((['planning','decisions'].includes(activeTab) && /^(planning|weekly|lookahead)_/.test(action)) ||
+    if ((['planning','decisions'].includes(activeTab) && /^(planning|weekly|lookahead)_|^review_supply$/.test(action)) ||
         (activeTab === 'contacts' && action.includes('contact')) ||
-        (activeTab === 'automations' && /automation|mission/.test(action)) ||
+        (activeTab === 'automations' && /automation|mission|review_supply/.test(action)) ||
         (isFullBleed && /call|whatsapp|channel/.test(action))) {
       refreshView(value => value + 1);
     }
@@ -291,6 +299,17 @@ export function App() {
 
   if (checkingAuth) {
     return AUTH_LOADING_FALLBACK;
+  }
+
+  if (path.startsWith('/backoffice/onboarding')) {
+    return (
+      <Suspense fallback={AUTH_LOADING_FALLBACK}>
+        <BackofficeOnboardingPage
+          currentUser={user}
+          onRefreshWorkspace={user ? () => loadWorkspaceData(false) : undefined}
+        />
+      </Suspense>
+    );
   }
 
   if (!user) {
@@ -319,7 +338,7 @@ export function App() {
   const isFullBleed = activeTab === 'whatsapp' || activeTab === 'calls';
   // Inboxes and other independently fetched panels can still open during a
   // workspace outage. Only hold views that would mistake missing data for an empty list.
-  const needsWorkspace = ['projects', 'users', 'erp', 'planning', 'decisions'].includes(activeTab);
+  const needsWorkspace = ['projects', 'users', 'erp', 'planning', 'decisions', 'vector'].includes(activeTab);
   const view = matchPath(DECISION_ROUTE, path) ? 'decision'
     : matchPath(PROJECT_ROUTE, path) ? 'project-plan' : activeTab;
   const loading = (
@@ -347,6 +366,16 @@ export function App() {
                 : TENANT_ROLE_TEXT[user.tenantRole] || user.tenantRole}</span>
           </div>
           <span className="dx-initials" title={user.fullName}>{initials}</span>
+          {user.tenantRole === 'TENANT_ADMIN' && (
+            <NavLink
+              to="/backoffice/onboarding"
+              aria-label="Backoffice Onboarding SaaS"
+              title="Backoffice Onboarding SaaS"
+              className="dx-icon"
+            >
+              <Wrench size={16} />
+            </NavLink>
+          )}
           <button type="button" aria-label="Cerrar sesión" title="Cerrar sesión"
             className="dx-icon" onClick={() => void handleLogout()}>
             <LogOut size={17} />
@@ -501,6 +530,18 @@ export function App() {
                     users={users}
                     projects={projects}
                     onRefresh={loadWorkspaceData}
+                  />
+                }
+              />
+              <Route
+                path="/memoria-vectorial"
+                element={
+                  <VectorMemoryPanel
+                    projects={projects}
+                    canSync={
+                      user.tenantRole === 'TENANT_ADMIN' ||
+                      user.tenantRole === 'OPERATIONS_MANAGER'
+                    }
                   />
                 }
               />

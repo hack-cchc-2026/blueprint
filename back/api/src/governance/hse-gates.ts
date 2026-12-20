@@ -83,9 +83,9 @@ export async function projectHseBlocks(tx: Transaction, scope: { tenantId: strin
   const constraints = ids.length ? await tx.planningConstraint.findMany({
     where: { ...scope, id: { in: ids } }, select: { id: true, wbsCode: true },
   }) : [];
-  const plan = alerts.some(a => a.lookaheadConstraintId)
-    ? await tx.lookaheadState.findFirst({ where: scope, select: { payload: true } }) : null;
-  return hseBlocks(constraints, alerts, plan?.payload);
+  const plans = alerts.some(a => a.lookaheadConstraintId)
+    ? await tx.lookaheadState.findMany({ where: scope, select: { payload: true } }) : [];
+  return hseBlocks(constraints, alerts, plans.map(p => p.payload));
 }
 
 export async function assertHseClear(tx: Transaction, user: AuthUserContext, projectId: string,

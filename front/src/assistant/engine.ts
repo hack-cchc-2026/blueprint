@@ -199,6 +199,7 @@ export async function prepareCommand(c: Command): Promise<Outcome> {
       'list_automations',
       'list_runs',
       'list_missions',
+      'list_supply',
     ].includes(entry.name)
   ) {
     const named = namedProjects(projects, message);

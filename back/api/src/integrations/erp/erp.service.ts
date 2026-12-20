@@ -11,7 +11,7 @@ import { evaluateErpPlan, previewSupply } from './preview';
 export class ErpService {
   constructor(private readonly prisma: PrismaService) {}
 
-  async projectSnapshot(user: AuthUserContext, project: { id: string; code: string; status: string }) {
+  async projectSnapshot(user: AuthUserContext, project: { id: string; code: string; status: string; erpConfigJson?: unknown }) {
     const result = projectErpBinding(user, project);
     if (result.kind === 'local') return null;
     if (result.kind === 'invalid') throw new ServiceUnavailableException('Revisa la configuración del ERP de la obra.');
@@ -21,7 +21,7 @@ export class ErpService {
     return { source: binding.name, items: batch.items, orders: batch.orders };
   }
 
-  async weeklySupply(user: AuthUserContext, project: { id: string; code: string; status: string }, rows: WeeklyPlanRow[]) {
+  async weeklySupply(user: AuthUserContext, project: { id: string; code: string; status: string; erpConfigJson?: unknown }, rows: WeeklyPlanRow[]) {
     const result = projectErpBinding(user, project);
     if (result.kind === 'local') return null;
     if (result.kind === 'invalid') throw new ServiceUnavailableException('Revisa la configuración del ERP de la obra.');
@@ -39,7 +39,7 @@ export class ErpService {
   async preview(user: AuthUserContext, projectId: string, input: unknown, file?: Express.Multer.File) {
     const project = await this.prisma.project.findFirst({
       where: { id: projectId, tenantId: user.tenantId, status: 'ACTIVE' },
-      select: { id: true, code: true, status: true },
+      select: { id: true, code: true, status: true, erpConfigJson: true },
     });
     const binding = project && erpBinding(user, project);
     if (!binding) throw new NotFoundException('No hay un ERP configurado para esta obra.');

@@ -24,6 +24,7 @@ export interface DispatchNotificationInput {
   whatsappMessage: string;
   voiceObjective: string;
   excludePhone?: string;
+  coordinated?: boolean;
   // A committed decision keeps the transport selected by the operator, including after restart.
   decision?: { id: string; actorId: string; callMode: TransportMode; whatsappMode: TransportMode };
 }
@@ -180,8 +181,13 @@ export class NotificationDispatcherService {
   }
 
   async dispatch(input: DispatchNotificationInput): Promise<DispatchedDelivery[]> {
+    if (process.env.SUPPLY_PILOT === 'true') return [];
     const { callMode, whatsappMode } = input.decision ?? this.modes(input.tenantId);
-    const { selectedRules, suppressed } = await this.recipients(input);
+    const recipients = await this.recipients(input);
+    const { suppressed } = recipients;
+    const selectedRules = recipients.selectedRules.filter(({rule}) => !input.coordinated ||
+      !rule.user.projectRoles.some(p=>p.projectId===input.projectId &&
+        ['FIELD_WORKER','WAREHOUSE_KEEPER'].includes(p.role)));
     if (!selectedRules.length && !suppressed.length) return [];
 
     const approver = input.decision && input.projectId

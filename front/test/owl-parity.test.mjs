@@ -24,9 +24,28 @@ test('the assistant uses every signed-in screen API, including multiline calls',
     }
     visit(tree);
   }
-  // LoginPage runs before the assistant mounts. Logout is delegated to App
-  // and exercised through the assistant's confirmation in the browser suite.
-  for (const name of ['health', 'login', 'registerTenant', 'logout']) screen.delete('api.' + name);
+  // LoginPage and BackofficeOnboardingPage run outside the signed-in assistant shell.
+  // Vector memory is queried automatically by Destrabito on the backend via /ai/ask.
+  for (const name of [
+    'health', 'login', 'registerTenant', 'logout',
+    'backofficeListTenants', 'backofficeTestErp', 'backofficeOnboardCompany',
+    'backofficeConfigureProjectErp', 'backofficeUploadProjectGantt', 'backofficeSyncVector',
+    'vectorStats', 'vectorDocuments', 'vectorSearch', 'vectorSync',
+  ]) screen.delete('api.' + name);
+  // Project deletion and shared template changes stay in their administrative
+  // forms. Require their controls to remain available and out of chat execution.
+  for (const method of [
+    'deleteProject', 'addLookaheadTemplateItem', 'createLookaheadTemplate', 'deleteLookaheadTemplate',
+    'deleteLookaheadTemplateItem', 'updateLookaheadTemplate', 'updateLookaheadTemplateItem',
+  ]) {
+    assert.ok(screen.has('api.' + method), method);
+    assert.ok(!assistant.has('api.' + method), method);
+    screen.delete('api.' + method);
+  }
+  // One-time supplier calls require an administrator in the tracking panel.
+  assert.ok(screen.has('api.supplyTrialCall'));
+  assert.ok(!assistant.has('api.supplyTrialCall'));
+  screen.delete('api.supplyTrialCall');
   assert.ok(screen.has('api.aiStatus') && screen.has('api.planningSimulate'));
   assert.deepEqual([...screen].filter((name) => !assistant.has(name)).sort(), []);
 });

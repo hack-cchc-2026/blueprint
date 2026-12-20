@@ -3,6 +3,8 @@ import { ViewSkeleton } from '../industrial/ViewSkeleton';
 import { canReportHse, openHseReport } from '../lib/hse';
 import { PublishedPlan } from './PublishedPlan';
 import { Estimate, FollowUp, supplyLabel } from './FollowUp';
+import { SupplyTracking, useSupplyCases } from '../components/SupplyTracking';
+import { proposalFor } from '../lib/supply';
 import { Jump, jumpTo } from './PlanNavigation';
 import { memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { useLocation, useMatch, useParams } from 'react-router';
@@ -553,7 +555,7 @@ export function RealPlanningView({ user, projects, navigate }: Props) {
     void loadPortfolio();
     const onSse = (ev: Event) => {
       const detail = (ev as CustomEvent<{ type?: string }>).detail;
-      if (detail?.type === 'constraint_created' || detail?.type === 'hse_alert') {
+      if (detail?.type === 'constraint_created' || detail?.type === 'hse_alert' || detail?.type === 'mission_updated') {
         void loadPortfolio();
       }
     };
@@ -569,6 +571,7 @@ export function RealPlanningView({ user, projects, navigate }: Props) {
     () => new Map(portfolio.map((p) => [p.id, p])),
     [portfolio],
   );
+  const supply = useSupplyCases(!constraintId && projectId && projectById.has(projectId) ? projectId : undefined, true);
 
   // Weekly alerts expand above the linked blocker after the portfolio loads.
   // Wait for that first layout, including on a direct visit from the assistant.
@@ -927,6 +930,7 @@ export function RealPlanningView({ user, projects, navigate }: Props) {
 
         {/* Action Items & Chained AuditLog */}
         <div id="seguimiento" tabIndex={-1} className="grid grid-cols-1 lg:grid-cols-2 gap-4">
+          {(supply.cases.length > 0 || supply.error) && <SupplyTracking key={projectId} data={supply} user={user}/>}
           <section className="bg-white border border-[#E2E0D8] rounded-[8px] p-4 space-y-2.5">
             <h3 className="text-[14px] font-semibold text-[#17191C] inline-flex items-center gap-1.5">
               <ClipboardList className="w-4 h-4 text-[#1C3D8C]" />
@@ -950,7 +954,8 @@ export function RealPlanningView({ user, projects, navigate }: Props) {
                           ? 'Completada'
                           : item.status === 'VERIFIED' ? 'Verificada' : item.status}
                     </div>
-                    <FollowUp key={item.status + item.commitment} user={user} task={item} project={proj} reload={loadPortfolio} />
+                    <FollowUp key={item.status + item.commitment} user={user} task={item} project={proj}
+                      proposal={proposalFor(supply.cases, projectId, item.constraintId)} reload={loadPortfolio} />
                   </div>
                 ))}
               </div>
@@ -1003,7 +1008,7 @@ export function RealPlanningView({ user, projects, navigate }: Props) {
     <div id="portafolio-obras" tabIndex={-1} className="space-y-6">
       <div className="flex flex-wrap items-center justify-between gap-2">
         <h2>Gantt y presupuesto por obra</h2>
-        <Jump id="plan-tres-semanas"><ArrowUp size={16} /> Volver al plan de 3 semanas</Jump>
+        <Jump id="plan-tres-semanas"><ArrowUp size={16} /> Volver al plan Lookahead</Jump>
       </div>
       <section className="bg-white border border-[#E2E0D8] rounded-[8px] overflow-hidden">
         <div className="hidden sm:grid px-4 py-3 bg-[#F6F5F1] border-b border-[#E2E0D8] grid-cols-12 text-[12px] font-medium text-[#4B525E]">

@@ -1,0 +1,105 @@
+# Local pilot only. The active installation keeps its own database, Redis and API.
+name: dextraba-supply-private
+services:
+  db:
+    image: pgvector/pgvector:pg16
+    env_file: ../.dev-data/piloto-obra/db.env
+    volumes: [private_db:/var/lib/postgresql/data]
+    healthcheck:
+      test: ['CMD', 'pg_isready', '-U', 'pilot', '-d', 'supply_pilot']
+      interval: 2s
+      timeout: 3s
+      retries: 25
+    networks: [private]
+  redis:
+    image: redis:7-alpine
+    command: redis-server --save "" --appendonly no
+    tmpfs: [/data]
+    networks: [private]
+  api:
+    build: { context: ../back, dockerfile: api/Dockerfile }
+    env_file:
+      - ../.dev-data/piloto-obra/private.env
+      - ../.dev-data/piloto-obra/contacts.env
+      - ../.dev-data/piloto-obra/scope.env
+      - ../.dev-data/piloto-obra/channels.env
+    environment:
+      NODE_ENV: production
+      AUTO_SEED_DEMO: 'false'
+      SUPPLY_PILOT: 'true'
+      REDIS_URL: redis://redis:6379
+      REDIS_HOST: redis
+      WA_ECHO_AI_TEST: 'false'
+      EMAIL_TRANSPORT: sim
+      API_PORT: 3000
+      CORS_ORIGIN: http://127.0.0.1:55341
+    healthcheck:
+      test: ['CMD', 'curl', '-sf', 'http://localhost:3000/api/v1/health']
+      interval: 2s
+      timeout: 3s
+      retries: 40
+    depends_on:
+      db: { condition: service_healthy }
+      redis: { condition: service_started }
+    networks: [private, egress]
+  web:
+    build:
+      context: ../front
+      dockerfile: Dockerfile
+      additional_contexts:
+        shared: ../back/packages/shared/src
+    ports: ['127.0.0.1:55341:80']
+    depends_on:
+      api: { condition: service_healthy }
+    networks: [private, local]
+  setup:
+    profiles: [prepare]
+    build: { context: ../back, dockerfile: api/Dockerfile }
+    env_file:
+      - ../.dev-data/piloto-obra/private.env
+      - ../.dev-data/piloto-obra/contacts.env
+      - ../.dev-data/piloto-obra/setup.env
+    environment:
+      NODE_ENV: production
+      AUTO_SEED_DEMO: 'false'
+      WA_TRANSPORT: sim
+      EMAIL_TRANSPORT: sim
+      VOICE_TRANSPORT: sim
+    entrypoint: [node, '-']
+    networks: [private]
+  worker:
+    profiles: [whatsapp]
+    build: { context: ../back, dockerfile: worker-wa/Dockerfile }
+    init: true
+    env_file:
+      - ../.dev-data/piloto-obra/contacts.env
+      - ../.dev-data/piloto-obra/scope.env
+    environment:
+      WA_AUTH_PATH: /app/.wwebjs_auth
+      WA_HEADLESS: 'true'
+      REDIS_URL: redis://redis:6379
+      SUPPLY_PILOT: 'true'
+    volumes: [wa_session:/app/.wwebjs_auth]
+    networks: [private, egress]
+  gateway:
+    profiles: [voice]
+    image: nginx:1.27-alpine
+    volumes: ['./private-voice.conf:/etc/nginx/conf.d/default.conf:ro']
+    networks: [private, bridge]
+  tunnel:
+    profiles: [voice]
+    image: cloudflare/cloudflared:latest
+    command: tunnel --no-autoupdate --protocol http2 --url http://gateway:8080
+    depends_on: [gateway]
+    networks: [bridge, outbound]
+networks:
+  private: { internal: true }
+  bridge: { internal: true }
+  outbound: {}
+  egress: {}
+  local: {}
+volumes:
+  private_db: {}
+  wa_session:
+    external: true
+    name: ${PILOT_WA_VOLUME:-dextraba-private-unlinked}

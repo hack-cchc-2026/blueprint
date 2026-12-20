@@ -18,7 +18,7 @@ Pide una acción por mensaje. Sustituye los códigos de ejemplo por los de tu co
 | --- | --- |
 | Navegación | Abre planificación |
 | Bodega y compras | Muestra las órdenes de compra de CORD-01 |
-| Planificación | Muestra el plan de tres semanas |
+| Planificación | Muestra el plan Lookahead de la semana 21 |
 | Decisiones | Simula traba L-03 por $160.000 para recuperar 2 días |
 | Seguridad | Lista las alertas de seguridad |
 | Equipo | Lista usuarios |
@@ -31,7 +31,7 @@ El asistente usa tu sesión y las mismas API de la aplicación. Si hay varias co
 
 Las consultas se muestran directamente. Para aplicar cambios, enviar mensajes o iniciar llamadas, revisa el resumen y pulsa **Confirmar**. La confirmación vence a los cinco minutos y se usa una sola vez. Escribir «sí» no ejecuta la acción. En comunicaciones, comprueba el destinatario y si el canal es real o simulado.
 
-Selecciona tú los archivos de planificación de hasta 5 MB. El plan de tres semanas admite CSV o XLSX y la carga semanal también admite XLS. El emparejamiento de WhatsApp por QR requiere el teléfono. Usa el campo privado de confirmación para contraseñas y llaves de voz. Evita incluirlas en mensajes o dictarlas.
+Selecciona tú los archivos de planificación de hasta 5 MB. El plan Lookahead admite CSV o XLSX y la carga semanal también admite XLS. El emparejamiento de WhatsApp por QR requiere el teléfono. Usa el campo privado de confirmación para contraseñas y llaves de voz. Evita incluirlas en mensajes o dictarlas.
 
 Para revisar una semana sin guardarla, adjunta el archivo y pide «Revisa el plan semanal sin publicar». Si deseas publicarla con avisos, debes solicitarlos expresamente y revisar los destinatarios. Las tareas admiten compromisos con fecha, cumplimiento y verificación. Incluye el respaldo en tu mensaje y comprueba la obra y la partida antes de confirmar. [Ver el flujo de obra](seguimiento-de-obra.md).
 

@@ -160,6 +160,8 @@ export function LookaheadPlanningPanel({ projects, user }: LookaheadPlanningPane
   const requestedTask = params.get('task');
   const [projectId, setProjectId] = useState(requestedProject || projects[0]?.id || '');
   const [buildingId, setBuildingId] = useState('');
+  const [history, setHistory] = useState<LookaheadPlanRecord[]>([]);
+  const [revisionId, setRevisionId] = useState('');
   const [week, setWeek] = useState('');
   const [status, setStatus] = useState('');
   const [owner, setOwner] = useState('');
@@ -194,6 +196,8 @@ export function LookaheadPlanningPanel({ projects, user }: LookaheadPlanningPane
     setPlan(null);
     setProjectId(id);
     setBuildingId('');
+    setRevisionId('');
+    setHistory([]);
     setDrafts({});
     clearFilters();
     setBanner(null);
@@ -223,12 +227,12 @@ export function LookaheadPlanningPanel({ projects, user }: LookaheadPlanningPane
   useEffect(() => {
     const nextBuildings = projects.find((p) => p.id === projectId)?.buildings ?? [];
     if (!nextBuildings.some((b) => b.id === buildingId)) {
-      setBuildingId(nextBuildings[0]?.id ?? '');
+      setBuildingId('');
     }
   }, [projectId, projects, buildingId]);
 
-  const loadData = useCallback(async (targetProjectId: string, targetBuildingId: string) => {
-    if (!targetProjectId || !targetBuildingId) {
+  const loadData = useCallback(async (targetProjectId: string) => {
+    if (!targetProjectId) {
       setPlan(null);
       setLoading(false);
       return;
@@ -238,12 +242,13 @@ export function LookaheadPlanningPanel({ projects, user }: LookaheadPlanningPane
     setError(null);
     try {
       const [plans, tpls] = await Promise.all([
-        api.listLookaheadPlans(targetProjectId, targetBuildingId),
+        api.listLookaheadPlans(targetProjectId, buildingId || undefined),
         api.listLookaheadTemplates(),
       ]);
       if (ticket !== generation.current) return;
       setTemplates(tpls);
-      const current = plans[0] || null;
+      setHistory(plans);
+      const current = plans.find(p => p.id === revisionId) ?? plans[0] ?? null;
       setPlan(current);
       if (current?.tasks.length) {
         setSelectedTaskId((prev) =>
@@ -257,11 +262,11 @@ export function LookaheadPlanningPanel({ projects, user }: LookaheadPlanningPane
     } finally {
       if (ticket === generation.current) setLoading(false);
     }
-  }, []);
+  }, [buildingId, revisionId]);
 
   useEffect(() => {
-    void loadData(projectId, buildingId);
-    const refresh = () => { void loadData(projectId, buildingId); };
+    void loadData(projectId);
+    const refresh = () => { void loadData(projectId); };
     const onSse = (event: Event) => {
       const detail = (event as CustomEvent).detail;
       if (detail?.type === 'hse_alert' && detail.projectId === projectId) refresh();
@@ -275,6 +280,7 @@ export function LookaheadPlanningPanel({ projects, user }: LookaheadPlanningPane
     };
   }, [projectId, buildingId, loadData]);
 
+  const weeks = Array.from({ length: plan?.horizonWeeks ?? 0 }, (_, i) => (plan?.startWeekNumber ?? 1) + i);
   const visibleTasks = (plan?.tasks ?? []).filter(t =>
     (!week || t.weekNumber === Number(week)) && (!status || state(t) === status) && (!owner || responsible(t) === owner)
     && matchesQuery(query, [t.wbsCode, t.name, t.zone, responsible(t)]))
@@ -354,14 +360,16 @@ export function LookaheadPlanningPanel({ projects, user }: LookaheadPlanningPane
   );
 
   async function handleLoadBathroomDemo() {
-    if (!projectId || !buildingId) return;
+    if (!projectId) return;
     setBusyKey('demo');
     setError(null);
     setBanner(null);
     try {
-      const created = await api.createBathroomDemoPlan(projectId, buildingId);
+      const created = await api.createBathroomDemoPlan(projectId, buildingId || undefined);
       clearFilters();
       setDrafts({});
+      setHistory(previous => buildingId ? [created, ...previous] : [created]);
+      setRevisionId('');
       setPlan(created);
       setSelectedTaskId(created.tasks[0]?.id || '');
       const tpls = await api.listLookaheadTemplates();
@@ -377,14 +385,16 @@ export function LookaheadPlanningPanel({ projects, user }: LookaheadPlanningPane
   }
 
   async function handleFileUpload(file: File | null) {
-    if (!file || !projectId || !buildingId) return;
+    if (!file || !projectId) return;
     setBusyKey('upload');
     setError(null);
     setBanner(null);
     try {
-      const created = await api.uploadLookaheadPlan(projectId, buildingId, file);
+      const created = await api.uploadLookaheadPlan(projectId, file, buildingId || undefined);
       clearFilters();
       setDrafts({});
+      setHistory(previous => buildingId ? [created, ...previous] : [created]);
+      setRevisionId('');
       setPlan(created);
       setSelectedTaskId(created.tasks[0]?.id || '');
       const tpls = await api.listLookaheadTemplates();
@@ -534,7 +544,7 @@ export function LookaheadPlanningPanel({ projects, user }: LookaheadPlanningPane
           <div>
             <div className="flex flex-wrap items-center gap-2 text-[12px] font-semibold uppercase tracking-wider text-[#1C3D8C]">
               <ClipboardCheck className="w-4 h-4" />
-              <span>Last Planner System · Horizonte 3 Semanas</span>
+              <span>Last Planner System · {plan ? `${plan.horizonWeeks} ${plan.horizonWeeks === 1 ? 'semana' : 'semanas'}` : 'Lookahead'}</span>
             </div>
             <h2 className="text-[20px] font-semibold text-[#132347] mt-1">
               Planificación a corto plazo y chequeo de restricciones
@@ -600,21 +610,34 @@ export function LookaheadPlanningPanel({ projects, user }: LookaheadPlanningPane
               aria-label="Seleccionar edificio"
               value={buildingId}
               disabled={!!busyKey || buildings.length === 0}
-              onChange={(e) => setBuildingId(e.target.value)}
+              onChange={e => {
+                setPlan(null); setHistory([]); setRevisionId(''); clearFilters();
+                setDrafts({}); setBanner(null); setBuildingId(e.target.value);
+              }}
               className="min-h-11 px-3 rounded-[6px] border border-[#D4D2C9] bg-white text-[13px] font-medium text-[#17191C] min-w-[220px] max-w-full"
             >
-              {buildings.length === 0 ? (
-                <option value="">Sin edificios registrados</option>
-              ) : (
-                buildings.map((b) => (
+              <option value="">Último plan de la obra</option>
+              {buildings.map((b) => (
                   <option key={b.id} value={b.id}>
                     {b.code} · {b.name}
                   </option>
-                ))
-              )}
+              ))}
             </select>
           </label>
 
+          {buildingId && history.length > 1 && (
+            <label className="flex flex-col gap-1 min-w-0 max-w-full">
+              <span className="text-[11px] font-semibold uppercase text-[#6B7280]">Historial del edificio</span>
+              <select className="min-h-11 rounded-md border border-[#D4D2C9] px-3 text-[13px] max-w-full"
+                value={plan?.id ?? ''} disabled={busy} onChange={event => {
+                  clearFilters(); setDrafts({}); setBanner(null); setRevisionId(event.target.value);
+                }}>
+                {history.map((p, i) => <option key={p.id} value={p.id}>
+                  Rev. {history.length - i} · {new Date(p.uploadedAt).toLocaleDateString('es-CL')} · {p.sourceFilename}
+                </option>)}
+              </select>
+            </label>
+          )}
           <input
             ref={fileInputRef}
             type="file"
@@ -625,7 +648,7 @@ export function LookaheadPlanningPanel({ projects, user }: LookaheadPlanningPane
           />
           <button
             type="button"
-            disabled={busyKey !== null || !projectId || !buildingId || !!plan?.hseBlocks?.length}
+            disabled={busy || !projectId || !!plan?.hseBlocks?.length}
             onClick={() => fileInputRef.current?.click()}
             className="min-h-11 px-3.5 rounded-[6px] border border-[#132347] bg-[#132347] hover:bg-[#1C3263] text-white text-[13px] font-medium inline-flex items-center gap-2 disabled:opacity-50 transition-colors"
           >
@@ -639,7 +662,7 @@ export function LookaheadPlanningPanel({ projects, user }: LookaheadPlanningPane
 
           <button
             type="button"
-            disabled={busyKey !== null || !projectId || !buildingId || !!plan?.hseBlocks?.length}
+            disabled={busy || !projectId || !!plan?.hseBlocks?.length}
             onClick={() => void handleLoadBathroomDemo()}
             className="min-h-11 px-3.5 rounded-[6px] border border-[#1C3D8C] bg-[#EEF2FF] hover:bg-[#E0E7FF] text-[#132347] text-[13px] font-semibold inline-flex items-center gap-2 disabled:opacity-50 transition-colors"
           >
@@ -716,12 +739,12 @@ export function LookaheadPlanningPanel({ projects, user }: LookaheadPlanningPane
           </div>
           <div className="max-w-[520px] mx-auto">
             <h3 className="text-[17px] font-semibold text-[#132347]">
-              Aún no hay una planificación a 3 semanas cargada para este edificio
+              Aún no se ha cargado una planificación para esta selección
             </h3>
             <p className="text-[13.5px] text-[#4B525E] mt-1">
-              Sube tu Excel/CSV con las tareas de las próximas 3 semanas o carga el caso de ejemplo
+              Sube tu Excel/CSV con las tareas de las próximas semanas o carga el caso de ejemplo
               de <strong>Terminación de Baño</strong> (Semana 1 Cerámica · Semana 2 WC y Vanitorio ·
-              Semana 3 Grifería, Sifón y Espejo) para el edificio seleccionado.
+              Semana 3 Grifería, Sifón y Espejo) para la selección actual.
             </p>
           </div>
         </div>
@@ -731,8 +754,8 @@ export function LookaheadPlanningPanel({ projects, user }: LookaheadPlanningPane
             No puedes reemplazar el plan mientras haya urgencias de seguridad vinculadas · {plan.hseBlocks.join(', ')}
           </p>}
           <div className="flex flex-wrap items-center justify-between gap-2 text-[13px]">
-            <span>{plan.projectName} · {plan.buildingName || plan.buildingCode || 'Edificio'} · v{plan.version} · {plan.updatedBy || plan.uploadedBy} · {new Date(plan.updatedAt || plan.uploadedAt).toLocaleString('es-CL', {timeZone:'America/Santiago'})}</span>
-            <button type="button" className="dx-plan-jump" disabled={busyKey !== null || !projectId || !buildingId} onClick={() => void loadData(projectId, buildingId)}>
+            <span>{plan.projectName}{plan.buildingName && ' · ' + plan.buildingName} · {plan.version ? 'v' + plan.version : 'Historial'} · {plan.updatedBy || plan.uploadedBy} · {new Date(plan.updatedAt || plan.uploadedAt).toLocaleString('es-CL', {timeZone:'America/Santiago'})}</span>
+            <button type="button" className="dx-plan-jump" disabled={busy} onClick={() => void loadData(projectId)}>
               {loading ? <LoadingDots /> : <RefreshCw size={16} />}
               {loading ? 'Actualizando Lookahead…' : 'Actualizar Lookahead'}
             </button>
@@ -803,7 +826,7 @@ export function LookaheadPlanningPanel({ projects, user }: LookaheadPlanningPane
               <FilterField label="Buscar partida, zona o código" value={query} onChange={setQuery} />
               <select aria-label="Semana" className="max-w-full min-h-11 rounded border bg-white px-2" value={week} onChange={e => setWeek(e.target.value)}>
                 <option value="">Todas las semanas</option>
-                {[1,2,3].map(n => <option key={n} value={n}>Semana {n}</option>)}
+                {weeks.map(n => <option key={n} value={n}>Semana {n}</option>)}
               </select>
               <select aria-label="Estado de partida" className="max-w-full min-h-11 rounded border bg-white px-2" value={status} onChange={e => setStatus(e.target.value)}>
                 <option value="">Todos los estados</option>
@@ -821,7 +844,7 @@ export function LookaheadPlanningPanel({ projects, user }: LookaheadPlanningPane
           <div className="grid grid-cols-1 lg:grid-cols-12 gap-5 items-start">
             {/* Left column: 3-Week Lookahead Tasks */}
             <div className="lg:col-span-4 min-w-0 space-y-4">
-              {([1, 2, 3] as const).map((weekNum) => {
+              {weeks.map((weekNum) => {
                 const weekTasks = visibleTasks.filter((t) => t.weekNumber === weekNum);
                 if (weekTasks.length === 0) return null;
                 return (
@@ -834,11 +857,7 @@ export function LookaheadPlanningPanel({ projects, user }: LookaheadPlanningPane
                         Semana {weekNum}
                       </span>
                       <span className="text-[11.5px] text-[#6B7280]">
-                        {weekNum === 1
-                          ? 'Inicio próximo lunes'
-                          : weekNum === 2
-                            ? 'Preparación intermedia'
-                            : 'Anticipación compras'}
+                        {weekTasks.length} {weekTasks.length === 1 ? 'partida' : 'partidas'}
                       </span>
                     </div>
 

@@ -13,7 +13,7 @@ try {
   for (const suite of [
     'browser', 'workspace-browser', 'd03-browser', 'd04', 'weekly-browser', 'erp-browser', 'automation-editor',
     'communications-browser', 'dispatch-browser', 'warehouse-browser', 'hse-browser', 'field-mobile',
-    'navigation-browser', 'assistant-browser',
+    'navigation-browser', 'assistant-browser', 'continuous-supply-browser', 'lookahead-browser',
   ]) {
     console.log('Running ' + suite);
     const context = await browser.newContext(suite === 'field-mobile' ? { isMobile: true, hasTouch: true } : {});

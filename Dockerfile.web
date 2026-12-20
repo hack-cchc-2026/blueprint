@@ -1,0 +1,26 @@
+FROM node:22-alpine AS builder
+
+WORKDIR /app/front
+
+COPY front/package.json front/package-lock.json front/tsconfig.json front/vite.config.ts front/index.html ./
+RUN npm ci
+
+COPY front/src ./src
+COPY back/packages/shared/src /app/back/packages/shared/src
+
+ARG VITE_API_URL=/api/v1
+ENV VITE_API_URL=$VITE_API_URL
+
+RUN npm run build
+
+FROM nginx:1.27-alpine AS runner
+
+ENV PORT=8080
+ENV API_UPSTREAM=http://api:3000
+ENV NGINX_ENVSUBST_FILTER=^(PORT|API_UPSTREAM)$
+
+COPY front/nginx.conf /etc/nginx/templates/default.conf.template
+COPY --from=builder /app/front/dist /usr/share/nginx/html
+
+EXPOSE 8080
+CMD ["nginx", "-g", "daemon off;"]

@@ -610,9 +610,16 @@ export function LoginPage({ onSuccess }: LoginPageProps) {
                 </form>
                 <div className="switch">
                   {login ? '¿Eres nuevo en dextraba?' : '¿Ya tienes cuenta?'}{' '}
-                  <button disabled={busy} onClick={() => move(login ? 'company' : 'login')}>
+                  <button type="button" disabled={busy} onClick={() => move(login ? 'company' : 'login')}>
                     {login ? 'Crear constructora' : 'Iniciar sesión'}
                   </button>
+                  {login && (
+                    <div>
+                      <button type="button" disabled={busy} onClick={() => navigate('/backoffice/onboarding')}>
+                        Backoffice Onboarding SaaS
+                      </button>
+                    </div>
+                  )}
                 </div>
                 {demo && login && !busy && (
                   <DemoAccounts

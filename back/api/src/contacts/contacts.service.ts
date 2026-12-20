@@ -422,7 +422,11 @@ export class ContactsService {
       const { phone, email, phoneError, emailError } = contactChannels({ phone: contact.phone, email: contact.email });
       return phoneError || emailError ? null : { ...contact, phone, email };
     };
-    if (params.contactId) return usable(contacts.find((c) => c.id === params.contactId));
+    if (params.contactId) {
+      const chosen = contacts.find(c => c.id === params.contactId);
+      if (params.supplierName && companyKey(chosen?.erpSupplierMatch || chosen?.company) !== companyKey(params.supplierName)) return null;
+      return usable(chosen);
+    }
     const unique = (rows: typeof contacts) => {
       const local = rows.filter(c => c.projectId === params.projectId);
       const candidates = local.length ? local : rows;

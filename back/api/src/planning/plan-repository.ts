@@ -53,9 +53,9 @@ export class PlanRepository {
       const current = last && snapshot(last);
       const alerts = await activeHse(tx, ctx.tenantId, projectId);
       const lookahead = alerts.some(a => a.lookaheadConstraintId)
-        ? await tx.lookaheadState.findFirst({ select: { payload: true } }) : null;
-      const planningConstraints = withHseGates(await tx.planningConstraint.findMany(byDate), alerts, lookahead?.payload);
-      const blocks = hseBlocks(planningConstraints, alerts, lookahead?.payload);
+        ? (await tx.lookaheadState.findMany({ select: { payload: true } })).map(row => row.payload) : [];
+      const planningConstraints = withHseGates(await tx.planningConstraint.findMany(byDate), alerts, lookahead);
+      const blocks = hseBlocks(planningConstraints, alerts, lookahead);
       const versions = [...new Set(planningConstraints
         .filter(c => c.status === 'OPEN' || c.status === 'CONFIRMED')
         .map(c => c.planVersion)

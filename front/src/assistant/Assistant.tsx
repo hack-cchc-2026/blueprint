@@ -49,6 +49,7 @@ const suggestions: Record<NavTab, string> = {
   users: 'Lista usuarios',
   erp: 'Consulta el stock del ERP',
   assistant: '¿Qué obras necesitan más atención?',
+  vector: '¿Qué dijo el proveedor en la última llamada o WhatsApp?',
 };
 
 function activity(name: string) {
@@ -232,7 +233,7 @@ export default function Assistant({ user, projects, section, logout, refresh }: 
         user,
         file,
         signal,
-        section,
+        section: section === 'vector' ? 'assistant' : section,
         projectId,
         logout,
         pending: pending?.draft,

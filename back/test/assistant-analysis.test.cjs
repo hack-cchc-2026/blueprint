@@ -9,9 +9,9 @@ test('priority answers retain active site safety blocks even without a matching 
   const project = { id:'a', name:'Test', code:'QA-1', siteFixedDailyClp:0, planningDecisions:[], planVersions:[],
     buildings:[], budgetAccounts:[], stocks:[], purchaseOrders:[], actionItems:[], auditLogs:[],
     planningConstraints:[{id:'c', wbsCode:'T1', status:'OPEN', cause:'Despacho'}],
-    lookaheadState:{version:2, payload:{projectId:'a',tenantId:'north', erpSummary:{},tasks:[
+    lookaheadStates:[{version:1,payload:{tasks:[]}},{version:2, payload:{projectId:'a',tenantId:'north', erpSummary:{},tasks:[
       {wbsCode:'QA-4',ganttRef:'T2',constraints:[{id:'r'}]},
-    ]}},
+    ]}}],
     hseAlerts:[
       {folio:'HSE-101',status:'OPEN',constraintId:'c'},
       {folio:'HSE-102',status:'ACKNOWLEDGED',lookaheadConstraintId:'r'},

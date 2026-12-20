@@ -23,6 +23,7 @@ enum ProjectRole {
   WAREHOUSE_KEEPER
   PROCUREMENT
   OPERATOR
+  FIELD_WORKER
   AUDITOR_ITO
 }
 
@@ -94,6 +95,9 @@ model Tenant {
   automationRuns      AutomationRun[]
   agentMissions       AgentMission[]
   missionAttempts     MissionAttempt[]
+  lookaheadPlans      LookaheadPlan[]
+  lookaheadTemplates  LookaheadTemplate[]
+  vectorDocuments     VectorDocument[]
   hseAlerts           HseAlert[]
 }
 
@@ -139,7 +143,8 @@ model RefreshToken {
 }
 
 model Project {
-  lookaheadStates   LookaheadState[]
+  supplyCases SupplyCase[]
+  lookaheadStates LookaheadState[]
   id                String   @id @default(cuid())
   tenantId          String
   demoKey           String?
@@ -148,6 +153,7 @@ model Project {
   location          String?
   siteFixedDailyClp Int      @default(1200000)
   workingHoursJson  Json
+  erpConfigJson     Json?
   status            String   @default("ACTIVE")
   createdAt         DateTime @default(now())
   updatedAt         DateTime @updatedAt
@@ -172,6 +178,8 @@ model Project {
   automationRules     AutomationRule[]
   automationRuns      AutomationRun[]
   agentMissions       AgentMission[]
+  lookaheadPlans      LookaheadPlan[]
+  vectorDocuments     VectorDocument[]
   hseAlerts           HseAlert[]
 
   @@unique([tenantId, code])
@@ -193,8 +201,9 @@ model ProjectBuilding {
   createdAt DateTime @default(now())
   updatedAt DateTime @updatedAt
 
-  tenant          Tenant           @relation(fields: [tenantId], references: [id], onDelete: Cascade)
-  project         Project          @relation(fields: [tenantId, projectId], references: [tenantId, id], onDelete: Cascade)
+  tenant         Tenant          @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+  project        Project         @relation(fields: [tenantId, projectId], references: [tenantId, id], onDelete: Cascade)
+  lookaheadPlans LookaheadPlan[]
   lookaheadStates LookaheadState[]
 
   @@unique([tenantId, projectId, id])
@@ -456,6 +465,7 @@ model UfDailyRate {
 }
 
 model PlanningConstraint {
+  supplySupplier String?
   slipKnown Boolean @default(true)
   estimateEvidence String?
   supplyState String?
@@ -575,6 +585,12 @@ model NotificationRule {
 }
 
 model AutomationRule {
+  continuous Boolean @default(false)
+  armedByUserId String?
+  armedModes Json?
+  nextScanAt DateTime?
+  supplyCases SupplyCase[]
+  @@index([continuous, enabled, nextScanAt])
   id                  String    @id @default(cuid())
   tenantId            String
   projectId           String?
@@ -633,9 +649,11 @@ model AutomationRun {
 }
 
 model AgentMission {
+  supplyCase SupplyCase?
   id                 String    @id @default(cuid())
   tenantId           String
   projectId          String?
+  lookaheadPlanId    String?
   ruleId             String?
   runId              String?
   contactId          String?
@@ -664,18 +682,67 @@ model AgentMission {
   createdAt          DateTime  @default(now())
   updatedAt          DateTime  @updatedAt
 
-  tenant   Tenant           @relation(fields: [tenantId], references: [id], onDelete: Cascade)
-  project  Project?         @relation(fields: [tenantId, projectId], references: [tenantId, id], onDelete: NoAction)
-  rule     AutomationRule?  @relation(fields: [tenantId, ruleId], references: [tenantId, id], onDelete: NoAction)
-  run      AutomationRun?   @relation(fields: [tenantId, runId], references: [tenantId, id], onDelete: NoAction)
-  contact  ExternalContact? @relation(fields: [tenantId, contactId], references: [tenantId, id], onDelete: NoAction)
-  attempts MissionAttempt[]
+  tenant        Tenant           @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+  project       Project?         @relation(fields: [tenantId, projectId], references: [tenantId, id], onDelete: NoAction)
+  lookaheadPlan LookaheadPlan?   @relation(fields: [lookaheadPlanId], references: [id], onDelete: SetNull)
+  rule          AutomationRule?  @relation(fields: [tenantId, ruleId], references: [tenantId, id], onDelete: NoAction)
+  run           AutomationRun?   @relation(fields: [tenantId, runId], references: [tenantId, id], onDelete: NoAction)
+  contact       ExternalContact? @relation(fields: [tenantId, contactId], references: [tenantId, id], onDelete: NoAction)
+  attempts      MissionAttempt[]
 
   @@unique([tenantId, id])
   // Active rule/entity uniqueness is enforced by the partial index in 0005.
   @@index([status, nextRetryAt])
   @@index([tenantId, status, createdAt])
   @@index([tenantId, projectId, createdAt])
+  @@index([tenantId, lookaheadPlanId])
+}
+
+model LookaheadPlan {
+  id              String   @id @default(cuid())
+  tenantId        String
+  projectId       String
+  buildingId      String?
+  buildingName    String?
+  title           String
+  sourceFilename  String
+  startDate       String
+  endDate         String
+  startWeekNumber Int      @default(1)
+  endWeekNumber   Int      @default(3)
+  horizonWeeks    Int      @default(3)
+  status          String   @default("DRAFT")
+  uploadedBy      String
+  erpSummaryJson  Json
+  tasksJson       Json
+  createdAt       DateTime @default(now())
+  updatedAt       DateTime @updatedAt
+
+  tenant   Tenant           @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+  project  Project          @relation(fields: [tenantId, projectId], references: [tenantId, id], onDelete: Cascade)
+  building ProjectBuilding? @relation(fields: [buildingId], references: [id], onDelete: SetNull)
+  missions AgentMission[]
+
+  @@unique([tenantId, id])
+  @@index([tenantId, projectId, buildingId, createdAt])
+}
+
+model LookaheadTemplate {
+  id                   String   @id @default(cuid())
+  tenantId             String
+  key                  String
+  name                 String
+  keywordsJson         Json
+  defaultExecutionMode String   @default("SUBCONTRATISTA")
+  itemsJson            Json
+  learnedCount         Int      @default(0)
+  createdAt            DateTime @default(now())
+  updatedAt            DateTime @updatedAt
+
+  tenant Tenant @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+
+  @@unique([tenantId, key])
+  @@index([tenantId])
 }
 
 model MissionAttempt {
@@ -713,6 +780,28 @@ model UserTenantRole {
 model AuditCounter {
   id       String @id
   sequence Int
+}
+
+model VectorDocument {
+  id             String                       @id @default(cuid())
+  tenantId       String
+  projectId      String?
+  sourceType     String
+  sourceId       String
+  title          String
+  content        String
+  metadataJson   Json?
+  embeddingModel String                       @default("text-embedding-3-small")
+  embedding      Unsupported("vector(1536)")?
+  createdAt      DateTime                     @default(now())
+  updatedAt      DateTime                     @updatedAt
+
+  tenant  Tenant   @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+  project Project? @relation(fields: [tenantId, projectId], references: [tenantId, id], onDelete: Cascade)
+
+  @@unique([tenantId, sourceType, sourceId])
+  @@index([tenantId, sourceType])
+  @@index([tenantId, projectId])
 }
 
 // A request from a work front to the local warehouse, independent of supplier orders.
@@ -776,15 +865,15 @@ model HseAlert {
 model LookaheadState {
   tenantId   String
   projectId  String
-  buildingId String
+  buildingId String?
   planId     String
   version    Int    @default(1)
   payload    Json
   project    Project         @relation(fields: [tenantId, projectId], references: [tenantId, id], onDelete: Cascade)
-  building   ProjectBuilding @relation(fields: [tenantId, projectId, buildingId], references: [tenantId, projectId, id], onDelete: Cascade)
+  building   ProjectBuilding? @relation(fields: [tenantId, projectId, buildingId], references: [tenantId, projectId, id], onDelete: Cascade)
 
-  @@id([tenantId, projectId, buildingId])
-  @@unique([tenantId, planId])
+  @@id([tenantId, planId])
+  @@unique([tenantId, projectId, buildingId])
   @@index([tenantId, projectId])
 }
 
@@ -847,4 +936,62 @@ model DecisionNotification {
 
   @@unique([tenantId, projectId, decisionId])
   @@index([status, availableAt])
+}
+
+// A case outlives a timer tick, an API replica and the commercial contact attempt.
+model SupplyCase {
+  id String @id @default(cuid())
+  tenantId String
+  projectId String
+  project Project @relation(fields: [tenantId,projectId], references: [tenantId,id], onDelete: Cascade)
+  ruleId String
+  rule AutomationRule @relation(fields: [tenantId,ruleId], references: [tenantId,id], onDelete: Restrict)
+  sourceRuleIds String[]
+  caseKey String
+  missionId String?
+  mission AgentMission? @relation(fields: [tenantId,missionId], references: [tenantId,id], onDelete: NoAction)
+  constraintIds String[]
+  orderId String?
+  title String
+  material String
+  supplier String?
+  unit String
+  remaining Float
+  available Float
+  audience Json
+  stage String @default("CHECK_STOCK")
+  owner String
+  detail String
+  proposal Json?
+  folio String?
+  nextCheckAt DateTime?
+  leaseUntil DateTime?
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+  steps SupplyStep[]
+  @@unique([tenantId,projectId,caseKey])
+  @@unique([tenantId,missionId])
+  @@unique([tenantId,projectId,id])
+  @@index([nextCheckAt])
+}
+
+model SupplyStep {
+  id String @id @default(cuid())
+  tenantId String
+  projectId String
+  caseId String
+  coordination SupplyCase @relation(fields: [tenantId,projectId,caseId], references: [tenantId,projectId,id], onDelete: Cascade)
+  stage String
+  channel String
+  status String
+  detail String
+  reference String? @unique
+  destination String?
+  providerJobId String?
+  deadline DateTime?
+  evidence String?
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+  @@unique([caseId,stage,channel])
+  @@index([tenantId,projectId,caseId])
 }
