@@ -56,6 +56,7 @@ export interface VoiceCallContext {
   streamSid?: string;
   status: string;
   summary?: string;
+  outcome?: string;
   endedReason?: string;
   createdAt: string;
   endedAt?: string;
@@ -94,6 +95,8 @@ function providerError(error: unknown) {
 export class VoiceService {
   private readonly callContexts = new Map<string, VoiceCallContext>();
   private readonly recentCalls: VoiceCallContext[] = [];
+  private readonly callEndedListeners: Array<(ctx: VoiceCallContext) => void | Promise<void>> = [];
+  private readonly notifiedEndIds = new Set<string>();
   private trialClaimed = false;
   private readonly storagePath: string;
   private readonly modes = new TransportModes(process.env.VOICE_TRANSPORT);
@@ -346,14 +349,19 @@ export class VoiceService {
     this.persistToDisk();
   }
 
+  onCallEnded(listener: (ctx: VoiceCallContext) => void | Promise<void>) {
+    this.callEndedListeners.push(listener);
+  }
+
   setCallMetadata(
     ctx: VoiceCallContext | undefined,
-    patch: Partial<Pick<VoiceCallContext, 'callSid' | 'streamSid' | 'summary' | 'endedReason'>>,
+    patch: Partial<Pick<VoiceCallContext, 'callSid' | 'streamSid' | 'summary' | 'outcome' | 'endedReason'>>,
   ) {
     if (!ctx) return;
     if (patch.callSid) ctx.callSid = patch.callSid;
     if (patch.streamSid) ctx.streamSid = patch.streamSid;
     if (patch.summary) ctx.summary = patch.summary;
+    if (patch.outcome) ctx.outcome = patch.outcome;
     if (patch.endedReason) ctx.endedReason = patch.endedReason;
     this.persistToDisk();
   }
@@ -363,6 +371,14 @@ export class VoiceService {
     ctx.status = status;
     if (terminalStatuses.has(status)) {
       ctx.endedAt = ctx.endedAt || new Date().toISOString();
+      if (!this.notifiedEndIds.has(ctx.id)) {
+        this.notifiedEndIds.add(ctx.id);
+        for (const cb of this.callEndedListeners) {
+          Promise.resolve(cb(ctx)).catch((err) =>
+            console.error('[Voice] onCallEnded listener error:', err),
+          );
+        }
+      }
       if (this.vectorStore && ctx.tenantId) {
         const transcriptLines = ctx.transcript
           .map((t) => `${t.role === 'assistant' ? 'Agente IA' : 'Contacto'}: ${t.text}`)

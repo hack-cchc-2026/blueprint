@@ -355,6 +355,7 @@ export function attachVoiceMediaStreamServer(app: INestApplication): void {
           hangupReason = parsed.success ? parsed.data.reason : 'Contacto finalizó la llamada';
           voiceService.setCallMetadata(callContext, {
             summary: parsed.success ? parsed.data.summary : undefined,
+            outcome: parsed.success ? parsed.data.outcome : undefined,
             endedReason: hangupReason,
           });
           log('tool.end_call', hangupReason);
