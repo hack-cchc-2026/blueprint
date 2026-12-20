@@ -1,6 +1,8 @@
 import { Injectable, Logger } from '@nestjs/common';
 import { createAppModel } from '../ai/openai-model';
-import { CONTACT_TYPE_LABELS, type ContactType } from '@destraba/shared';
+import { normalized as normalizeText } from '../common/normalized';
+import { CONTACT_TYPE_LABELS, evaluateWorkingHoursWindow, type ContactType } from '@destraba/shared';
+import { LocalDateSchema, dateOf, day } from '@destraba/shared/dist/planning/calendar';
 import { generateObject } from 'ai';
 import { z } from 'zod';
 import { PrismaService } from '../prisma/prisma.service';
@@ -71,6 +73,8 @@ export interface EvaluateMissionInput {
   channel: string;
   contactName: string;
   interactionText: string;
+  /** Local calendar date of the reply, independent of when the scheduler runs. */
+  referenceDate?: string;
 }
 
 export interface MissionOutcomeEvaluation {
@@ -81,13 +85,83 @@ export interface MissionOutcomeEvaluation {
   usedLlm: boolean;
 }
 
-function validDateEvidence(value: string): boolean {
-  const first = value.split(/\s/)[0];
-  if (!/^\d/.test(first)) return true;
-  if (/^\d{4}-/.test(first)) return z.string().date().safeParse(first).success;
-  const [day, month, year = '2000'] = first.split(/[/-]/);
-  const iso = [year.length === 2 ? '20' + year : year, month.padStart(2, '0'), day.padStart(2, '0')];
-  return z.string().date().safeParse(iso.join('-')).success;
+const spokenNumbers = ['cero', 'uno', 'dos', 'tres', 'cuatro', 'cinco', 'seis', 'siete', 'ocho', 'nueve',
+  'diez', 'once', 'doce', 'trece', 'catorce', 'quince', 'dieciseis', 'diecisiete', 'dieciocho', 'diecinueve', 'veinte',
+  'veintiuno', 'veintidos', 'veintitres', 'veinticuatro', 'veinticinco', 'veintiseis', 'veintisiete', 'veintiocho', 'veintinueve', 'treinta'];
+const months = ['enero', 'febrero', 'marzo', 'abril', 'mayo', 'junio',
+  'julio', 'agosto', 'septiembre', 'octubre', 'noviembre', 'diciembre'];
+const namedDate = '(?:\\d{1,2}|[a-zéó]+) de (?:' + months.join('|') + ')(?: (?:de )?\\d{4})?';
+const relativeDate = /hoy|pasado mañana|(?<!la )mañana/;
+const numericDate = /\d{4}-\d{2}-\d{2}|\d{1,2}[/-]\d{1,2}(?:[/-](?:\d{4}|\d{2}))?/;
+const timeSuffix = /(?:\s+(?:a las\s+)?\d{1,2}:\d{2}(?:\s*(?:am|pm|hrs)\b)?)?/;
+const datePattern = new RegExp('(?<![\\d/-])\\b(' + [relativeDate.source, numericDate.source, namedDate].join('|')
+  + ')\\b(?![/-]\\d)' + timeSuffix.source, 'gi');
+
+// Keep the quoted phrase for the operator. Accept a single unambiguous date,
+// anchored to the local day the supplier spoke, not to the callback or scan.
+function deliveryDate(text: string, reference: string) {
+  const matches = [...text.matchAll(datePattern)];
+  if (matches.length !== 1 || !LocalDateSchema.safeParse(reference).success) return;
+  const [phrase, value] = matches[0];
+  const raw = value.toLowerCase();
+  let iso = raw;
+  if (raw === 'hoy' || raw === 'mañana' || raw === 'pasado mañana') {
+    const target = day(reference) + (raw === 'hoy' ? 0 : raw === 'mañana' ? 1 : 2);
+    if (target > day('9999-12-31')) return;
+    iso = dateOf(target);
+  } else if (!/^\d{4}-/.test(raw)) {
+    const [d, m, y = reference.slice(0, 4)] = spokenDigits(normalizeText(raw)).split(/[/-]| (?:de )?/);
+    const month = /^\d+$/.test(m) ? m : String(months.indexOf(m) + 1);
+    iso = [y.length === 2 ? '20' + y : y, month.padStart(2, '0'), d.padStart(2, '0')].join('-');
+  }
+  if (LocalDateSchema.safeParse(iso).success && iso >= reference) return { phrase, iso };
+}
+
+function spokenDigits(text: string) {
+  return text.replace(/\b[a-z]+\b/g, word => {
+    const number = spokenNumbers.indexOf(word);
+    return number < 0 ? word : String(number);
+  });
+}
+
+function localTime(value: string, half?: string) {
+  const match = /^(\d{1,2})(?::(\d{2}))?$/.exec(value);
+  if (!match) return;
+  const [, hour, minute = '00'] = match;
+  let h = Number(hour);
+  if (Number(minute) > 59 || h > 23 || (half && (h < 1 || h > 12))) return;
+  if (half) h = (h % 12) + (half === 'pm' ? 12 : 0);
+  return String(h).padStart(2, '0') + ':' + minute;
+}
+
+function deliveryWindow(text: string) {
+  const normalized = text.replace(/de la (tarde|noche)/g, 'pm').replace(/de la manana/g, 'am')
+    .replace(/(\d+) y media\b/g, '$1:30').replace(/(\d+) y cuarto\b/g, '$1:15');
+  if (/\b(?:a las? )?\d+ (?:menos|y \d+ y)\b/.test(normalized)) return;
+  const range = /(?:entre|de) (?:las? )?(\d{1,2}(?::\d{2})?) (?:y|a) (?:las? )?(\d{1,2}(?::\d{2})?)/;
+  const clocks = /(\d{1,2}:\d{2})\s*[-–]\s*(\d{1,2}:\d{2})/;
+  const single = /(?:a las? )?(\d{1,2}:\d{2})|a las? (\d{1,2})/;
+  const pattern = new RegExp('\\b(?:' + [range, clocks, single].map(r => r.source).join('|') + ')(?:\\s*([ap]m))?\\b', 'g');
+  const times = [...normalized.matchAll(pattern)];
+  if (times.length !== 1) return;
+  const [, startHour, endHour, startClock, endClock, clock, hour, half] = times[0];
+  if (clock || hour) return localTime(clock || hour, half);
+  const start = localTime(startHour || startClock, half);
+  const end = localTime(endHour || endClock, half);
+  return start && end && start < end ? start + '–' + end : undefined;
+}
+
+// Offline fixtures for the field, warehouse and supplier prompts. This path
+// is only for the simulated channel, never for interpreting an actual reply.
+function simulatedQuantity(amount: string, unit: string) {
+  return amount.replace('.', ',') + ' ' + (unit === 'unidad' && amount !== '1' ? 'unidades' : unit);
+}
+
+function simulatedStockCheck(message: string) {
+  const field = /¿Qué falta en (.+?) y cuánto necesitan\? El plan indica ([\d.,]+) (\S+) pendientes de (.+?)\. Cuéntame/i.exec(message);
+  if (field) return 'Simulación. En ' + field[1] + ' faltan ' + simulatedQuantity(field[2], field[3]) + ' de ' + field[4] + '.';
+  const stock = /¿Cuánto stock físico de .+? hay disponible\? El registro indica ([\d.,]+) (\S+)\. Confirma/i.exec(message);
+  if (stock) return 'Simulación. Confirmo stock físico de ' + simulatedQuantity(stock[1], stock[2]) + '.';
 }
 
 @Injectable()
@@ -214,6 +288,10 @@ export class RoleSimulatorService {
       }
     }
 
+    const supply = /Faltan ([\d.,]+) (\S+)\. Averigua cuánto puede entregar/i.exec(input.objective ?? '');
+    const statement = supply
+      ? 'Confirmo la entrega de ' + simulatedQuantity(supply[1], supply[2]) + ' mañana a las 08:30.'
+      : 'Confirmo el despacho mañana a las 08:30.';
     return {
       turns: [
         {
@@ -222,15 +300,15 @@ export class RoleSimulatorService {
         },
         {
           role: 'user',
-          text: 'Hola, revisando programación acá en planta: podemos despachar una entrega parcial mañana a las 08:30 AM en primer turno y el saldo completo el jueves antes de las 11:00.',
+          text: statement,
         },
         {
           role: 'assistant',
-          text: 'Excelente, dejo registrado el compromiso de entrega parcial mañana 08:30 AM y saldo jueves 11:00 para recepción en bodega. Muchas gracias, ¡chao!',
+          text: 'Anoto la fecha de despacho para la simulación. Muchas gracias, ¡chao!',
         },
       ],
-      summary: `${persona.name} confirmó despacho parcial mañana 08:30 AM y entrega del saldo el jueves antes de las 11:00.`,
-      endedReason: 'Objetivo conseguido y compromiso confirmado',
+      summary: 'Respuesta de ' + persona.name + ' en la simulación. «' + statement + '»',
+      endedReason: 'Fin de la simulación',
       usedLlm: false,
     };
   }
@@ -275,7 +353,7 @@ export class RoleSimulatorService {
 
     return {
       senderName: persona.name,
-      replyText:
+      replyText: simulatedStockCheck(input.outboundMessage) ??
         'Hola, recibido. Confirmado camión programado para mañana 08:30 hrs en acceso de obra con entrega prioritaria.',
       usedLlm: false,
     };
@@ -341,26 +419,48 @@ export class RoleSimulatorService {
     };
     // Require direct evidence from the recipient. Never accept dates inferred
     // from a question, refusal, fallback model output or our own instructions.
-    const normalized = text.normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase();
-    const uncertain = /[?¿]|\b(no|sin|nunca|quizas|posible|pendiente|posiblemente|probablemente|tentativo|intentaremos|ocupado|buzon|cancelad[oa]|falta|dudo|podria|podriamos|tal vez|mas tarde|por confirmar|te aviso|a confirmar|si podemos|si hay|si llega|si consig|si todo|reunion)\b/;
-    if (!text || uncertain.test(normalized) || /\b(?:manana|luego|despues) (?:te |les )?confirm/.test(normalized)) {
+    const normalized = spokenDigits(normalizeText(text));
+    const uncertain = /[?¿]|\b(no|sin|nunca|quizas?|posible|pendiente|posiblemente|probablemente|tentativ[oa]|intentaremos|ocupado|buzon|cancel\w*|falta|dudo|podria|podriamos|tal vez|mas tarde|por confirmar|te aviso|a confirmar|reunion|sujet[oa]s? a|depende|suspend\w*|posterg\w*|anulad[oa]|creo|en caso de|ojala|puede que|estimad[oa] para)\b/;
+    if (!text || uncertain.test(normalized) || /\bsi\s+\p{L}/iu.test(text)
+      || /\b(?:o|aprox|aproximadamente|unas|unos|me equivoque|podrian|saldrian|serian|llegarian|salvo|a menos que)\b/.test(normalized)
+      || /\b(?:manana|luego|despues) (?:te |les )?confirm/.test(normalized)) {
       return incomplete;
     }
     const evidence: Record<string, string> = {};
-    const date = text.match(/\b(?:hoy|mañana|lunes|martes|mi[eé]rcoles|jueves|viernes|s[aá]bado|domingo|\d{1,2}[/-]\d{1,2}(?:[/-]\d{2,4})?|\d{4}-\d{2}-\d{2})\b(?:\s+(?:a las\s+)?(?:[01]?\d|2[0-3]):[0-5]\d(?:\s*(?:am|pm|hrs))?)?/i);
-    const quantity = text.match(/\b(?:\d{1,3}(?:[.,]\d{3})*|\d+)\s*(?:kg|ton|m3|m2|un|unidades|lt)\b/i);
-    const arrival = /\b(?:entreg\w*|lleg\w*|recepcion)\b/.test(normalized);
-    const dispatch = arrival || /\b(?:despach\w*|camion)\b/.test(normalized);
-    const supply = dispatch || /\bstock\b/.test(normalized);
-    const confirmed = /\b(?:confirmo|confirmamos|confirmad[oa]s?|comprometemos|despacharemos|entregaremos|podemos despachar|hay stock|stock disponible)\b/.test(normalized);
-    if (!supply || !confirmed || (date && !validDateEvidence(date[0]))) return incomplete;
-    evidence.compromiso = text.slice(0, 300);
-    if (date && dispatch) evidence.fecha_despacho = date[0];
-    if (date && arrival) evidence.fecha_llegada = date[0];
-    if (quantity) evidence.cantidad_confirmada = quantity[0];
-    if (quantity && /\bstock\b/.test(normalized)) evidence.stock_confirmado = quantity[0];
-    if (quantity && /\bparcial\b/.test(normalized)) evidence.despacho_parcial = quantity[0];
+    const date = deliveryDate(text, input.referenceDate ?? evaluateWorkingHoursWindow(new Date()).localDate);
+    const window = deliveryWindow(normalized);
+    const quantities = [...normalized.matchAll(/(?<![\d.,-])\b(\d+(?:\.\d{3})*(?:,\d+)?)\s*(kg|ton|m3|m2|un|unidad|unidades|lt|sacos|cajas|wc)\b/g)];
+    const [quantity] = quantities;
+    if (quantities.length > 1 || (quantity && (!/[1-9]/.test(quantity[1]) ||
+      /(?:\d+ (?:y|a)|[a-z]+ta y|ciento|cientos|mil) $/.test(normalized.slice(0, quantity.index))))) return incomplete;
+
+    // Confirmation must apply to the shipment itself. Acknowledging an email
+    // or confirming stock does not mean the truck has a date.
+    const dispatch = /\b(?:despacharemos|entregaremos|confirm(?:o|amos|ad[oa]s?) (?:que )?(?:(?:hoy|manana) )?(?:el |la |un |una )?(?:despacho|entrega|llegada|llegan?|camion|salen?)|(?:despacho|entrega|llegada|camion) (?:parcial |total )?confirmad[oa])\b/.test(normalized);
+    const arrival = dispatch && /\b(?:entreg\w*|llegada|llegan?)\b/.test(normalized);
+    const stock = /\b(?:hay stock|stock (?:disponible|confirmado)|confirm(?:o|amos|ado) (?:el )?stock)\b/.test(normalized);
+    if (!dispatch && !stock) return incomplete;
+    evidence.compromiso = text;
+    if (date && dispatch) {
+      evidence.fecha_despacho = date.phrase;
+      evidence.fecha_despacho_iso = date.iso;
+      evidence.tipo_entrega = arrival ? 'llegada' : 'despacho';
+      if (window) evidence.franja_horaria = window;
+      if (arrival) {
+        evidence.fecha_llegada = date.phrase;
+        evidence.fecha_llegada_iso = date.iso;
+      }
+    }
+    if (quantity) {
+      evidence.cantidad_confirmada = quantity[0];
+      evidence.unidad = quantity[2];
+      if (stock) evidence.stock_confirmado = quantity[0];
+      if (dispatch && /\bparcial\b/.test(normalized)) evidence.despacho_parcial = quantity[0];
+    }
     const expected = input.expectedFields.length ? input.expectedFields : ['fecha_despacho', 'compromiso'];
+    const directFields = ['fecha_despacho', 'fecha_despacho_iso', 'fecha_llegada', 'fecha_llegada_iso',
+      'stock_confirmado', 'cantidad_confirmada', 'despacho_parcial', 'compromiso', 'franja_horaria', 'unidad', 'tipo_entrega'];
+    if (expected.some(field => directFields.includes(field) && !evidence[field])) return incomplete;
     const result = (usedLlm: boolean): MissionOutcomeEvaluation => {
       if (!expected.every(field => Object.hasOwn(evidence, field) && evidence[field])) {
         return { ...incomplete, usedLlm, extractedData: evidence };
@@ -399,16 +499,14 @@ export class RoleSimulatorService {
         if (!object.achieved) return { ...incomplete, usedLlm: true };
         for (const { field, value } of object.extractedPairs) {
           if (expected.includes(field) && !Object.hasOwn(evidence, field)
-            && !['fecha_despacho', 'fecha_llegada', 'stock_confirmado', 'cantidad_confirmada', 'despacho_parcial'].includes(field)
+            && !directFields.includes(field)
             && value && text.includes(value)) {
             evidence[field] = value;
           }
         }
         return result(true);
-      } catch (err) {
-        this.logger.warn(
-          `Fallback determinista en evaluación de misión: ${err instanceof Error ? err.message : String(err)}`,
-        );
+      } catch {
+        this.logger.warn('Se evaluará la respuesta con los datos explícitos del contacto.');
       }
     }
 

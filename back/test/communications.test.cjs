@@ -130,19 +130,23 @@ test('a callback on a second replica cannot truncate a live transcript or reopen
 test('public demo allows just one authorized real trial, even after an HTTP retry or restart', async t => {
   const trialKey = 'a'.repeat(40);
   const { service, sent } = readyVoice(t, { NODE_ENV: 'demo', AUTO_SEED_DEMO: 'true' });
+  assert.equal(service.trialRequired, true);
   assert.equal(service.isConfigured, false);
   process.env.VOICE_ALLOWED_DESTINATION = to;
   process.env.VOICE_TRIAL_KEY = trialKey;
+  const claims = new Set();
+  service.prisma.auditLog = {
+    findUnique: async ({ where }) => claims.has(where.id) ? { id: where.id } : null,
+    create: async ({ data }) => {
+      assert.doesNotMatch(JSON.stringify(data), /a{40}/);
+      if (claims.has(data.id)) throw Object.assign(Error(), { code: 'P2002' });
+      claims.add(data.id);
+    },
+  };
   assert.equal(service.isConfigured, true);
   assert.equal((await service.getStatus(ctx)).requiresTrialKey, true);
   assert.equal((await service.getStatus(ctx, trialKey)).canCall, true);
   assert.equal((await service.getStatus(member, trialKey)).canCall, false);
-  const claims = new Set();
-  service.prisma.auditLog = { create: async ({ data }) => {
-    assert.doesNotMatch(JSON.stringify(data), /a{40}/);
-    if (claims.has(data.id)) throw Object.assign(Error(), { code: 'P2002' });
-    claims.add(data.id);
-  } };
   const attempt = (key, phone = to) => service.createOutboundCall(ctx, { to: phone }, { trialKey: key });
   await assert.rejects(attempt(), { status: 403 });
   await assert.rejects(attempt('incorrect'), { status: 403 });
@@ -157,6 +161,8 @@ test('public demo allows just one authorized real trial, even after an HTTP retr
   assert.equal(sent.length, 1);
   const restarted = new VoiceService(service.prisma);
   restarted.getTwilioClient = service.getTwilioClient;
+  assert.equal((await restarted.getStatus(ctx, trialKey)).canCall, false);
+  await assert.rejects(restarted.assertTrial(ctx, trialKey, to), { status: 409 });
   await assert.rejects(restarted.createOutboundCall(ctx, { to }, { trialKey }), { status: 409 });
   assert.equal(sent.length, 1);
   assert.equal((await service.getStatus(ctx)).canCall, false);
@@ -168,6 +174,25 @@ test('public demo allows just one authorized real trial, even after an HTTP retr
   const simulated = await service.createOutboundCall(ctx, { to: '+56900000001' });
   assert.notEqual(simulated.from, process.env.TWILIO_PHONE_NUMBER);
   assert.doesNotMatch(JSON.stringify((await service.getStatus(ctx))), /56900000000|CA-fixture|a{40}/);
+});
+
+test('mission trial preflight validates actor, destination, key, mode and configuration without reserving', async t => {
+  const key = 'X'.repeat(40);
+  const { service, sent } = readyVoice(t, { VOICE_ALLOWED_DESTINATION: to, VOICE_TRIAL_KEY: key });
+  service.prisma.auditLog = { findUnique: async () => null };
+  await assert.rejects(service.assertTrial(member, key, to), { status: 403 });
+  await assert.rejects(service.assertTrial(ctx, key, '+56900000001'), { status: 403 });
+  await assert.rejects(service.assertTrial(ctx, 'invalid', to), { status: 403 });
+  await service.assertTrial(ctx, key, to);
+  await service.assertTrial(ctx, key, to);
+  assert.equal((await service.getStatus(ctx, key)).canCall, true);
+  service.setTransportMode(ctx.tenantId, 'sim');
+  await assert.rejects(service.assertTrial(ctx, key, to), { status: 409 });
+  service.setTransportMode(ctx.tenantId, 'real');
+  process.env.TWILIO_AUTH_TOKEN = '';
+  await assert.rejects(service.assertTrial(ctx, key, to), { status: 503 });
+  assert.equal(sent.length, 0);
+  assert.equal((await service.getStatus(ctx, key)).recentCalls.length, 0);
 });
 
 test('voice modes, history, read/write checks and invalid numbers', async t => {
@@ -467,6 +492,25 @@ test('Live keeps both speakers and trailing transcript fragments during close', 
   assert.deepEqual(ctx.transcript.map(t => [t.role, t.text]), [
     ['assistant', 'Hola, ¿cómo estás?'], ['user', 'Sí sí'], ['user', 'Todo bien.'],
   ]);
+  assert.ok(!ctx.logs.some(log => log.event === 'transcript.input_missing'));
+});
+
+test('supplier trial asks for delivery evidence and flags missing caller speech at session close', async t => {
+  const { phone, model, ctx } = await bridge(t);
+  Object.assign(ctx, { trial: true, objective: 'Consultar el despacho de 15 unidades de prueba.' });
+  model.open();
+  const { session } = model.sent[0];
+  model.message({ type: 'session.started' });
+  model.message({ type: 'session.output_transcript.delta', delta: '¿Llegan mañana?', start_ms: 0, end_ms: 450 });
+  phone.close();
+  model.message({ type: 'session.closed', reason: 'close_requested' });
+  assert.match(session.input[0].content[0].text, /simular/);
+  assert.match(session.input[0].content[0].text, /pedido real/);
+  assert.doesNotMatch(session.instructions, /Explora qué avanzó/);
+  assert.match(session.instructions, /cantidad.*fecha.*horari/);
+  assert.match(session.instructions, /salida de planta.*llegada a obra/);
+  assert.ok(ctx.logs.some(log => log.event === 'transcript.input_missing'));
+  assert.deepEqual(ctx.transcript.map(turn => turn.role), ['assistant']);
 });
 
 test('a trial keeps listening after an audio check and a thank you, then accepts a clear goodbye', async t => {

@@ -95,7 +95,6 @@ export class VoiceService {
   private readonly pending = new Map<VoiceCallContext, Promise<void>>();
   private readonly streams = new WeakSet<VoiceCallContext>();
   private readonly dirty = new WeakSet<VoiceCallContext>();
-  private trialClaimed = false;
   private readonly modes = new TransportModes(process.env.VOICE_TRANSPORT);
 
   constructor(
@@ -184,7 +183,7 @@ export class VoiceService {
     return process.env.OPENAI_LIVE_MODEL?.trim() || 'gpt-live-1.2';
   }
 
-  private get trialRequired() {
+  get trialRequired() {
     return process.env.AUTO_SEED_DEMO === 'true' || process.env.NODE_ENV === 'demo' ||
       Boolean(process.env.VOICE_ALLOWED_DESTINATION || process.env.VOICE_TRIAL_KEY);
   }
@@ -215,19 +214,41 @@ export class VoiceService {
       expected.length === given.length && timingSafeEqual(expected, given);
   }
 
+  private trialId(key: string) {
+    return 'voice-trial-' + createHash('sha256').update(key).digest('hex');
+  }
+
+  private async trialUsed(key: string) {
+    return Boolean(await this.prisma.auditLog.findUnique({
+      where: { id: this.trialId(key) }, select: { id: true },
+    }));
+  }
+
+  // Read-only check before claiming a waiting mission. Only createOutboundCall
+  // can consume the key, atomically with the provider request reservation.
+  async assertTrial(user: AuthUserContext, key: string, to: string): Promise<void> {
+    if (!this.trialRequired || !this.trialAuthorized(user, key) ||
+        !e164.test(to) || to !== process.env.VOICE_ALLOWED_DESTINATION?.trim()) {
+      throw new ForbiddenException('La llamada real requiere autorización de ensayo y el destino habilitado.');
+    }
+    if (this.getTransportMode(user.tenantId) !== 'real') {
+      throw new ConflictException('El modo de voz actual no permite llamadas reales.');
+    }
+    if (!this.isConfigured) throw new ServiceUnavailableException('Configuración de voz incompleta.');
+    if (await this.trialUsed(key)) throw new ConflictException('El ensayo ya tiene un intento. Consulta el historial.');
+  }
+
   // One database claim per trial key, even across simultaneous requests or a restart.
   // Never release the claim after an ambiguous response from the provider.
   private async claimTrial(tx: Prisma.TransactionClient, user: AuthUserContext, key: string, attemptId: string) {
     try {
       await tx.auditLog.create({ data: {
-        id: 'voice-trial-' + createHash('sha256').update(key).digest('hex'),
+        id: this.trialId(key),
         tenantId: user.tenantId, actorUserId: user.userId,
         action: 'VOICE_TRIAL_CLAIMED', payloadJson: { attemptId },
       } });
-      this.trialClaimed = true;
     } catch (error) {
       if ((error as { code?: string }).code === 'P2002') {
-        this.trialClaimed = true;
         throw new ConflictException('El ensayo ya tiene un intento. Consulta el historial.');
       }
       throw new ServiceUnavailableException('No se pudo registrar el ensayo. No se marcó.');
@@ -415,7 +436,8 @@ export class VoiceService {
     const restricted = real && this.trialRequired && !this.trialAuthorized(user, trialKey);
     const blockedReason = !configured ? 'Configuración de voz incompleta. Revisa los ajustes del servicio API.'
       : restricted ? 'Solo se permite el ensayo de voz autorizado. Para practicar, usa el simulador.'
-      : real && this.trialRequired && this.trialClaimed ? 'Ensayo ya utilizado. Consulta el intento registrado.' : null;
+      : real && this.trialRequired && trialKey && await this.trialUsed(trialKey)
+        ? 'Ensayo ya utilizado. Consulta el intento registrado.' : null;
     return {
       configured,
       requiresTrialKey: restricted && isAdmin && configured,

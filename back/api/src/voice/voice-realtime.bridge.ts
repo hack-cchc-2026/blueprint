@@ -45,11 +45,16 @@ function isAcknowledgement(reply: string) {
   return words.every(word => acknowledgements.has(word));
 }
 
+function supplierObjective(ctx?: VoiceCallContext) {
+  return /\b(?:despach|entreg|llegada|proveedor|salida de planta)/i.test(ctx?.objective ?? '');
+}
+
 function buildSystemInstructions(ctx?: VoiceCallContext): string {
   const base = [
     'Eres el asistente de voz de Destraba, una plataforma chilena de gestión de obras y destrabe de proyectos de construcción.',
     'Habla siempre en español natural de Chile, con tono profesional, claro, cordial y conciso (respuestas breves de 1 o 2 frases, ideales para teléfono).',
     'Ayuda a recopilar estado de avance, bloqueos, permisos o coordinaciones en obra.',
+    'No autorices compras, pagos ni sobrecostos. No des por recibido un material por una promesa de despacho.',
     'Cuando la persona se despida o pida terminar, delega el cierre al asistente de apoyo.',
     ctx?.trial
       ? 'Tras confirmar el cierre di solo «Gracias por tu tiempo, ¡chao!». No repitas el resumen.'
@@ -61,7 +66,9 @@ function buildSystemInstructions(ctx?: VoiceCallContext): string {
     base.push(
       'Es un ensayo con datos ficticios. No solicites datos privados ni hagas gestiones reales.',
       'Haz una sola pregunta por turno y espera la respuesta. Escucha, responde sus preguntas y adapta la siguiente pregunta a lo que te cuente.',
-      'Explora qué avanzó, qué le falta y cómo podría resolverlo. Si no hay bloqueos, pregunta por el siguiente hito.',
+      !ctx.objective || ctx.objective === trialObjective
+        ? 'Explora qué avanzó, qué le falta y cómo podría resolverlo. Si no hay bloqueos, pregunta por el siguiente hito.'
+        : 'Limítate al objetivo de este ensayo.',
       'Resume la propuesta y pide que la corrija o confirme. Espera su respuesta antes de ofrecer hablar de otro tema.',
       trialClosingRule,
     );
@@ -73,6 +80,13 @@ function buildSystemInstructions(ctx?: VoiceCallContext): string {
   }
   if (ctx?.objective) {
     base.push(`Objetivo específico de esta llamada: ${ctx.objective}`);
+    if (supplierObjective(ctx)) {
+      base.push(
+        'Para confirmar un despacho, pide al proveedor que indique la cantidad con su unidad, la fecha con día y mes y la franja horaria. Distingue salida de planta de llegada a obra y entrega parcial de total.',
+        'Pregunta solo por los datos que faltan, uno por turno. Repite lo entendido y espera que lo valide o corrija. Si solo indica disponibilidad, duda o rechaza el pedido, no infieras un acuerdo.',
+        'Si pide que no lo contacten de nuevo, respeta su decisión y despídete.',
+      );
+    }
   }
 
   return base.join(' ');
@@ -80,6 +94,9 @@ function buildSystemInstructions(ctx?: VoiceCallContext): string {
 
 function buildGreetingPrompt(ctx?: VoiceCallContext): string {
   if (ctx?.trial) {
+    if (supplierObjective(ctx)) {
+      return 'Preséntate como asistente de IA de Dextraba. Explica que es una prueba de coordinación de obra que no genera un pedido real. Pregunta si pueden simular la entrega indicada en tu objetivo y espera su respuesta.';
+    }
     const opening = !ctx.objective || ctx.objective === trialObjective
       ? 'Pregunta «¿Cómo les fue hoy en la obra?»'
       : 'Haz una pregunta abierta sobre el objetivo de la llamada sin leer las instrucciones.';
@@ -180,6 +197,9 @@ export function attachVoiceMediaStreamServer(app: INestApplication): void {
 
     function finishSession() {
       if (phase === 'closed') return;
+      if (phase === 'closing' && !callContext.transcript.some(turn => turn.role === 'user' && turn.text.trim())) {
+        log('transcript.input_missing');
+      }
       phase = 'closed';
       clearTimers();
       if (live.readyState === WebSocket.OPEN || live.readyState === WebSocket.CONNECTING) {
