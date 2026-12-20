@@ -15,3 +15,11 @@ El panel del servicio independiente usa la API de obra y un trabajador de WhatsA
 ## Pruebas sin proveedores externos
 
 Desde la raíz, ejecutar `node --test qa/hosted-supply.test.cjs` y `sh qa/rehearse-hosted.sh`. La segunda prueba usa la red interna de QA, una base desechable y dobles de WhatsApp y Twilio. Verifica acceso, concurrencia, creación y activación, respuestas naturales, consulta sin cantidades, aviso y cierre. Los dobles no se incluyen en la imagen de producción.
+
+## Respuestas tardías y línea ocupada
+
+La revisión conserva las preguntas que sigan pendientes dentro de su plazo. Al volver a vincular, el trabajador comprueba la reserva y la ventana en Redis antes de recuperar el último texto directo del contacto pendiente. Nunca reenvía la consulta.
+
+Una llamada que terminó con estado `busy`, sin conversación ni flujo de audio, admite una segunda marcación únicamente mediante la acción autenticada `POST /retry-busy` y con autorización expresa del operador. El sistema verifica el intento original y registra una segunda reserva única. No hay reintento automático ni nuevo aviso al equipo.
+
+Las variantes `QA_LATE_REPLY=true sh qa/rehearse-hosted.sh` y `QA_BUSY_RETRY=true sh qa/rehearse-hosted.sh` reproducen la respuesta de terreno posterior al aviso y dos solicitudes simultáneas de segundo intento en la red aislada de QA.

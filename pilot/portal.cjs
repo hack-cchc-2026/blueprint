@@ -107,7 +107,16 @@ async function attach(app, stop) {
     if (!action || !(await device()).connected) return;
     if (action === 'availability') return monitor.requestAvailability(ctx,cases[0].id,key,{});
     // Never retry an uncertain provider submission, including across restarts.
-    const won = await db.$executeRaw`UPDATE "PilotRun" SET claimed=TRUE WHERE id AND NOT stopped AND NOT claimed`;
+    // Let the scheduler release its lease before consuming the one-shot claim.
+    // Reserve the next few seconds for the operator trial in the same transaction.
+    const won = await db.$transaction(async tx => {
+      const slot = await tx.supplyCase.updateMany({where:{id:cases[0].id,projectId:plan.projectId,
+        ruleId:plan.ruleId,missionId:cases[0].missionId,stage:'CONTACT_SUPPLIER',leaseUntil:null,
+        mission:{status:'TRIAL_READY'},steps:{none:{channel:'CALL'}}},
+        data:{nextCheckAt:new Date(Date.now()+30000)}});
+      if (!slot.count) return 0;
+      return tx.$executeRaw`UPDATE "PilotRun" SET claimed=TRUE WHERE id AND NOT stopped AND NOT claimed`;
+    });
     if (won && !expired()) await monitor.trial(ctx,cases[0].missionId,key,{});
   }
   let busy = false;
@@ -140,6 +149,20 @@ async function attach(app, stop) {
     timer.unref();
     setTimeout(stop,Math.max(0,Date.parse(expires)-Date.now())).unref();
   }
+  // Operator-only report. Read just the responses associated with this run.
+  // Do not expose unrelated chats, the device session or provider credentials.
+  async function report() {
+    const run = await read();
+    if (!run?.claimed) throw Error('No call');
+    const {plan,ctx} = run;
+    const cases = await monitor.list(ctx,plan.projectId);
+    if (cases.length!==1 || cases[0].simulated || cases[0].ruleId !== plan.ruleId ||
+        cases[0].constraintIds.length!==1 || cases[0].constraintIds[0]!==plan.constraintId)
+      throw Error('Scope');
+    const replies = cases[0].steps.filter(s=>s.status==='REPLIED' && s.evidence &&
+      ['FIELD_WORKER','FIELD_CLARIFY','WAREHOUSE_KEEPER','SUPPLIER_CALL','SUPPLIER_CALL_RETRY'].includes(s.stage));
+    return replies.map(s=>({role:s.stage,text:s.evidence.slice(0,2000)}));
+  }
   async function status() {
     const run = await read();
     const closed = expired() || !!run?.stopped;
@@ -165,6 +188,7 @@ async function attach(app, stop) {
     if (req.method === 'GET' && req.path === '/') return res.type('html').send(html);
     if (!authorized(req.headers.authorization,env.PILOT_OPERATOR_KEY)) return res.sendStatus(401);
     try {
+      if (req.method === 'GET' && req.path === '/report') return res.json(await report());
       if (req.method === 'GET' && req.path === '/status') return res.json(await status());
       if (req.method !== 'POST' || !['/start','/pause','/retry-busy'].includes(req.path)) return res.sendStatus(404);
       const ok = await exclusive(req.path === '/start' ? start : req.path === '/retry-busy' ? retryBusy : async () => pause(await read()));

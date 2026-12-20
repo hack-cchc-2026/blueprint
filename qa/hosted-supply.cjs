@@ -16,6 +16,11 @@ Object.assign(env,{
   SUPPLY_FIELD_WORKER_PHONE:'+56900000002',SUPPLY_WAREHOUSE_KEEPER_PHONE:'+56900000003',SUPPLY_SITE_CHIEF_PHONE:'+56900000004',
   TWILIO_API_KEY_SID:'SK'+'d'.repeat(32),TWILIO_API_KEY_SECRET:'fixture',TWILIO_ACCOUNT_SID:'AC'+'e'.repeat(32),TWILIO_PHONE_NUMBER:'+56900000005'
 });
+const busy = env.QA_BUSY_RETRY === 'true';
+if (busy) {
+  const schedule = global.setInterval;
+  global.setInterval = (fn, ms, ...args) => schedule(fn, ms===5000?750:ms===15000?2000:ms, ...args);
+}
 const late = env.QA_LATE_REPLY === 'true';
 const received = [];
 const dials = [];
@@ -60,31 +65,46 @@ async function test() {
   assert.deepEqual(r.map(x=>x.status).sort(),[204,409]);
   assert.equal((await call('start','POST')).status,204);
   for(let i=0;i<36;i++){
-    await delay(5000);
+    await delay(busy ? 1500 : 5000);
+    if (busy) {
+      const db = new (require('@prisma/client').PrismaClient)();
+      await db.supplyCase.updateMany({where:{leaseUntil:null,OR:[{stage:'REVIEW'},{mission:{status:'WAITING_REPLY'}}]},data:{nextCheckAt:new Date()}});
+      await db.$disconnect();
+    }
     const d=await (await call('status')).json();
     console.log('Pilot',d.enabled,d.cases.map(c=>[c.stage,c.steps.map(s=>s.stage+'='+s.status).join(',')]),d.calls.length);
-    if(dials.length && received.includes('56900000004') && d.calls[0]?.ended && d.cases[0].stage==='REVIEW') {
-      assert.ok(d.cases[0].steps.some(s=>s.stage==='SUPPLIER_CALL' && s.status==='REPLIED'));
+    if(busy && d.calls.length===1 && d.calls[0].ended && d.cases[0].stage==='REVIEW' && received.includes('56900000004')){
+      const retries=await Promise.all([call('retry-busy','POST'),call('retry-busy','POST')]);
+      assert.deepEqual(retries.map(x=>x.status).sort(),[204,409]);
+      continue;
+    }
+    if((!busy || dials.length===2) && dials.length && received.includes('56900000004') && d.calls[0]?.ended && d.cases[0].stage==='REVIEW') {
+      assert.ok(d.cases[0].steps.some(s=>s.stage===(busy?'SUPPLIER_CALL_RETRY':'SUPPLIER_CALL') && s.status==='REPLIED'));
       break;
     }
     if(d.calls.length && !d.calls[0].ended){
       const db=new (require('@prisma/client').PrismaClient)();
-      const row=await db.voiceCall.findFirst();
+      const row=await db.voiceCall.findFirst({orderBy:{createdAt:'desc'}});
       const call=row.payload;
       assert.match(call.objective,/No menciones ni solicites cantidades/);
       assert.doesNotMatch(call.objective,/34 unidades/);
       call.endedAt=new Date().toISOString();call.status='completed';
       call.transcript=[{role:'user',text:'Tengo disponibilidad para el jueves',timestamp:call.endedAt}];
       call.logs.push({source:'openai',event:'session.closed',timestamp:call.endedAt});
+      if(busy && d.calls.length===1){call.status='busy';call.transcript=[];call.logs=[]}
       await db.voiceCall.update({where:{id:row.id},data:{payload:call}});
       await db.$disconnect();
     }
   }
   const final=await (await call('status')).json();
-  assert.ok(final.cases[0].steps.some(s=>s.stage==='SUPPLIER_CALL' && s.status==='REPLIED'));
+  assert.ok(final.cases[0].steps.some(s=>s.stage===(busy?'SUPPLIER_CALL_RETRY':'SUPPLIER_CALL') && s.status==='REPLIED'));
   if(late)assert.ok(final.cases[0].steps.some(s=>s.stage==='AVAILABILITY_REQUEST'));
-  assert.deepEqual(dials,['+56900000001']);
+  assert.equal((await call('retry-busy','POST')).status,409);
+  assert.deepEqual(dials,Array(busy?2:1).fill('+56900000001'));
   assert.deepEqual(received.sort(),['56900000002','56900000003','56900000004']);
+  const evidence=await (await call('report')).json();
+  assert.equal(evidence.length,3);
+  assert.ok(evidence.some(s=>s.text==='Tengo disponibilidad para el jueves'));
   assert.equal((await call('pause','POST')).status,204);
   assert.equal((await call('start','POST')).status,409);
   console.log('PASS hosted pilot');
