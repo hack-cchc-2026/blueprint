@@ -23,6 +23,7 @@ enum ProjectRole {
   WAREHOUSE_KEEPER
   PROCUREMENT
   OPERATOR
+  FIELD_WORKER
   AUDITOR_ITO
 }
 
@@ -139,6 +140,7 @@ model RefreshToken {
 }
 
 model Project {
+  supplyCases SupplyCase[]
   lookaheadState LookaheadState?
   id                String   @id @default(cuid())
   tenantId          String
@@ -454,6 +456,7 @@ model UfDailyRate {
 }
 
 model PlanningConstraint {
+  supplySupplier String?
   slipKnown Boolean @default(true)
   estimateEvidence String?
   supplyState String?
@@ -573,6 +576,12 @@ model NotificationRule {
 }
 
 model AutomationRule {
+  continuous Boolean @default(false)
+  armedByUserId String?
+  armedModes Json?
+  nextScanAt DateTime?
+  supplyCases SupplyCase[]
+  @@index([continuous, enabled, nextScanAt])
   id                  String    @id @default(cuid())
   tenantId            String
   projectId           String?
@@ -631,6 +640,7 @@ model AutomationRun {
 }
 
 model AgentMission {
+  supplyCase SupplyCase?
   id                 String    @id @default(cuid())
   tenantId           String
   projectId          String?
@@ -841,4 +851,62 @@ model DecisionNotification {
 
   @@unique([tenantId, projectId, decisionId])
   @@index([status, availableAt])
+}
+
+// A case outlives a timer tick, an API replica and the commercial contact attempt.
+model SupplyCase {
+  id String @id @default(cuid())
+  tenantId String
+  projectId String
+  project Project @relation(fields: [tenantId,projectId], references: [tenantId,id], onDelete: Cascade)
+  ruleId String
+  rule AutomationRule @relation(fields: [tenantId,ruleId], references: [tenantId,id], onDelete: Restrict)
+  sourceRuleIds String[]
+  caseKey String
+  missionId String?
+  mission AgentMission? @relation(fields: [tenantId,missionId], references: [tenantId,id], onDelete: NoAction)
+  constraintIds String[]
+  orderId String?
+  title String
+  material String
+  supplier String?
+  unit String
+  remaining Float
+  available Float
+  audience Json
+  stage String @default("CHECK_STOCK")
+  owner String
+  detail String
+  proposal Json?
+  folio String?
+  nextCheckAt DateTime?
+  leaseUntil DateTime?
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+  steps SupplyStep[]
+  @@unique([tenantId,projectId,caseKey])
+  @@unique([tenantId,missionId])
+  @@unique([tenantId,projectId,id])
+  @@index([nextCheckAt])
+}
+
+model SupplyStep {
+  id String @id @default(cuid())
+  tenantId String
+  projectId String
+  caseId String
+  coordination SupplyCase @relation(fields: [tenantId,projectId,caseId], references: [tenantId,projectId,id], onDelete: Cascade)
+  stage String
+  channel String
+  status String
+  detail String
+  reference String? @unique
+  destination String?
+  providerJobId String?
+  deadline DateTime?
+  evidence String?
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+  @@unique([caseId,stage,channel])
+  @@index([tenantId,projectId,caseId])
 }
