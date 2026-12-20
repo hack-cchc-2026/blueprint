@@ -1,6 +1,7 @@
 const { PrismaClient } = require('@prisma/client');
 const { execFileSync } = require('node:child_process');
 const prisma = new PrismaClient();
+const { reconcileLookahead, migration } = require('./reconcile-lookahead.cjs');
 
 function migrate(...args) {
   execFileSync('prisma', ['migrate', ...args], { stdio: 'inherit' });
@@ -28,6 +29,9 @@ async function main() {
     if (!role.length) throw new Error('Falta el rol de empresa del esquema anterior.');
     migrate('resolve', '--applied', '0001_baseline');
     if (matches(fromMain)) migrate('resolve', '--applied', '0002_main');
+  }
+  if (names.includes('_prisma_migrations') && await reconcileLookahead(prisma)) {
+    migrate('resolve', '--applied', migration);
   }
   migrate('deploy');
 }
