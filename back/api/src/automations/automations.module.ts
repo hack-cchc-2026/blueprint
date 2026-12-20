@@ -1,3 +1,4 @@
+import { SupplyMonitor } from './supply-monitor';
 import { Global, Module, forwardRef } from '@nestjs/common';
 import { ContactsModule } from '../contacts/contacts.module';
 import { GovernanceModule } from '../governance/governance.module';
@@ -15,7 +16,7 @@ import { AutomationsService } from './automations.service';
     forwardRef(() => WhatsappModule),
   ],
   controllers: [AutomationsController],
-  providers: [AutomationsService],
+  providers: [AutomationsService, SupplyMonitor],
   exports: [AutomationsService],
 })
 export class AutomationsModule {}

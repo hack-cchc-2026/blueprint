@@ -421,6 +421,19 @@ export class WhatsappService implements OnModuleInit, OnModuleDestroy {
     const senderRef = (msg.isGroup && msg.author) || msg.from;
     // LIDs and group identifiers are not telephone numbers.
     const digits = /^(\d+)@c\.us$/.exec(senderRef)?.[1];
+    if (!projectId && !msg.isGroup && digits && msg.body) {
+      // A shared worker may have no project code. Never infer the site from a phone alone.
+      const refs = msg.body.toUpperCase().match(/#D[A-F0-9]{8}\b/g);
+      if (refs?.length === 1) {
+        const step = await this.prisma.supplyStep.findFirst({
+          where: { tenantId, reference: refs[0], channel: 'WHATSAPP', coordination: {
+            project: { status: 'ACTIVE' }, NOT: { caseKey: { startsWith: 'sim/' } },
+          } },
+          select: { projectId: true, destination: true },
+        });
+        if (step?.destination?.replace(/\D/g, '') === digits) projectId = step.projectId;
+      }
+    }
     const matchedUser = digits ? await this.prisma.user.findFirst({
       where: { tenantId, isActive: true, phone: { in: [digits, `+${digits}`] } },
       select: { fullName: true },
@@ -433,6 +446,13 @@ export class WhatsappService implements OnModuleInit, OnModuleDestroy {
         select: { id: true, isHseCritical: true, rawText: true, projectId: true, senderName: true },
       });
       if (existing) {
+        // The same inbound job may retry after storing the event but before its receipt.
+        if (!msg.isGroup && digits && existing.projectId && /#D[A-F0-9]{8}\b/i.test(existing.rawText)) {
+          await this.automationsService?.handleInboundWhatsappReply({
+            tenantId, projectId: existing.projectId, chatId: msg.from,
+            isGroup: false, fromPhone: digits, text: existing.rawText,
+          });
+        }
         // Recover an interrupted ingest between storing the message and committing its alert.
         if (existing.isHseCritical) await this.evaluateOperationalSignal({
           tenantId, projectId: existing.projectId, senderName: existing.senderName || 'WhatsApp',
@@ -525,8 +545,9 @@ export class WhatsappService implements OnModuleInit, OnModuleDestroy {
       },
     });
 
+    let correlated = false;
     if (digits && projectId && !msg.isGroup) {
-      await this.automationsService
+      correlated = await this.automationsService
         ?.handleInboundWhatsappReply({
           tenantId,
           projectId,
@@ -535,10 +556,10 @@ export class WhatsappService implements OnModuleInit, OnModuleDestroy {
           fromPhone: digits,
           text: rawText,
         })
-        .catch(() => false);
+        .catch(() => false) ?? false;
     }
 
-    await this.evaluateOperationalSignal({
+    if (!correlated || isHse) await this.evaluateOperationalSignal({
       tenantId,
       projectId,
       senderName: resolvedSenderName,
@@ -546,7 +567,7 @@ export class WhatsappService implements OnModuleInit, OnModuleDestroy {
       sourceRef: `WA-${msg.externalId.slice(-6)}`,
     }).catch(error => { if (isHse) throw error; });
 
-    if (savedEvent?.id && projectId) {
+    if (savedEvent?.id && projectId && (!correlated || isHse)) {
       void this.automationsService
         ?.triggerByEvent({
           tenantId,
@@ -658,10 +679,13 @@ export class WhatsappService implements OnModuleInit, OnModuleDestroy {
   async sendMessage(
     ctx: AuthUserContext,
     input: unknown,
-    opts?: { skipOperationalSignals?: boolean; forceSim?: boolean; simulationId?: string; dispatchJobId?: string; dispatchSessionId?: string },
+    opts?: { supply?:boolean; expectedSender?:string; skipOperationalSignals?: boolean; forceSim?: boolean; simulationId?: string; dispatchJobId?: string; dispatchSessionId?: string },
   ) {
-    if (!this.canSend(ctx)) throw new ForbiddenException('No tienes permiso para enviar por WhatsApp.');
     const transportMode = this.modes.forRequest(ctx.tenantId, input, opts?.forceSim);
+    // Only a server-side simulation can run in a tenant without a WhatsApp session.
+    if (!this.canSend(ctx) && !(transportMode === 'sim' && opts?.supply && opts.forceSim && opts.simulationId)) {
+      throw new ForbiddenException('No tienes permiso para enviar por WhatsApp.');
+    }
     if (transportMode === 'real' && process.env.NODE_ENV === 'demo') {
       throw new ForbiddenException('WhatsApp real está restringido en la demo. Usa el simulador.');
     }
@@ -740,6 +764,9 @@ export class WhatsappService implements OnModuleInit, OnModuleDestroy {
         ? 'Falta vincular WhatsApp.' : 'WhatsApp no está conectado. Verifica el vínculo antes de enviar.');
     }
     if (!projectId) throw new BadRequestException('Selecciona la obra del mensaje.');
+    if (opts?.expectedSender && state.info?.number?.replace(/\D/g,'')!==opts.expectedSender) {
+      throw new ConflictException('Cambió el emisor de WhatsApp.');
+    }
     if (opts?.dispatchJobId && (opts.dispatchSessionId !== state.sessionId ||
         this.getTransportMode(ctx.tenantId) !== transportMode)) {
       throw new ConflictException('Cambió la conexión de WhatsApp. Vuelve a abrir la solicitud.');

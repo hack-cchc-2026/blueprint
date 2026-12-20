@@ -3,12 +3,14 @@ import {
   Controller,
   Delete,
   Get,
+  Headers,
   Param,
   Patch,
   Post,
   Query,
   UseGuards,
 } from '@nestjs/common';
+import { SupplyMonitor } from './supply-monitor';
 import { AutomationsService } from './automations.service';
 import { JwtAuthGuard } from '../common/guards/jwt-auth.guard';
 import { RolesGuard } from '../common/guards/roles.guard';
@@ -18,11 +20,28 @@ import type { AuthUserContext } from '../common/tenant-context';
 @Controller('automations')
 @UseGuards(JwtAuthGuard, RolesGuard)
 export class AutomationsController {
-  constructor(private readonly automationsService: AutomationsService) {}
+  constructor(private readonly automationsService: AutomationsService, private readonly supply: SupplyMonitor) {}
 
   @Get('catalog')
-  getCatalog() {
-    return this.automationsService.getCatalog();
+  getCatalog(@CurrentUser() user: AuthUserContext) {
+    return this.automationsService.getCatalog(user);
+  }
+
+  @Get('supply')
+  supplyCases(@CurrentUser() user: AuthUserContext, @Query('projectId') projectId: string) {
+    return this.supply.list(user, projectId);
+  }
+
+  @Post('supply/:id/action')
+  changeSupply(@CurrentUser() user: AuthUserContext, @Param('id') id: string,
+    @Body() body: {action?:string;reason?:string}) {
+    return this.supply.action(user, id, body);
+  }
+
+  @Post('missions/:id/trial-call')
+  trial(@CurrentUser() user: AuthUserContext, @Param('id') id: string, @Headers('x-voice-trial-key') key: string,
+    @Body() body: unknown) {
+    return this.supply.trial(user,id,key,body);
   }
 
   @Get()
