@@ -52,15 +52,27 @@ try {
   assert.deepEqual((await read()).workingHoursJson, {...workingHours,start:'05:40',end:'16:40'});
   console.log('Projects · published costs, concurrent project edits and partial schedule changes passed');
 
-  const building = {code:' QA ',name:'Torre A',floors:5};
+  const building = {code:' QA ',name:'Torre A',floors:5,location:' Acceso norte ',latitude:-33.45,longitude:-70.65};
+  await request(admin,path+'/buildings',{...building,longitude:null},'POST',400);
   await race([' QA ','qa'].map(code => request(admin,path+'/buildings',{...building,code},'POST',null)), [201,409]);
   const [tower] = (await read()).buildings;
+  assert.deepEqual([tower.location,tower.latitude,tower.longitude],['Acceso norte',-33.45,-70.65]);
   const buildingPath = '/buildings/' + tower.id;
+  for (const invalid of [{latitude:null},{longitude:0},{latitude:86,longitude:0},{latitude:0,longitude:181}]) {
+    await patch(buildingPath,invalid,400);
+  }
   await race([6,7].map(floors => patch(buildingPath,{floors,expectedUpdatedAt:tower.updatedAt},null)), [200,409]);
   const remove = (href, stamp, code) => request(admin, href + '?expectedUpdatedAt=' + encodeURIComponent(stamp),
     undefined, 'DELETE', code);
   await remove(path + buildingPath,tower.updatedAt,409);
+  const [edited] = (await read()).buildings;
+  assert.deepEqual([edited.latitude,edited.longitude],[-33.45,-70.65]);
+  await patch(buildingPath,{latitude:0,longitude:0});
+  const [moved] = (await read()).buildings;
+  assert.deepEqual([moved.latitude,moved.longitude,moved.location],[0,0,'Acceso norte']);
+  await patch(buildingPath,{latitude:null,longitude:null,location:null});
   const [updated] = (await read()).buildings;
+  assert.deepEqual([updated.latitude,updated.longitude,updated.location],[null,null,null]);
   await remove(initialPath + buildingPath,updated.updatedAt,404);
   await remove(path + buildingPath,updated.updatedAt,200);
   assert.deepEqual((await read()).buildings,[]);
@@ -102,7 +114,7 @@ try {
   await receive(original,404);
   const entries = await db.auditLog.findMany({where:scope,orderBy:{createdAt:'asc'}});
   assert.equal(entries.filter(e => e.action === 'MATERIAL_RECEIVED').length,3);
-  assert.equal(entries.length,10);
+  assert.equal(entries.length,12);
   for (const [i,entry] of entries.entries()) {
     assert.equal(entry.prevHash,i ? entries[i-1].entryHash : 'GENESIS');
     assert.ok(entry.entryHash && entry.folio && entry.actorUserId === user.id);

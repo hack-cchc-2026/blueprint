@@ -31,6 +31,7 @@ async function bootstrap() {
       // WhatsApp IDs can contain ":" which is reserved by BullMQ.
       jobId: 'wa-' + Buffer.from(data.externalId).toString('base64url'),
     }),
+    redis,
   );
 
   // Never replay a stalled outbound job whose provider result is unknown.

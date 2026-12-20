@@ -1,5 +1,6 @@
 import { useEffect, useState } from 'react';
-import { Radio, ExternalLink, FileText, Image as ImageIcon, MessageSquare, Mic, RefreshCw, Send, Sparkles } from 'lucide-react';
+import { Radio, ExternalLink, FileText, MessageSquare, Mic, RefreshCw, Send, Sparkles } from 'lucide-react';
+import { ViewSkeleton } from '../industrial/ViewSkeleton';
 import { api, type ProjectItem, type WaMediaInfo, type WaMessageItem, type WaStatusResponse } from '../lib/api';
 
 export function waDeliveryText(result: Awaited<ReturnType<typeof api.waSendStatus>>, mode?: 'real' | 'sim') {
@@ -78,10 +79,7 @@ export function WaMediaAttachment({ eventId, media }: { eventId: string; media: 
       {media.kind === 'image' && (
         <div>
           {loading ? (
-            <div className="flex items-center gap-2 text-[12px] text-[#6B7280] py-2">
-              <ImageIcon className="w-4 h-4" strokeWidth={1.75} />
-              Cargando imagen...
-            </div>
+            <ViewSkeleton view="image" label="Cargando imagen…" />
           ) : loadError || !objectUrl ? (
             <p className="text-[12px] text-[#B42318]">No se pudo cargar la imagen adjunta.</p>
           ) : (
@@ -104,7 +102,7 @@ export function WaMediaAttachment({ eventId, media }: { eventId: string; media: 
             <span className="font-numeric text-[#6B7280]">({formatBytes(media.filesize)})</span>
           </div>
           {loading ? (
-            <div className="text-[12px] text-[#6B7280]">Cargando audio...</div>
+            <ViewSkeleton view="audio" label="Cargando audio…" />
           ) : loadError || !objectUrl ? (
             <p className="text-[12px] text-[#B42318]">No se pudo cargar el audio adjunto.</p>
           ) : (
@@ -198,7 +196,7 @@ const STATUS_BADGE: Record<string, { label: string; style: string }> = {
 export function WhatsappPanel({ mode, projects }: { mode: 'real' | 'sim'; projects: ProjectItem[] }) {
   const [status, setStatus] = useState<WaStatusResponse | null>(null);
   const [projectId, setProjectId] = useState(projects.length === 1 ? projects[0].id : '');
-  const [messages, setMessages] = useState<WaMessageItem[]>([]);
+  const [messages, setMessages] = useState<WaMessageItem[]>();
   const [to, setTo] = useState('+569');
   const [body, setBody] = useState('');
   const [sending, setSending] = useState(false);
@@ -230,7 +228,6 @@ export function WhatsappPanel({ mode, projects }: { mode: 'real' | 'sim'; projec
           setMessagesError(false);
         }).catch(() => {
           if (controller.signal.aborted) return;
-          setMessages([]);
           setMessagesError(true);
         }),
       ]);
@@ -304,17 +301,19 @@ export function WhatsappPanel({ mode, projects }: { mode: 'real' | 'sim'; projec
               <RefreshCw size={15} /> Actualizar
             </button>
           </div>
-          <div>
+          {status && <div>
             <span className={`px-2.5 py-1 rounded-[4px] border text-[12px] font-medium ${badge.style}`}>
-              {status?.transportMode === 'sim' ? 'Simulador' : badge.label}
+              {status.transportMode === 'sim' ? 'Simulador' : badge.label}
             </span>
-          </div>
+          </div>}
 
           {statusError ? (
             <p role="alert" className="text-[13px] text-[#B42318]">
               No se pudo consultar la conexión. Se volverá a intentar automáticamente.
             </p>
-          ) : status?.blockedReason ? (
+          ) : !status ? (
+            <ViewSkeleton view="rows" count={2} label="Cargando conexión de WhatsApp…" />
+          ) : status.blockedReason ? (
             <p role="status" className="text-sm">{status.blockedReason}</p>
           ) : status?.canLink && status.qrDataUrl && status.status === 'QR_READY' ? (
             <div className="flex flex-col items-center p-4 rounded-[6px] bg-[#F6F5F1] border border-[#E2E0D8]">
@@ -407,18 +406,20 @@ export function WhatsappPanel({ mode, projects }: { mode: 'real' | 'sim'; projec
 
         <div className="dx-card dx-dev-panel">
           <div className="dx-panel-heading">
-            <h2><MessageSquare size={19}/>Últimos mensajes recibidos ({messages.length})</h2>
+            <h2><MessageSquare size={19}/>Últimos mensajes recibidos{messages && ` (${messages.length})`}</h2>
           </div>
           {messagesError && (
             <p role="alert" className="text-[13px] text-[#B42318]">No se pudo actualizar la bandeja de mensajes.</p>
           )}
-          {!messagesError && messages.length === 0 ? (
+          {!messages && !messagesError ? (
+            <ViewSkeleton view="rows" label="Cargando mensajes…" />
+          ) : !messagesError && messages?.length === 0 ? (
             <div className="flex-1 flex items-center justify-center text-[13px] text-[#6B7280] py-10">
               No hay mensajes de WhatsApp disponibles para tu cuenta.
             </div>
           ) : (
             <div className="dx-dev-messages">
-              {messages.map((m) => (
+              {messages?.map((m) => (
                 <div
                   key={m.id}
                   className="space-y-1"

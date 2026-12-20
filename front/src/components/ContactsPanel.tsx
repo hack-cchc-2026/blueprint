@@ -26,6 +26,7 @@ import {
   type UpsertContactPayload,
 } from '../lib/api';
 import { reveal } from '../industrial/motion';
+import { ViewSkeleton } from '../industrial/ViewSkeleton';
 import '../industrial/contacts.css';
 import { DropdownSelect } from './DropdownSelect';
 import { contactChannels } from '@shared/contact-phone';
@@ -148,6 +149,8 @@ export function ContactsPanel({
 }: ContactsPanelProps) {
   const [contacts, setContacts] = useState<ExternalContactItem[]>([]);
   const [loading, setLoading] = useState(true);
+  const initialLoad = loading && contacts.length === 0;
+  const withCount = (label: string, count: number) => initialLoad ? label : `${label} (${count})`;
   const [error, setError] = useState<string | null>(null);
   const [showChannelErrors, setShowChannelErrors] = useState(false);
   const [notice, setNotice] = useState<string | null>(null);
@@ -461,8 +464,8 @@ export function ContactsPanel({
               value={smartFilter} onChange={(value) => setSmartFilter(value as SmartFilter)}
               options={[
                 { value: 'ALL', label: 'Todos los contactos' },
-                { value: 'PENDING_PO', label: 'OC sin despacho (' + counts.pendingPo + ')' },
-                { value: 'ACTIVE_MISSIONS', label: 'En seguimiento (' + counts.activeMissions + ')' },
+                { value: 'PENDING_PO', label: withCount('OC sin despacho', counts.pendingPo) },
+                { value: 'ACTIVE_MISSIONS', label: withCount('En seguimiento', counts.activeMissions) },
               ]}
             />
           </div>
@@ -473,7 +476,7 @@ export function ContactsPanel({
               value={selectedType} onChange={setSelectedType}
               options={[
                 { value: '', label: 'Todas las etiquetas' },
-                ...CONTACT_TYPES.map(t => ({ value: t.value, label: t.label + ' (' + (counts.byType[t.value] || 0) + ')' })),
+                ...CONTACT_TYPES.map(t => ({ value: t.value, label: withCount(t.label, counts.byType[t.value] || 0) })),
               ]}
             />
           </div>
@@ -492,24 +495,23 @@ export function ContactsPanel({
           )}
         </div>
 
-        <div className="dx-contact-result">
-          <div role="status">
-            <strong>{visibleContacts.length} {visibleContacts.length === 1 ? 'contacto' : 'contactos'}</strong>
-            {filterLabels.length > 0 && <span> · {filterLabels.join(' · ')}</span>}
-            {selectedProjectId && <p>Incluye los contactos compartidos entre obras.</p>}
-          </div>
-          {filtered && (
-            <button type="button" onClick={clearFilters}>
-              <X size={15} /> Limpiar filtro
-            </button>
-          )}
-        </div>
-
-          {loading ? (
-            <div role="status" className="p-10 text-center text-[14px] text-[#6B7280]">
-              Cargando contactos...
+        {initialLoad ? (
+          <ViewSkeleton view="contact-list" label="Cargando contactos…" />
+        ) : <>
+          <div className="dx-contact-result">
+            <div role="status">
+              <strong>{visibleContacts.length} {visibleContacts.length === 1 ? 'contacto' : 'contactos'}</strong>
+              {filterLabels.length > 0 && <span> · {filterLabels.join(' · ')}</span>}
+              {selectedProjectId && <p>Incluye los contactos compartidos entre obras.</p>}
             </div>
-          ) : visibleContacts.length === 0 ? (
+            {filtered && (
+              <button type="button" onClick={clearFilters}>
+                <X size={15} /> Limpiar filtro
+              </button>
+            )}
+          </div>
+
+          {visibleContacts.length === 0 ? (
             <div className="px-4 py-9 text-center space-y-2.5">
               <BookUser className="w-9 h-9 text-[#9CA3AF] mx-auto" strokeWidth={1.5} />
               <div className="text-[15px] font-medium text-[#17191C]">
@@ -643,6 +645,7 @@ export function ContactsPanel({
               </table>
             </div>
           )}
+        </>}
       </section>
 
       <dialog

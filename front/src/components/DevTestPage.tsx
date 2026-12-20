@@ -3,6 +3,7 @@ import { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { ArrowLeft, ArrowLeftRight, MessageSquare, PhoneCall, Terminal } from 'lucide-react';
 import { api, type AuthUser, type ProjectItem } from '../lib/api';
 import { Brand } from '../industrial/Navigation';
+import { ViewSkeleton } from '../industrial/ViewSkeleton';
 import '../industrial/dev-test.css';
 import { VoicePanel } from './VoicePanel';
 import { WhatsappPanel } from './WhatsappPanel';
@@ -23,7 +24,7 @@ function TransportMode({
   onChange,
 }: {
   channel: DevChannelTab;
-  mode?: 'real' | 'sim';
+  mode?: 'real' | 'sim' | null;
   canSwitch: boolean;
   switching: boolean;
   onChange: (next: 'real' | 'sim') => Promise<void>;
@@ -90,8 +91,8 @@ function SignalDrawing() {
 
 export function DevTestPage({ user, projects, onBackToApp }: DevTestPageProps) {
   const [channel, setChannel] = useState<DevChannelTab>('voice');
-  const [voiceMode, setVoiceMode] = useState<'real' | 'sim'>();
-  const [waMode, setWaMode] = useState<'real' | 'sim'>();
+  const [voiceMode, setVoiceMode] = useState<'real' | 'sim' | null>();
+  const [waMode, setWaMode] = useState<'real' | 'sim' | null>();
   const [switching, setSwitching] = useState(false);
   const [error, setError] = useState('');
   const canSwitch = user.tenantRole === 'TENANT_ADMIN';
@@ -102,18 +103,16 @@ export function DevTestPage({ user, projects, onBackToApp }: DevTestPageProps) {
   }, [channel, currentMode]);
 
   useEffect(() => {
+    let active = true;
     void api
       .voiceStatus()
-      .then((s) => {
-        if (s.transportMode) setVoiceMode(s.transportMode);
-      })
-      .catch(() => setError('No se pudo consultar el modo de voz. Actualiza la página.'));
+      .then(s => { if (active) setVoiceMode(s.transportMode ?? null); })
+      .catch(() => { if (active) setVoiceMode(null); });
     void api
       .waStatus()
-      .then((s) => {
-        setWaMode(s.transportMode);
-      })
-      .catch(() => setError('No se pudo consultar el modo de WhatsApp. Actualiza la página.'));
+      .then(s => { if (active) setWaMode(s.transportMode ?? null); })
+      .catch(() => { if (active) setWaMode(null); });
+    return () => { active = false; };
   }, []);
 
   async function toggleVoiceMode(next: 'real' | 'sim') {
@@ -196,9 +195,24 @@ export function DevTestPage({ user, projects, onBackToApp }: DevTestPageProps) {
           </p>
         )}
         <div ref={content} className="min-w-0">
-          {channel === 'voice'
-            ? voiceMode && <VoicePanel key={voiceMode} projects={projects} mode={voiceMode} />
-            : waMode && <WhatsappPanel key={waMode} mode={waMode} projects={projects} />}
+          {currentMode === undefined ? (
+            <div className={channel === 'voice' ? 'dx-dev-columns' : 'dx-dev-columns dx-wa-columns'}>
+              <div className="dx-card">
+                <ViewSkeleton view="rows" count={5} label="Cargando canal de prueba…" />
+              </div>
+              <div className="dx-card">
+                <ViewSkeleton view="rows" count={4} label="Cargando estado del canal…" />
+              </div>
+            </div>
+          ) : currentMode === null ? (
+            <p role="alert">
+              No se pudo consultar el modo de {channel === 'voice' ? 'voz' : 'WhatsApp'}. Actualiza la página.
+            </p>
+          ) : channel === 'voice' ? (
+            <VoicePanel key={currentMode} projects={projects} mode={currentMode} />
+          ) : (
+            <WhatsappPanel key={currentMode} mode={currentMode} projects={projects} />
+          )}
         </div>
       </main>
     </div>

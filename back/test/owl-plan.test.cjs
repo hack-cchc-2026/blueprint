@@ -45,6 +45,22 @@ function provider(...responses) {
 }
 const proposal = (tool, args) => ({ tool, argumentsJson: JSON.stringify(args), clarification: '' });
 
+test('el asistente no inventa evidencias ni convierte una revisión semanal en publicación', async () => {
+  const args = { task: 'SEM-04', action: 'complete', evidence: 'Entrega firmada en bodega' };
+  const plan = (message, tool, args) => planCommand({ ...request, message, attached: true }, provider(proposal(tool, args)));
+  assert.equal((await plan('Completa la tarea SEM-04', 'planning_follow_up', args)).tool, 'clarify');
+  assert.equal((await plan('Vincula SEM-04 a B con 2 días de atraso', 'planning_estimate', {
+    constraint: 'SEM-04', wbsCode: 'B', slipDays: 2, evidence: 'Confirmado por proveedor',
+  })).tool, 'clarify');
+  assert.deepEqual(await plan('Completa la tarea SEM-04: Entrega firmada en bodega', 'planning_follow_up', args),
+    { tool: 'planning_follow_up', args });
+  for (const message of ['Revisa el plan semanal sin publicar', 'Revisa el plan semanal adjunto']) {
+    const review = await plan(message, 'weekly_upload', { autoDispatch: true });
+    assert.equal(review.args.previewOnly, true);
+    assert.equal(review.args.autoDispatch, false);
+  }
+});
+
 test('a structured WhatsApp filter is accepted even if the provider did not double-encode it', async () => {
   const args = { project: 'CORD-01', attachmentsOnly: true };
   const result = await planCommand(
@@ -177,6 +193,59 @@ test('a request to show a resolved safety alert can only read it', async () => {
     tool: 'hse_alerts',
     args: { project: 'CORD-01', folio: 'HSE-001', status: 'RESOLVED' },
   });
+});
+
+test('the requested HSE folio survives a mistaken model selection and a lookup stays read-only', async () => {
+  for (const tool of ['hse_acknowledge', 'hse_resolve', 'hse_report', 'hse_alerts']) {
+    for (const message of [
+      'Muestra la urgencia HSE-001',
+      'Por favor, muéstrame el estado de hse-001',
+      '¿Está resuelta la urgencia HSE-001?',
+    ]) {
+      const result = await planCommand(
+        { ...request, message },
+        provider(proposal(tool, { folio: 'HSE-002', reason: 'Otra urgencia' })),
+      );
+      assert.equal(result.tool, 'hse_alerts');
+      assert.equal(result.args.folio, 'HSE-001');
+      assert.equal(result.args.reason, undefined);
+      assert.equal(result.args.status, undefined);
+    }
+  }
+  for (const tool of ['hse_acknowledge', 'hse_resolve']) {
+    const message = tool === 'hse_acknowledge' ? 'Acusa recibo de HSE-007' : 'Resuelve hse-007 por barandas reparadas';
+    const result = await planCommand({ ...request, message }, provider(proposal(tool, { folio: 'HSE-001' })));
+    assert.equal(result.tool, tool);
+    assert.equal(result.args.folio, 'HSE-007');
+    const ambiguous = await planCommand(
+      { ...request, message: message + ' y HSE-013' },
+      provider(proposal(tool, { folio: 'HSE-007' })),
+    );
+    assert.equal(ambiguous.tool, 'clarify');
+  }
+});
+
+test('a complete HSE closure keeps the literal reason when the planner asks for it again', async () => {
+  const reason = 'andamios reparados e inspeccionados en terreno';
+  for (const message of [
+    'Resuelve la urgencia HSE HSE-001 en CORD-01 por ' + reason,
+    'Cierra la alerta de seguridad hse-001 en la obra CORD-01 con motivo de cierre: ' + reason,
+    'Cierra HSE-001 en CORD-01 con motivo ' + reason,
+  ]) {
+    for (const result of [proposal('clarify', {}), proposal('hse_resolve', { folio: 'HSE-002', reason: 'Otro' })]) {
+      const answer = await planCommand({ ...request, message }, provider(result));
+      assert.deepEqual(answer, { tool: 'hse_resolve', args: { project: 'CORD-01', folio: 'HSE-001', reason } });
+    }
+  }
+  for (const message of ['Cierra HSE-001', 'Cierra HSE-001 por', 'Cierra HSE-001 por favor', '¿Puedo cerrar HSE-001 por reparación?']) {
+    const answer = await planCommand({ ...request, message }, provider(proposal('clarify', {})));
+    assert.equal(answer.tool, 'clarify');
+  }
+  const polite = await planCommand(
+    { ...request, message: 'Cierra HSE-001 por favor' },
+    provider(proposal('hse_resolve', { folio: 'HSE-001', reason: 'favor' })),
+  );
+  assert.equal(polite.tool, 'clarify');
 });
 
 test('an unambiguous user email in an instruction cannot be truncated by the model', async () => {
@@ -607,4 +676,36 @@ test('updates cannot grant company-wide permissions from contact details, and nu
     provider(proposal('update_automation', settings)),
   );
   assert.deepEqual(edit.args, settings);
+});
+
+test('a global rule or contact lookup is distinct from a transfer and a project named in quotes', async () => {
+  for (const project of ['global', 'Toda la constructora', null, undefined]) {
+    const result = await planCommand(
+      { ...request, message: 'Pausa la automatización global «Entregas»' },
+      provider(proposal('update_automation', { rule: 'Entregas', project, moveTo: null, enabled: false })),
+    );
+    assert.deepEqual(result.args, { rule: 'Entregas', project: null, enabled: false });
+  }
+  const lookup = await planCommand(
+    { ...request, message: 'Quita al proveedor global Ana' },
+    provider(proposal('delete_contact', { contact: 'Ana', project: 'Global' })),
+  );
+  assert.deepEqual(lookup.args, { contact: 'Ana', project: null });
+  const create = await planCommand(
+    { ...request, message: 'Crea el contacto global Ana con correo ana@example.invalid' },
+    provider(proposal('create_contact', { name: 'Ana', project: 'Global', email: 'ana@example.invalid' })),
+  );
+  assert.equal(create.args.project, null);
+  const brand = await planCommand(
+    { ...request, message: 'Agrega al proveedor Global Acero con correo ventas@example.invalid' },
+    provider(proposal('create_contact', { name: 'Global Acero', email: 'ventas@example.invalid', project: null })),
+  );
+  assert.equal(brand.args.project, undefined);
+  const named = await planCommand(
+    { ...request, message: 'Desactiva la regla «Control global» en CORD-01' },
+    provider(
+      proposal('update_automation', { rule: 'Control global', project: 'CORD-01', moveTo: null, enabled: false }),
+    ),
+  );
+  assert.deepEqual(named.args, { rule: 'Control global', project: 'CORD-01', enabled: false });
 });

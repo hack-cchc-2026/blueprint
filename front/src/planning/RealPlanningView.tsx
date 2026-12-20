@@ -1,8 +1,13 @@
 import { FilterField, matchesQuery } from '../industrial/FilterField';
+import { ViewSkeleton } from '../industrial/ViewSkeleton';
 import { canReportHse, openHseReport } from '../lib/hse';
 import { PublishedPlan } from './PublishedPlan';
-import { Jump } from './PlanNavigation';
-import { memo, useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { Estimate, FollowUp, supplyLabel } from './FollowUp';
+import { SupplyTracking, useSupplyCases } from '../components/SupplyTracking';
+import { proposalFor } from '../lib/supply';
+import { Jump, jumpTo } from './PlanNavigation';
+import { memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
+import { useLocation, useMatch, useParams } from 'react-router';
 import {
   ArrowLeft,
   ArrowRight,
@@ -33,7 +38,6 @@ import { WeeklyPlanPanel } from '../components/WeeklyPlanPanel';
 interface Props {
   user: AuthUser;
   projects: ProjectItem[];
-  path: string;
   navigate: (next: string, section?: 'projects' | 'planning' | 'decisions' | 'whatsapp' | 'calls' | 'users' | 'assistant') => void;
 }
 
@@ -48,15 +52,13 @@ function formatUf(val: string | null | undefined): string {
   return val ? `${val.replace('.', ',')} UF` : 'UF pendiente';
 }
 
-// js-cache-function-results + js-hoist-regexp: module-level formatters & route regexes
+// Reuse the same formatter across rows.
 const SHORT_DATE_FMT = new Intl.DateTimeFormat('es-CL', {
   day: 'numeric',
   month: 'short', year: 'numeric',
   timeZone: 'UTC',
 });
 const COST_CLP_RE = /^(0|[1-9]\d{0,14})$/;
-const DECISION_PATH_RE = /^\/obras\/([^/]+)\/decisiones\/([^/]+)\/?$/;
-const PROJECT_PATH_RE = /^\/obras\/([^/]+)\/?$/;
 
 function humanizeAuditAction(action: string): string {
   const map: Record<string, string> = {
@@ -239,7 +241,7 @@ function DecisionEvaluator({
   const submission = useRef<{ payload: string; key: string } | null>(null);
   const simScenario = preview?.costClp === costClp && preview.recoverDays === recoverDays ? preview.scenario : null;
   const [retry, setRetry] = useState(0);
-  const [simulating, setSimulating] = useState(false);
+  const [simulating, setSimulating] = useState(true);
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
@@ -400,7 +402,9 @@ function DecisionEvaluator({
           </div>
 
           <div className="space-y-3">
-            {simulating && <p role="status" className="text-sm">Calculando el impacto de la medida…</p>}
+            {simulating && (
+              <ViewSkeleton view="table" count={4} label="Calculando el impacto de la medida…" />
+            )}
             {simScenario && (
               <>
                 <div className="border border-[#E2E0D8] rounded-[8px] overflow-x-auto text-[13px]">
@@ -508,12 +512,26 @@ function DecisionEvaluator({
   );
 }
 
-export function RealPlanningView({ user, projects, path, navigate }: Props) {
+export function RealPlanningView({ user, projects, navigate }: Props) {
+  const { hash, key, pathname } = useLocation();
+  const { projectId, constraintId } = useParams();
+  const isTrabas = !!useMatch('/trabas');
+  const isPortfolio = !!useMatch('/portafolio');
   const [portfolio, setPortfolio] = useState<RealPlanningProject[]>([]);
-  const [loading, setLoading] = useState(true);
+  // Route changes can reuse this component. Avoid mounting the new detail with
+  // the previous portfolio before the navigation effect starts its request.
+  const [requestedPath, setRequestedPath] = useState(pathname);
+  const [pending, setPending] = useState(true);
+  const loading = pending || requestedPath !== pathname;
+  const [weeklyReady, setWeeklyReady] = useState(false);
+  const markWeeklyReady = useCallback(() => setWeeklyReady(true), []);
   const [error, setError] = useState<string | null>(null);
   const [banner, setBanner] = useState<string | null>(null);
-  const [blockQuery, setBlockQuery] = useState('');
+  // A new visit from a citation must reveal the blocker even if the previous
+  // search hid it. Scope the filter to the current history entry.
+  const [blockFilter, setBlockFilter] = useState({ key, query: '' });
+  const blockQuery = blockFilter.key === key ? blockFilter.query : '';
+  const setBlockQuery = (query: string) => setBlockFilter({ key, query });
 
   const generation = useRef(0);
   const loadPortfolio = useCallback(async () => {
@@ -526,62 +544,78 @@ export function RealPlanningView({ user, projects, path, navigate }: Props) {
     } catch (err) {
       if (request === generation.current) setError(err instanceof Error ? err.message : 'No se pudo cargar la planificación.');
     } finally {
-      if (request === generation.current) setLoading(false);
+      if (request === generation.current) setPending(false);
     }
   }, []);
 
   useEffect(() => {
-    setLoading(true);
+    setRequestedPath(pathname);
+    setPending(true);
+    setWeeklyReady(false);
     void loadPortfolio();
     const onSse = (ev: Event) => {
       const detail = (ev as CustomEvent<{ type?: string }>).detail;
-      if (detail?.type === 'constraint_created') {
+      if (detail?.type === 'constraint_created' || detail?.type === 'hse_alert' || detail?.type === 'mission_updated') {
         void loadPortfolio();
       }
     };
     window.addEventListener('destraba:sse-event', onSse);
-    return () => window.removeEventListener('destraba:sse-event', onSse);
-  }, [loadPortfolio, path]);
+    window.addEventListener('destraba:stream-open', loadPortfolio);
+    return () => {
+      window.removeEventListener('destraba:sse-event', onSse);
+      window.removeEventListener('destraba:stream-open', loadPortfolio);
+    };
+  }, [loadPortfolio, pathname]);
 
   const projectById = useMemo(
     () => new Map(portfolio.map((p) => [p.id, p])),
     [portfolio],
   );
+  const supply = useSupplyCases(!constraintId && projectId && projectById.has(projectId) ? projectId : undefined, true);
 
-  const decisionMatch = path.match(DECISION_PATH_RE);
-  const projectMatch = !decisionMatch ? path.match(PROJECT_PATH_RE) : null;
-  const isTrabas = path === '/trabas' || path === '/trabas/';
-  const isPortfolio = path === '/portafolio' || path === '/portafolio/';
-
-  useEffect(() => {
-    if (!loading && isTrabas && /^#(bloqueos|traba-[a-z0-9_-]+)$/i.test(window.location.hash)) {
-      document.getElementById(window.location.hash.slice(1))?.scrollIntoView({ block: 'start' });
+  // Weekly alerts expand above the linked blocker after the portfolio loads.
+  // Wait for that first layout, including on a direct visit from the assistant.
+  useLayoutEffect(() => {
+    if (!loading && hash === '#seguimiento') jumpTo(document.getElementById('seguimiento'));
+    if (loading || !isTrabas || (projects.length && !weeklyReady)) return;
+    if (/^#(bloqueos|traba-[a-z0-9_-]+)$/i.test(hash)) {
+      document.getElementById(hash.slice(1))?.scrollIntoView({ block: 'start' });
     }
-  }, [isTrabas, loading]);
+  }, [hash, key, isTrabas, loading, projects.length, weeklyReady]);
 
   if (loading) {
-    return <div id={isPortfolio ? 'portafolio-obras' : undefined} tabIndex={-1} role="status">Cargando planificación…</div>;
+    const view = isPortfolio ? 'portfolio' : isTrabas ? 'decisions' : constraintId ? 'decision' : 'project-plan';
+    return (
+      <div id={isPortfolio ? 'portafolio-obras' : undefined} tabIndex={-1}>
+        <ViewSkeleton view={view} label="Cargando planificación…" />
+      </div>
+    );
   }
 
   if (error) {
     return (
       <div id={isPortfolio ? 'portafolio-obras' : undefined} tabIndex={-1} role="alert"
         className="p-4 rounded-[8px] bg-[#FEF2F2] border border-[#FECACA] text-[#991B1B] text-[14px]">
-        {error} <button className="underline" onClick={loadPortfolio}>Reintentar</button>
+        {error} <button className="underline" onClick={() => {
+          setPending(true);
+          setWeeklyReady(false);
+          void loadPortfolio();
+        }}>Reintentar</button>
       </div>
     );
   }
 
   // 1. Decision Simulator Page (/obras/:projectId/decisiones/:constraintId)
-  if (decisionMatch) {
-    const [, projId, constraintId] = decisionMatch;
-    const proj = projectById.get(projId);
+  if (projectId && constraintId) {
+    const proj = projectById.get(projectId);
     const constraint = proj?.constraints.find((c) => c.id === constraintId);
-    if (!proj || !constraint || !proj.scenario || proj.scenario.unmodeledConstraintIds.includes(constraint.id)) {
+    if (!proj || !constraint || constraint.isHardGate || !['OPEN','CONFIRMED'].includes(constraint.status) ||
+        constraint.supplyState === 'RECEIVED' || !proj.scenario || proj.scenario.unmodeledConstraintIds.includes(constraint.id)) {
       return (
         <div className="bg-white border border-[#E2E0D8] rounded-[8px] p-5 space-y-3">
           <div className="font-semibold text-[#17191C]">
-            {constraint ? 'Falta vincular la traba a una partida del plan.' : 'Traba no encontrada'}
+            {constraint?.isHardGate ? 'Partida bloqueada por seguridad. Resuelve la urgencia antes de simular la recuperación.'
+              : constraint ? 'La traba debe estar vigente, con partida y atraso informados.' : 'Traba no encontrada'}
           </div>
           <button
             type="button"
@@ -612,7 +646,7 @@ export function RealPlanningView({ user, projects, path, navigate }: Props) {
     const openConstraints = portfolio.flatMap((p) =>
       p.constraints
         .filter((c) => c.status === 'OPEN' || c.status === 'CONFIRMED')
-        .map((c) => ({ project: p, constraint: c })),
+        .map((c) => ({ project: p, constraint: c, impact: p.scenario?.constraintImpacts?.find(i => i.constraintId === c.id) })),
     );
     const matches = openConstraints.filter(({ project, constraint }) =>
       matchesQuery(blockQuery, [project.code, project.name, constraint.wbsCode, constraint.taskName,
@@ -640,7 +674,8 @@ export function RealPlanningView({ user, projects, path, navigate }: Props) {
           <Jump id="bloqueos"><TriangleAlert size={17} /> Bloqueos ({openConstraints.length})</Jump>
         </div>
         <div id="plan-semanal" tabIndex={-1}>
-          <WeeklyPlanPanel projects={projects} decisionProjects={portfolio.filter(p => p.canDecide).map(p => p.id)} onChanged={() => void loadPortfolio()} />
+          <WeeklyPlanPanel projects={projects} decisionProjects={portfolio.filter(p => p.canDecide).map(p => p.id)}
+            onReady={markWeeklyReady} onChanged={() => void loadPortfolio()} />
         </div>
 
         <section id="bloqueos" tabIndex={-1} className="bg-white border border-[#E2E0D8] rounded-[8px] p-5 space-y-3">
@@ -676,10 +711,10 @@ export function RealPlanningView({ user, projects, path, navigate }: Props) {
             <p className="text-[13px]">No hay bloqueos para esta búsqueda.</p>
           ) : (
             <div className="divide-y divide-[#ECEAE3]">
-              {matches.map(({ project, constraint }) => (
+              {matches.map(({ project, constraint, impact }) => (
                 <div
                   key={constraint.id} id={'traba-' + constraint.id}
-                  aria-current={window.location.hash === '#traba-' + constraint.id ? 'location' : undefined}
+                  aria-current={hash === '#traba-' + constraint.id ? 'location' : undefined}
                   className="aria-[current=location]:bg-amber-50 py-3 flex flex-wrap items-center justify-between gap-3"
                 >
                   <div className="space-y-1">
@@ -691,11 +726,12 @@ export function RealPlanningView({ user, projects, path, navigate }: Props) {
                     </div>
                     <div className="flex flex-wrap items-center gap-2 text-[12px] text-[#4B525E]">
                       <span className="px-2 py-0.5 rounded bg-[#FEF2F2] text-[#B42318] font-medium">
-                        +{daysText(constraint.slipDays)}
+                        {constraint.slipKnown === false ? 'Atraso sin informar' : '+' + daysText(constraint.slipDays)}
                       </span>
-                      {project.scenario && !project.scenario.unmodeledConstraintIds.includes(constraint.id) && (
+                      {supplyLabel(constraint.supplyState)}
+                      {impact?.amountClp != null && (
                         <span className="font-semibold text-[#17191C]">
-                          {formatClpString(project.scenario.totalClp)} ({formatUf(project.scenario.totalUf)})
+                          Impacto marginal {formatClpString(impact.amountClp)} · {daysText(impact.delayDays ?? 0)} en la entrega
                         </span>
                       )}
                       {constraint.erpPoNumber && (
@@ -722,8 +758,18 @@ export function RealPlanningView({ user, projects, path, navigate }: Props) {
                       Reportar urgencia HSE
                     </button>
                   )}
-                  {!project.scenario || project.scenario.unmodeledConstraintIds.includes(constraint.id) ? (
-                    <span className="text-[13px] text-[#92400E]">Sin partida vinculada · fuera del pronóstico</span>
+                  {constraint.estimateEvidence && <p className="basis-full text-sm">Fundamento · {constraint.estimateEvidence}</p>}
+                  <Estimate key={constraint.updatedAt} project={project} constraint={constraint} reload={loadPortfolio} />
+                  {project.actionItems.some(t => t.constraintId === constraint.id) &&
+                    <button className="dx-plan-jump" onClick={() => navigate('/obras/' + project.id + '#seguimiento', 'planning')}>
+                      Ver seguimiento
+                    </button>}
+                  {constraint.isHardGate ? (
+                    <span className="text-[13px] font-semibold text-[#991B1B]">Partida bloqueada por seguridad</span>
+                  ) : constraint.supplyState === 'RECEIVED' ? (
+                    <span className="text-[13px]">Pendiente de verificación</span>
+                  ) : !project.scenario || project.scenario.unmodeledConstraintIds.includes(constraint.id) ? (
+                    <span className="text-[13px] text-[#92400E]" >Impacto pendiente · revisa la partida y el atraso</span>
                   ) : <button
                     type="button"
                     onClick={() =>
@@ -744,9 +790,8 @@ export function RealPlanningView({ user, projects, path, navigate }: Props) {
   }
 
   // 3. Project Detail (/obras/:id)
-  if (projectMatch) {
-    const [, projId] = projectMatch;
-    const proj = projectById.get(projId);
+  if (projectId) {
+    const proj = projectById.get(projectId);
     if (!proj) {
       return (
         <div className="bg-white border border-[#E2E0D8] rounded-[8px] p-5 space-y-3">
@@ -885,6 +930,7 @@ export function RealPlanningView({ user, projects, path, navigate }: Props) {
 
         {/* Action Items & Chained AuditLog */}
         <div id="seguimiento" tabIndex={-1} className="grid grid-cols-1 lg:grid-cols-2 gap-4">
+          {(supply.cases.length > 0 || supply.error) && <SupplyTracking key={projectId} data={supply} user={user}/>}
           <section className="bg-white border border-[#E2E0D8] rounded-[8px] p-4 space-y-2.5">
             <h3 className="text-[14px] font-semibold text-[#17191C] inline-flex items-center gap-1.5">
               <ClipboardList className="w-4 h-4 text-[#1C3D8C]" />
@@ -906,8 +952,10 @@ export function RealPlanningView({ user, projects, path, navigate }: Props) {
                         ? 'Pendiente'
                         : item.status === 'DONE'
                           ? 'Completada'
-                          : item.status}
+                          : item.status === 'VERIFIED' ? 'Verificada' : item.status}
                     </div>
+                    <FollowUp key={item.status + item.commitment} user={user} task={item} project={proj}
+                      proposal={proposalFor(supply.cases, projectId, item.constraintId)} reload={loadPortfolio} />
                   </div>
                 ))}
               </div>
@@ -986,6 +1034,9 @@ export function RealPlanningView({ user, projects, path, navigate }: Props) {
                 <div className="text-[12px] text-[#6B7280]">
                   {p.location || 'Chile'} · Fijo diario {formatClpString(p.siteFixedDailyClp)}
                 </div>
+                {!!p.hseBlocks?.length && <div className="text-[13px] font-semibold text-[#991B1B]">
+                  Bloqueo HSE · {p.hseBlocks.join(', ')}{p.scenario && ' · Pronóstico provisional'}
+                </div>}
               </div>
               {p.scenario ? (
                 <>
@@ -1043,6 +1094,9 @@ export function RealPlanningView({ user, projects, path, navigate }: Props) {
                 <ArrowRight className="w-3.5 h-3.5" />
               </button>
             </div>
+            {!!p.hseBlocks?.length && <p className="text-[13px] font-semibold text-[#991B1B]">
+              Pronóstico provisional hasta el cierre de seguridad · {p.hseBlocks.join(', ')}
+            </p>}
             <RealGantt scenario={p.scenario!} taskNames={p.taskNames} />
           </div>
         ))}

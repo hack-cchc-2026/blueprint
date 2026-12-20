@@ -21,6 +21,7 @@ import { gsap } from 'gsap';
 import { z } from 'zod';
 import { api, ApiError, setTokens, type AuthUser } from '../lib/api';
 import { Brand } from '../industrial/Navigation';
+import { StartupScreen } from '../industrial/StartupScreen';
 import { OnboardingDrawing } from '../industrial/OnboardingDrawing';
 import '../industrial/onboarding.css';
 
@@ -489,7 +490,7 @@ export function LoginPage({ onSuccess }: LoginPageProps) {
   const submitLabel = login ? 'Entrar a mi constructora' : companyStep ? 'Continuar' : 'Crear constructora';
   const pendingLabel = login ? 'Ingresando…' : 'Creando constructora…';
 
-  if (demo === undefined) return <p role="status">Cargando acceso…</p>;
+  if (demo === undefined) return <StartupScreen />;
   return (
     <div className="dx-auth">
       <header>

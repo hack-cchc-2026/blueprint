@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState, type FormEvent } from 'react';
+import { ViewSkeleton } from '../industrial/ViewSkeleton';
 import { api, ApiError, type InternalDispatch, type ProjectItem } from '../lib/api';
 import { formatQuantity } from './ProjectEditor';
 
@@ -141,7 +142,7 @@ export function InternalDispatches({ project, refresh, busy }: {
         )}
         {feedback && <p role="status" className="font-medium text-green-800">{feedback}</p>}
         {error && <p role="alert" className="text-red-800">{error}</p>}
-        {!rows && !error && <p role="status">Cargando solicitudes…</p>}
+        {!rows && !error && <ViewSkeleton view="dispatches" label="Cargando solicitudes…" count={2} />}
         {pending && (pending.length ? <ul className="space-y-2">{pending.map(renderRow)}</ul> : <p>Sin solicitudes pendientes.</p>)}
         {!!completed?.length && <details>
           <summary className="py-3 cursor-pointer text-[#1C3D8C]">Atendidas ({completed.length})</summary>

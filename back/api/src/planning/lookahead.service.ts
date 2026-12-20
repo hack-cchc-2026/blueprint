@@ -13,6 +13,7 @@ import { readRows, parseWeeklyPlan } from './weekly-import';
 import { PrismaService } from '../prisma/prisma.service';
 import { AiService } from '../ai/ai.service';
 import { GovernanceService } from '../governance/governance.service';
+import { assertHseClear, auditHseDenial, blocksTarget, hseBlocks, lockHse, requireHseSigner } from '../governance/hse-gates';
 import { ErpService } from '../integrations/erp/erp.service';
 import { VoiceService } from '../voice/voice.service';
 import { WhatsappService } from '../whatsapp/whatsapp.service';
@@ -98,6 +99,7 @@ export interface LookaheadTask {
   owner?: string;
   id: string;
   wbsCode: string;
+  ganttRef?: string;
   weekNumber: 1 | 2 | 3;
   name: string;
   zone: string;
@@ -523,15 +525,42 @@ export class LookaheadService {
 
   async listPlans(ctx: AuthUserContext, projectId?: string) {
     if (projectId) authorizeProjectAccess(ctx, projectId, 'read');
-    const rows = await this.prisma.lookaheadState.findMany({ where: {
-      tenantId: ctx.tenantId, project: { status: 'ACTIVE' },
-      projectId: projectId || (ctx.tenantRole === 'MEMBER' ? { in: ctx.projectRoles.map(r => r.projectId) } : undefined),
-    } });
-    return rows.map(row => ({ ...(row.payload as unknown as LookaheadPlanRecord), version: row.version }));
+    return this.prisma.$transaction(async tx => {
+      const rows = await tx.lookaheadState.findMany({ where: {
+        tenantId: ctx.tenantId, project: { status: 'ACTIVE' },
+        projectId: projectId || (ctx.tenantRole === 'MEMBER' ? { in: ctx.projectRoles.map(r => r.projectId) } : undefined),
+      } });
+      return this.addHseBlocks(tx, ctx.tenantId, rows.map(row => ({
+        ...(row.payload as unknown as LookaheadPlanRecord), version: row.version,
+      })));
+    }, { isolationLevel: 'RepeatableRead' });
+  }
+
+  // Compute the same live status for GET and mutation responses. Never write
+  // these derived folios to the JSON snapshot of a plan.
+  private async addHseBlocks(tx: Prisma.TransactionClient, tenantId: string, plans: LookaheadPlanRecord[]) {
+    const scope = { tenantId, projectId: { in: plans.map(p => p.projectId) } };
+    const alerts = await tx.hseAlert.findMany({
+      where: { ...scope, status: { not: 'RESOLVED' },
+        OR: [{ constraintId: { not: null } }, { lookaheadConstraintId: { not: null } }] },
+      select: { projectId: true, constraintId: true, lookaheadConstraintId: true, folio: true, status: true },
+    });
+    const ids = alerts.flatMap(a => a.constraintId ? [a.constraintId] : []);
+    const constraints = ids.length ? await tx.planningConstraint.findMany({
+      where: { ...scope, id: { in: ids } }, select: { projectId: true, id: true, wbsCode: true },
+    }) : [];
+    return plans.map(plan => {
+      const blocks = hseBlocks(constraints.filter(c => c.projectId === plan.projectId),
+        alerts.filter(a => a.projectId === plan.projectId), plan);
+      return { ...plan, hseBlocks: blocks.map(b => b.folio), tasks: plan.tasks.map(task => ({
+        ...task, hseBlocks: blocks.filter(b => blocksTarget(b, { wbsCode: task.ganttRef || task.wbsCode })).map(b => b.folio),
+      })) };
+    });
   }
 
   private async save(ctx: AuthUserContext, plan: LookaheadPlanRecord, action: string,
-    library?: { templates: ChecklistTemplate[]; version: number }) {
+    library?: { templates: ChecklistTemplate[]; version: number },
+    release?: { lookaheadConstraintId: string; wbsCode: string; safety: boolean }) {
     const { projectId, tenantId } = plan;
     authorizeProjectAccess(ctx, projectId, 'write');
     const version = plan.version ?? 0;
@@ -540,6 +569,13 @@ export class LookaheadService {
     plan.updatedAt = new Date().toISOString();
     const stale = () => new ConflictException('El plan cambió. Actualiza la vista antes de continuar.');
     await this.prisma.$transaction(async tx => {
+      if (release || action === 'LOOKAHEAD_PLAN_CREATED' || action === 'LOOKAHEAD_PLAN_UPLOADED') {
+        await assertHseClear(tx, ctx, projectId, action, release ?? {});
+        if (release?.safety) await requireHseSigner(tx, ctx, projectId, action, release);
+      } else {
+        // Always acquire locks in the same order as linked HSE publication.
+        await lockHse(tx, projectId);
+      }
       const data = { tenantId, projectId, planId: plan.id, version: plan.version, payload: this.json(plan) };
       if (!version) await tx.lookaheadState.create({ data });
       else if (!(await tx.lookaheadState.updateMany({ where: { tenantId, projectId, version }, data })).count) throw stale();
@@ -550,8 +586,12 @@ export class LookaheadService {
           data: { payload, version: { increment: 1 } } })).count) throw stale();
       }
       await this.governance.appendAuditEntry(tx, { tenantId, projectId, action, actorUserId: ctx.userId,
-        actorEmail: ctx.email, payload: { planId: plan.id, version: plan.version, tasks: plan.tasks.length } });
-    }).catch(error => { if (error.code === 'P2002') throw stale(); throw error; });
+        actorEmail: ctx.email, payload: { planId: plan.id, version: plan.version, tasks: plan.tasks.length, ...release } });
+      Object.assign(plan, (await this.addHseBlocks(tx, tenantId, [plan]))[0]);
+    }).catch(error => {
+      if (error.code === 'P2002') throw stale();
+      return auditHseDenial(error, this.prisma, this.governance);
+    });
     return plan;
   }
 
@@ -774,6 +814,7 @@ export class LookaheadService {
     tenantId: string,
     raw: {
       wbsCode: string;
+      ganttRef?: string;
       weekNumber: 1 | 2 | 3;
       name: string;
       zone: string;
@@ -920,6 +961,7 @@ export class LookaheadService {
     return {
       id: makeId('tsk'),
       wbsCode: raw.wbsCode,
+      ganttRef: raw.ganttRef,
       weekNumber: raw.weekNumber,
       name: raw.name,
       owner: raw.owner || (executionMode === 'SUBCONTRATISTA' ? 'Subcontratista' : 'Jefatura de obra'),
@@ -1041,6 +1083,7 @@ export class LookaheadService {
 
         return {
           wbsCode: validated[idx].wbsCode,
+          ganttRef: validated[idx].ganttRef,
           weekNumber,
           name,
           zone: norm.zona || norm.sector || norm.ubicacion || 'Sector Obra',
@@ -1372,10 +1415,15 @@ export class LookaheadService {
         detail: 'Restricción marcada como liberada para iniciar la tarea el lunes.',
         timestamp: now,
       });
-      await this.save(ctx, plan, 'LOOKAHEAD_RELEASE');
+      await this.save(ctx, plan, 'LOOKAHEAD_RELEASE', undefined, {
+        lookaheadConstraintId: item.id, wbsCode: task.ganttRef || task.wbsCode, safety: item.category === 'SEGURIDAD',
+      });
       return plan;
     }
 
+    if (action === 'VERIFY_ERP' && item.category !== 'MATERIALES') {
+      throw new BadRequestException('La verificación ERP solo libera restricciones de materiales.');
+    }
     const erpCtx = await this.getErpContext(ctx, plan.projectId);
 
     if (action === 'VERIFY_ERP') {
@@ -1526,7 +1574,8 @@ export class LookaheadService {
       }
     }
 
-    if (logEntry.status === 'OK' && !logEntry.detail.startsWith('Simulación') && !item.erp) item.releaseStatus = 'EN_GESTION';
+    if (logEntry.status === 'OK' && !logEntry.detail.startsWith('Simulación') && !item.erp &&
+        !(item.category === 'SEGURIDAD' && item.releaseStatus === 'BLOQUEADA')) item.releaseStatus = 'EN_GESTION';
     item.updatedAt = now;
     item.automationLogs.unshift(logEntry);
     await this.save(ctx, plan, 'LOOKAHEAD_CONTACT');

@@ -1,3 +1,4 @@
+import { allocateReceipt } from '../planning/supply-lifecycle';
 import { BadRequestException, ConflictException, ForbiddenException, Injectable, NotFoundException } from '@nestjs/common';
 import { randomUUID } from 'node:crypto';
 import { isDeepStrictEqual } from 'node:util';
@@ -22,13 +23,26 @@ const CreateProjectSchema = z.object({
   workingHours: WorkingHoursSchema.optional(),
 }).strict();
 
-const CreateBuildingSchema = z.object({
+const BuildingFields = z.object({
   code: z.string().trim().toUpperCase().min(2).max(20),
   name: z.string().trim().min(2).max(80),
   floors: z.number().int().min(1).max(120).default(5),
+  location: z.string().trim().min(1).max(200).nullish(),
+  // The Web Mercator basemap ends before the poles.
+  latitude: z.number().min(-85.051128).max(85.051128).nullish(),
+  longitude: z.number().min(-180).max(180).nullish(),
 }).strict();
 
+function pairedCoordinates({ latitude, longitude }: Partial<z.infer<typeof BuildingFields>>) {
+  if (latitude === undefined || latitude === null) return latitude === longitude;
+  return longitude != null;
+}
+const coordinateError = { path: ['location'], message: 'Indica o quita la latitud y la longitud juntas.' };
+const CreateBuildingSchema = BuildingFields.refine(pairedCoordinates, coordinateError);
+
 const MaterialReceiptSchema = z.object({
+  purchaseOrderId: z.string().trim().min(1).max(100).optional(),
+  guide: z.string().trim().min(1).max(100).toUpperCase().optional(),
   idempotencyKey: z.string().uuid('usa un identificador válido').optional(),
   quantity: warehouseQuantity,
   material: z.discriminatedUnion('kind', [
@@ -48,7 +62,8 @@ const RevisionSchema = z.object({
 const hasChanges = (changes: object) => Object.keys(changes).some(key => key !== 'expectedUpdatedAt');
 const UpdateProjectSchema = CreateProjectSchema.pick({ name: true, siteFixedDailyClp: true })
   .partial().extend(RevisionSchema.shape).refine(hasChanges, 'Indica qué modificar.');
-const UpdateBuildingSchema = CreateBuildingSchema.partial().extend(RevisionSchema.shape)
+const UpdateBuildingSchema = BuildingFields.partial().extend(RevisionSchema.shape)
+  .refine(pairedCoordinates, coordinateError)
   .refine(hasChanges, 'Indica qué modificar.');
 const UpdateHoursSchema = WorkingHoursPatchSchema.extend(RevisionSchema.shape)
   .refine(hasChanges, 'Indica qué modificar.');
@@ -219,7 +234,8 @@ export class ProjectsService {
     const permissions = requireWarehouse(ctx, projectId, 'receive');
     const parsed = MaterialReceiptSchema.safeParse(input);
     if (!parsed.success) throw validationError(parsed.error);
-    const { quantity, material, idempotencyKey } = parsed.data;
+    const { quantity, material, idempotencyKey, guide, purchaseOrderId } = parsed.data;
+    if (purchaseOrderId && !guide) throw new BadRequestException('Indica la guía de la orden de compra.');
     if (!permissions.catalog) {
       if (material.kind !== 'existing') throw new ForbiddenException('Selecciona un material del catálogo de la obra.');
       if (!idempotencyKey) throw new BadRequestException('Falta el identificador de la entrada de material.');
@@ -235,7 +251,9 @@ export class ProjectsService {
         });
         if (prior) {
           const saved = prior.payloadJson as Prisma.JsonObject;
-          if (prior.actorUserId !== ctx.userId || saved.quantity !== quantity || !isDeepStrictEqual(saved.material, material)) {
+          if (prior.actorUserId !== ctx.userId || saved.quantity !== quantity ||
+              (saved.guide ?? undefined) !== guide || (saved.purchaseOrderId ?? undefined) !== purchaseOrderId ||
+              !isDeepStrictEqual(saved.material, material)) {
             throw new ConflictException('El identificador ya se usó para otra entrada de material.');
           }
           return { ...(saved.receipt as Prisma.JsonObject), folio: prior.folio };
@@ -254,6 +272,28 @@ export class ProjectsService {
       validateMaterialUnit(resource.unit, quantity);
       const pendingErpReceiptQty = projectErpBinding(ctx, project).kind === 'local' ? 0 : quantity;
       const resourceId = resource.id;
+      if (guide && await tx.auditLog.findFirst({
+        where: { ...scope, action: 'MATERIAL_RECEIVED', AND: [
+          { payloadJson: { path: ['guide'], equals: guide } },
+          { payloadJson: { path: ['resourceId'], equals: resourceId } },
+        ] }, select: { id: true },
+      })) throw new ConflictException('Esta guía ya se registró para el material.');
+      let poNumber: string | undefined;
+      if (purchaseOrderId) {
+        const order = await tx.purchaseOrder.findFirst({
+          where: { ...scope, resourceId, id: purchaseOrderId, status: 'OPEN' },
+        });
+        if (!order || order.remainingQty < quantity) {
+          throw new ConflictException('La orden no corresponde al material o no tiene saldo suficiente.');
+        }
+        const remainingQty = new Prisma.Decimal(order.remainingQty).minus(quantity).toNumber();
+        poNumber = order.poNumber;
+        await tx.purchaseOrder.update({
+          where: { ...scope, id: order.id },
+          data: { remainingQty, dispatchedQty: new Prisma.Decimal(order.dispatchedQty).plus(quantity).toNumber(),
+            status: remainingQty ? 'OPEN' : 'CLOSED' },
+        });
+      }
       const stock = await tx.inventoryStock.upsert({
         where: { projectId_resourceId: { projectId, resourceId } },
         create: { ...scope, resourceId, onHandQty: quantity, availableQty: quantity, pendingErpReceiptQty },
@@ -262,9 +302,12 @@ export class ProjectsService {
           pendingErpReceiptQty: { increment: pendingErpReceiptQty },
         },
       });
-      const receipt = { ...stock, syncedAt: stock.syncedAt.toISOString() };
+      const allocations = pendingErpReceiptQty ? [] :
+        await allocateReceipt(tx, scope, resource, quantity, poNumber, guide);
+      const receipt = { ...stock, allocations, syncedAt: stock.syncedAt.toISOString() };
       const audit = await this.audit(tx, ctx, projectId, 'MATERIAL_RECEIVED', {
-        resourceId, sku: resource.sku, quantity, unit: resource.unit,
+        resourceId, sku: resource.sku, quantity, unit: resource.unit, allocations,
+        ...(purchaseOrderId && { purchaseOrderId, poNumber }), ...(guide && { guide }),
         ...(idempotencyKey && { idempotencyKey, material, receipt }),
       });
       return { ...receipt, folio: audit.folio };

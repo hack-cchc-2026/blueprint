@@ -1,6 +1,10 @@
+import { SupplyMonitor } from './supply-monitor';
+import { openWhatsappQuestion } from './supply-pilot';
+import { assertManager, checkRule, masked } from './supply-policy';
+import { definition } from './supply-source';
+import { randomUUID } from 'node:crypto';
 import { sessionAllowed } from '../auth/demo-session';
-import { snapshot } from '@destraba/database';
-import { toPlan } from '../planning/projection';
+import { impactDetail, projectionInclude, siteProjection } from '../planning/site-projection';
 import {
   BadRequestException,
   ConflictException,
@@ -31,7 +35,6 @@ import {
   TEMPLATE_VARIABLES_HELP,
   evaluateAutomationPipeline,
   interpolateTemplate,
-  schedule,
   type AutomationActionStep,
   type AutomationConditionStep,
   type AutomationRuleDefinition,
@@ -53,6 +56,8 @@ import { detectHseCritical, RealtimeEventsService } from '../governance/realtime
 import { EmailChannelService } from '../omnichannel/email-channel.service';
 import { RoleSimulatorService } from '../omnichannel/role-simulator.service';
 import { VoiceService } from '../voice/voice.service';
+import { VoiceHistory } from '../voice/voice-history';
+import { voiceResult } from './voice-result';
 import { QueueAcceptanceUnknown, WhatsappService } from '../whatsapp/whatsapp.service';
 import { authorizeProjectAccess } from '../common/guards/project.guard';
 import { validationError } from '../common/validation';
@@ -83,9 +88,18 @@ const ConditionSchema = z.object({
     'IS_HSE_CRITICAL',
   ]),
   params: z.record(z.unknown()).default({}),
+}).superRefine(({ type, params }, ctx) => {
+  if (type !== 'MIN_FINANCIAL_IMPACT_CLP') return;
+  const amount = params.minAmountClp ?? 0;
+  if (!(typeof amount === 'string' && /^\d+$/.test(amount)) &&
+      !(typeof amount === 'number' && Number.isSafeInteger(amount) && amount >= 0)) {
+    ctx.addIssue({ code: z.ZodIssueCode.custom, path: ['params', 'minAmountClp'],
+      message: 'Ingresa pesos enteros no negativos. Envía montos grandes como texto sin separadores.' });
+  }
 });
 
 const MissionParamsSchema = z.object({
+  notifyChief: z.boolean().optional(),
   targetMode: z.enum(['PO_SUPPLIER_MATCH', 'SPECIFIC_CONTACT', 'PROJECT_ROLE', 'CONTACT_BY_TYPE']).optional(),
   contactType: z.enum(ContactTypes).optional(),
   projectRole: z.enum(ProjectRoles).optional(),
@@ -118,6 +132,7 @@ const ActionSchema = z.object({
 });
 
 const CreateRuleSchema = z.object({
+  continuous: z.boolean().default(false),
   projectId: z.string().trim().nullable().optional(),
   name: z.string().trim().min(3, 'Ingresa un nombre descriptivo para la regla').max(140),
   description: z.string().trim().max(400).nullable().optional(),
@@ -182,6 +197,8 @@ interface ChannelResult {
   providerJobId?: string;
 }
 
+class VoiceAcceptanceUnknown extends Error {}
+
 function forRecipient(item: SiteWorkingItem, recipient: Recipient): SiteWorkingItem {
   return {
     ...item,
@@ -214,10 +231,14 @@ export class AutomationsService implements OnModuleInit, OnModuleDestroy {
     @Inject(forwardRef(() => WhatsappService))
     private readonly whatsappService?: WhatsappService,
     @Optional() private readonly hse?: HseAlertsService,
+    @Optional() private readonly supply?: SupplyMonitor,
   ) {}
 
-  getCatalog() {
+  async getCatalog(ctx: AuthUserContext) {
+    const state = await this.whatsappService?.getStatus(ctx).catch(() => null);
     return {
+      modes: { ...this.supply?.modes(ctx.tenantId), EMAIL: this.emailChannel.getStatus().transportMode },
+      senders: { CALL: masked(process.env.TWILIO_PHONE_NUMBER), WHATSAPP: masked(state?.info && 'number' in state.info ? state.info.number : null) },
       triggers: Object.values(AUTOMATION_TRIGGERS),
       conditions: Object.values(AUTOMATION_CONDITIONS),
       actions: Object.values(AUTOMATION_ACTIONS),
@@ -294,6 +315,7 @@ export class AutomationsService implements OnModuleInit, OnModuleDestroy {
   }
 
   private mapRuleRow(row: {
+    continuous: boolean;
     id: string;
     tenantId: string;
     projectId: string | null;
@@ -314,6 +336,7 @@ export class AutomationsService implements OnModuleInit, OnModuleDestroy {
   }) {
     return {
       id: row.id,
+      continuous: row.continuous,
       projectId: row.projectId,
       projectName: row.project?.name || null,
       projectCode: row.project?.code || null,
@@ -379,10 +402,15 @@ export class AutomationsService implements OnModuleInit, OnModuleDestroy {
     this.ensureCanWrite(ctx, projectId);
     await this.requireProject(ctx, projectId);
 
+    if (parsed.data.continuous) checkRule(ctx,parsed.data);
     const created = await this.prisma.automationRule.create({
       data: {
         tenantId: ctx.tenantId,
         projectId,
+        continuous: parsed.data.continuous,
+        ...(parsed.data.continuous && parsed.data.enabled && {
+          armedByUserId: ctx.userId, armedModes:await this.supply!.arm(ctx,{...parsed.data,id:'',projectId}),nextScanAt:new Date(),
+        }),
         name: parsed.data.name,
         description: parsed.data.description || null,
         enabled: parsed.data.enabled,
@@ -436,9 +464,23 @@ export class AutomationsService implements OnModuleInit, OnModuleDestroy {
     this.ensureCanWrite(ctx, nextProjectId);
     await this.requireProject(ctx, nextProjectId);
 
+    const continuous = parsed.data.continuous ?? existing.continuous;
+    const enabled = parsed.data.enabled ?? existing.enabled;
+    if (existing.continuous) {
+      assertManager(ctx,existing.projectId!);
+      if (nextProjectId !== existing.projectId || !continuous)
+        throw new BadRequestException('Crea otra regla para cambiar la obra o el tipo de seguimiento.');
+    }
+    if (continuous) {
+      checkRule(ctx,{ ...definition(existing), ...parsed.data, projectId:nextProjectId });
+      if (existing.enabled && enabled) throw new ConflictException('Pausa la regla antes de modificar el seguimiento.');
+    }
     const updated = await this.prisma.automationRule.update({
-      where: { id: existing.id, tenantId: ctx.tenantId, projectId: existing.projectId },
+      where: { id: existing.id, tenantId: ctx.tenantId, projectId: existing.projectId, updatedAt:existing.updatedAt },
       data: {
+        ...(continuous && { continuous, nextScanAt:enabled?new Date():null, ...(enabled && {
+          armedByUserId:ctx.userId, armedModes:await this.supply!.arm(ctx,{ ...definition(existing), ...parsed.data, projectId:nextProjectId }),
+        }) }),
         projectId: nextProjectId,
         runs: { updateMany: {
           where: { status: 'DEFERRED_HOURS' },
@@ -492,6 +534,11 @@ export class AutomationsService implements OnModuleInit, OnModuleDestroy {
 
     this.ensureCanWrite(ctx, existing.projectId);
 
+    if(existing.continuous) {
+      assertManager(ctx,existing.projectId!);
+      if(await this.prisma.supplyCase.count({where:{tenantId:ctx.tenantId,ruleId:id}}))
+        throw new ConflictException('Conserva el historial de seguimiento. Puedes pausar esta regla.');
+    }
     await this.prisma.$transaction(async tx => {
       const where = { tenantId: ctx.tenantId, ruleId: id };
       if (await tx.agentMission.count({ where: { ...where, status: { in: activeStatuses } } })) {
@@ -537,24 +584,10 @@ export class AutomationsService implements OnModuleInit, OnModuleDestroy {
       },
       include: {
         budgetAccounts: true,
-        resources: {
-          include: {
-            stocks: true,
-            purchaseOrders: { where: { status: 'OPEN' } },
-          },
-        },
+        ...projectionInclude,
         purchaseOrders: {
           where: { status: 'OPEN' },
           include: { resource: true },
-        },
-        planVersions: {
-          where: { kind: { in: ['BASE', 'REVISION'] } },
-          orderBy: { versionNumber: 'desc' },
-          include: { tasks: { orderBy: { wbsCode: 'asc' } } },
-        },
-        planningConstraints: {
-          where: { status: { in: ['OPEN', 'CONFIRMED'] } },
-          orderBy: { createdAt: 'desc' },
         },
         actionItems: {
           where: { status: 'PENDING' },
@@ -582,34 +615,41 @@ export class AutomationsService implements OnModuleInit, OnModuleDestroy {
     const nowMs = Date.now();
 
     for (const proj of projects) {
-      const baseVer = proj.planVersions.find((v) => v.tasks.length > 0);
-      const criticalWbs = new Set<string>();
-      let defaultCriticalTaskLabel = 'Partida crítica de obra';
+      const projection = siteProjection(proj);
+      const constraints = projection.open.filter(c => c.supplyState !== 'RECEIVED' && c.supplyState !== 'VERIFIED');
+      const financials = (c?: typeof constraints[number]) => {
+        const impact = c && projection.impacts.get(c.id);
+        const amountClp = impact?.amountClp ?? null;
+        return {
+          fields: {
+            constraintId: c?.id,
+            amountClp,
+            slipDays: impact?.delayDays ?? null,
+            isCriticalPath: impact?.isCriticalPath ?? null,
+          },
+          vars: {
+            dias_atraso: impact?.delayDays ?? 'por confirmar',
+            monto_riesgo: amountClp == null ? 'por confirmar' : '$' + BigInt(amountClp).toLocaleString('es-CL'),
+            partida: c ? c.wbsCode + ' · ' + c.taskName : 'sin vínculo único con una partida',
+          },
+          detail: c ? impactDetail(projection, c) : 'Sin impacto CPM atribuible',
+        };
+      };
+      const lateDays = (date: Date | null) =>
+        date ? Math.max(0, Math.floor((nowMs - date.getTime()) / 86_400_000)) : 0;
 
-      if (baseVer && baseVer.tasks.length > 0) {
-        try {
-          const plan = snapshot(baseVer);
-          if (!plan) throw new Error('Plan sin fecha de inicio.');
-          const cpm = schedule(toPlan(proj.id, plan));
-          for (const w of cpm.criticalWbs) criticalWbs.add(w);
-          const firstCrit = baseVer.tasks.find((t) => criticalWbs.has(t.wbsCode)) || baseVer.tasks[0];
-          if (firstCrit) {
-            defaultCriticalTaskLabel = `${firstCrit.wbsCode} · ${firstCrit.name}`;
-          }
-        } catch {
-          // Ignore malformed graph on working item projection
-        }
-      }
-
-      // 1) Open Purchase Orders + Stock Shortages
+      // A purchase balance alone establishes neither a weekly shortage nor
+      // its impact. Only attribute CPM to an unambiguous material and order.
       for (const po of proj.purchaseOrders) {
         if (po.remainingQty <= 0) continue;
 
-        const delayDays = po.promisedDate
-          ? Math.max(0, Math.floor((nowMs - po.promisedDate.getTime()) / 86_400_000))
-          : !po.dispatchRequested
-            ? Math.max(1, Math.floor((nowMs - po.createdAt.getTime()) / 86_400_000) || 2)
-            : 0;
+        const delayDays = lateDays(po.promisedDate);
+        const linked = constraints.filter(c => {
+          const sku = c.supplySku ?? c.erpSku;
+          return c.erpPoNumber === po.poNumber && (sku ? sku === po.resource.sku : c.materialName === po.resource.name);
+        });
+        const constraint = linked.length === 1 ? linked[0] : undefined;
+        const impact = financials(constraint);
 
         const contact = await this.contactsService.resolveBestExternalContact({
           tenantId: params.tenantId,
@@ -619,25 +659,22 @@ export class AutomationsService implements OnModuleInit, OnModuleDestroy {
           contactType: 'SUPPLIER',
         });
 
-        const estSlip = !po.dispatchRequested || delayDays > 0 ? Math.max(2, delayDays) : 0;
-        const estAmount = estSlip * proj.siteFixedDailyClp;
-
         items.push({
           id: `po_${po.id}`,
           entityType: 'PURCHASE_ORDER',
           entityId: po.id,
+          wbsCode: constraint?.wbsCode,
           projectId: proj.id,
           projectName: proj.name,
           title: `${po.poNumber} · ${po.resource.name}`,
-          subtitle: `${po.supplierName} · Saldo ${po.remainingQty.toLocaleString('es-CL')} ${po.resource.unit} (${po.dispatchRequested ? 'despacho pedido' : 'sin despacho solicitado'})`,
+          subtitle: `${po.supplierName} · Saldo ${po.remainingQty.toLocaleString('es-CL')} ${po.resource.unit} (${po.dispatchRequested ? 'despacho pedido' : 'sin despacho solicitado'}) · ${impact.detail}`,
           category4m: 'MATERIALES',
-          amountClp: estAmount,
-          slipDays: estSlip,
-          isCriticalPath: true,
+          ...impact.fields,
           isHseCritical: false,
-          shortageQty: po.remainingQty,
+          shortageQty: constraint?.shortageQty ?? 0,
           unit: po.resource.unit,
           materialName: po.resource.name,
+          sku: po.resource.sku,
           poNumber: po.poNumber,
           supplierName: po.supplierName,
           poDispatchRequested: po.dispatchRequested,
@@ -654,66 +691,21 @@ export class AutomationsService implements OnModuleInit, OnModuleDestroy {
             faltante: `${po.remainingQty.toLocaleString('es-CL')} ${po.resource.unit}`,
             oc: po.poNumber,
             proveedor: contact?.company || po.supplierName,
-            dias_atraso: estSlip,
-            partida: defaultCriticalTaskLabel,
-            monto_riesgo: `$${estAmount.toLocaleString('es-CL')}`,
+            ...impact.vars,
           },
         });
-
-        // Also surface stock gap when warehouse on-hand/available is below ordered requirement
-        const matchingRes = proj.resources.find((r) => r.id === po.resourceId);
-        const available = matchingRes
-          ? matchingRes.stocks.reduce((acc, s) => acc + s.availableQty, 0)
-          : 0;
-        if (available < po.orderedQty && !po.dispatchRequested) {
-          const gap = Number((po.orderedQty - available).toFixed(2));
-          items.push({
-            id: `shortage_po_${po.id}`,
-            entityType: 'STOCK_SHORTAGE',
-            entityId: po.id,
-            projectId: proj.id,
-            projectName: proj.name,
-            title: `Faltante en bodega: ${po.resource.name}`,
-            subtitle: `Disponible ${available} ${po.resource.unit} de ${po.orderedQty} requeridos · ${po.poNumber} sin despacho`,
-            category4m: 'MATERIALES',
-            amountClp: estAmount,
-            slipDays: estSlip,
-            isCriticalPath: true,
-            isHseCritical: false,
-            shortageQty: gap,
-            unit: po.resource.unit,
-            materialName: po.resource.name,
-            poNumber: po.poNumber,
-            supplierName: po.supplierName,
-            poDispatchRequested: po.dispatchRequested,
-            poDelayDays: delayDays,
-            overdueHours: delayDays * 24,
-            budgetUsagePct: 0,
-            matchedContactId: contact?.id,
-            matchedContactName: contact ? `${contact.name} (${contact.company || 'Proveedor'})` : po.supplierName,
-            matchedContactPhone: contact?.phone || undefined,
-            matchedContactEmail: contact?.email || undefined,
-            vars: {
-              obra: proj.name,
-              material: po.resource.name,
-              faltante: `${gap.toLocaleString('es-CL')} ${po.resource.unit}`,
-              oc: po.poNumber,
-              proveedor: contact?.company || po.supplierName,
-              dias_atraso: estSlip,
-              partida: defaultCriticalTaskLabel,
-              monto_riesgo: `$${estAmount.toLocaleString('es-CL')}`,
-            },
-          });
-        }
       }
 
-      // 2) Open Planning Constraints
-      for (const c of proj.planningConstraints) {
-        const isCrit = criticalWbs.size === 0 ? true : criticalWbs.has(c.wbsCode);
-        const riskClp = Math.max(1, c.slipDays) * proj.siteFixedDailyClp;
+      // Open planning constraints include the actual weekly supply gaps.
+      for (const c of constraints) {
+        const impact = financials(c);
+        const sku = c.supplySku ?? c.erpSku;
+        const po = proj.purchaseOrders.find(row => row.poNumber === c.erpPoNumber &&
+          (sku ? row.resource.sku === sku : c.materialName === row.resource.name));
         const contact = await this.contactsService.resolveBestExternalContact({
           tenantId: params.tenantId,
           projectId: proj.id,
+          supplierName: c.supplySupplier || po?.supplierName,
           materialName: c.materialName || c.taskName,
           contactType: c.materialName ? 'SUPPLIER' : 'SUBCONTRACTOR',
         });
@@ -726,21 +718,19 @@ export class AutomationsService implements OnModuleInit, OnModuleDestroy {
           projectName: proj.name,
           wbsCode: c.wbsCode,
           title: `${c.wbsCode} · ${c.taskName}`,
-          subtitle: `${c.cause} (+${c.slipDays} días${isCrit ? ' · Ruta crítica' : ''})`,
+          subtitle: `${c.cause} · ${impact.detail}`,
           category4m: c.materialName ? 'MATERIALES' : 'MANO_DE_OBRA',
-          amountClp: riskClp,
-          slipDays: c.slipDays,
-          isCriticalPath: isCrit,
+          ...impact.fields,
           isHseCritical: false,
           shortageQty: c.shortageQty ?? 0,
           unit: c.unit ?? undefined,
           materialName: c.materialName ?? undefined,
+          supplierName: c.supplySupplier || po?.supplierName,
+          sku: sku ?? undefined,
           poNumber: c.erpPoNumber ?? undefined,
-          poDispatchRequested: !c.erpSku && c.erpSummary
-            ? !c.erpSummary.toLowerCase().includes('sin despacho')
-            : undefined,
-          poDelayDays: c.slipDays,
-          overdueHours: Math.max(1, Math.floor((nowMs - c.createdAt.getTime()) / 3_600_000)),
+          poDispatchRequested: po?.dispatchRequested,
+          poDelayDays: lateDays(po?.promisedDate ?? null),
+          overdueHours: Math.max(0, Math.floor((nowMs - c.createdAt.getTime()) / 3_600_000)),
           budgetUsagePct: 0,
           matchedContactId: contact?.id,
           matchedContactName: contact?.name,
@@ -752,9 +742,7 @@ export class AutomationsService implements OnModuleInit, OnModuleDestroy {
             faltante: c.shortageQty ? `${c.shortageQty} ${c.unit || 'unid.'}` : 'restricción activa',
             oc: c.erpPoNumber || 'por emitir',
             proveedor: contact?.company || 'Proveedor de obra',
-            dias_atraso: c.slipDays,
-            partida: `${c.wbsCode} · ${c.taskName}`,
-            monto_riesgo: `$${riskClp.toLocaleString('es-CL')}`,
+            ...impact.vars,
           },
         });
       }
@@ -775,9 +763,7 @@ export class AutomationsService implements OnModuleInit, OnModuleDestroy {
           title: `${ev.senderName || ev.senderRef} (${ev.channel})`,
           subtitle: ev.rawText.slice(0, 140),
           category4m: (ev.category4m as Category4M | null) || 'MANO_DE_OBRA',
-          amountClp: ev.isHseCritical ? proj.siteFixedDailyClp * 2 : 0,
-          slipDays: ev.isHseCritical ? 2 : 1,
-          isCriticalPath: ev.isHseCritical,
+          ...financials().fields,
           isHseCritical: ev.isHseCritical,
           shortageQty: 0,
           poDelayDays: 0,
@@ -790,17 +776,16 @@ export class AutomationsService implements OnModuleInit, OnModuleDestroy {
             faltante: 'reporte en terreno',
             oc: 'N/A',
             proveedor: ev.senderName || ev.senderRef,
-            dias_atraso: ev.isHseCritical ? 2 : 1,
+            ...financials().vars,
             partida: ev.rawText.slice(0, 110),
-            monto_riesgo: `$${proj.siteFixedDailyClp.toLocaleString('es-CL')}`,
           },
         });
       }
 
       // 4) Budget Accounts (7 canonical accounts)
       for (const acc of proj.budgetAccounts) {
-        if (!acc.budgetClp || acc.budgetClp <= 0) continue;
-        const used = (acc.committedClp || 0) + (acc.spentClp || 0);
+        if (!acc.budgetClp || acc.budgetClp <= 0 || acc.committedClp == null || acc.spentClp == null) continue;
+        const used = acc.committedClp + acc.spentClp;
         const pct = Math.round((used / acc.budgetClp) * 100);
         const accLabel = ACCOUNT_LABELS[acc.accountType] || acc.accountType;
 
@@ -814,8 +799,8 @@ export class AutomationsService implements OnModuleInit, OnModuleDestroy {
           subtitle: `${pct}% utilizado ($${used.toLocaleString('es-CL')} de $${acc.budgetClp.toLocaleString('es-CL')})`,
           category4m: acc.accountType === 'MATERIALES' ? 'MATERIALES' : 'METODO',
           amountClp: used,
-          slipDays: 0,
-          isCriticalPath: false,
+          slipDays: null,
+          isCriticalPath: null,
           isHseCritical: false,
           shortageQty: 0,
           materialName: accLabel,
@@ -828,7 +813,7 @@ export class AutomationsService implements OnModuleInit, OnModuleDestroy {
             faltante: `${pct}% del presupuesto`,
             oc: acc.code,
             proveedor: proj.name,
-            dias_atraso: 0,
+            dias_atraso: 'por confirmar',
             partida: `Presupuesto ${accLabel}`,
             monto_riesgo: `$${used.toLocaleString('es-CL')}`,
           },
@@ -837,10 +822,10 @@ export class AutomationsService implements OnModuleInit, OnModuleDestroy {
 
       // 5) Pending Action Items
       for (const ai of proj.actionItems) {
-        const ageHours = Math.max(
-          0,
-          Math.round((nowMs - ai.createdAt.getTime()) / 3_600_000),
-        );
+        const local = evaluateWorkingHoursWindow(new Date(nowMs), proj.workingHoursJson as WorkingHoursPolicy);
+        const deadline = ai.promisedDate || ai.dueDate;
+        if (deadline >= local.localDate) continue;
+        const ageHours = Math.floor((Date.parse(local.localDate+'T'+local.localTime+'Z') - Date.parse(deadline)) / 3_600_000) - 24;
         items.push({
           id: `action_${ai.id}`,
           entityType: 'ACTION_ITEM',
@@ -848,11 +833,9 @@ export class AutomationsService implements OnModuleInit, OnModuleDestroy {
           projectId: proj.id,
           projectName: proj.name,
           title: ai.title,
-          subtitle: `Responsable: ${ai.ownerRole} · Plazo ${ai.dueDate} (${ageHours}h abierta)`,
+          subtitle: `Responsable: ${ai.ownerRole} · Plazo ${deadline} (${ageHours}h vencida)`,
           category4m: 'METODO',
-          amountClp: proj.siteFixedDailyClp,
-          slipDays: 1,
-          isCriticalPath: false,
+          ...financials().fields,
           isHseCritical: false,
           shortageQty: 0,
           poDelayDays: 0,
@@ -864,9 +847,8 @@ export class AutomationsService implements OnModuleInit, OnModuleDestroy {
             faltante: ai.title,
             oc: ai.dueDate,
             proveedor: ai.ownerRole,
-            dias_atraso: 1,
+            ...financials().vars,
             partida: ai.title,
-            monto_riesgo: `$${proj.siteFixedDailyClp.toLocaleString('es-CL')}`,
           },
         });
       }
@@ -914,6 +896,8 @@ export class AutomationsService implements OnModuleInit, OnModuleDestroy {
     options: z.infer<typeof RunRuleSchema>,
   ) {
     const { dryRun, autoSimulateReply } = options;
+    if (rule.continuous && !dryRun) throw new BadRequestException('La vigilancia continua solo permite simulación manual.');
+    if (rule.continuous) checkRule(ctx,rule);
     if (rule.projectId) authorizeProjectAccess(ctx, rule.projectId, dryRun ? 'read' : 'write');
     if (rule.projectId && options.projectId && rule.projectId !== options.projectId) {
       throw new BadRequestException('La obra no coincide con el alcance de la regla.');
@@ -946,7 +930,14 @@ export class AutomationsService implements OnModuleInit, OnModuleDestroy {
     const projectRuns = runs.map(({ traces, ...result }, index) => ({
       ...result, projectId: projects[index].id, projectName: projects[index].name,
     }));
-    if (runs.length === 1) return { ...first, projectRuns };
+    if (runs.length === 1) {
+      if(rule.continuous) {
+        const supplyPreview = await this.supply!.preview(ctx,rule);
+        return { ...first, projectRuns, supplyPreview, itemsMatched:supplyPreview.length,
+          summary:'Simulación sin envíos · '+supplyPreview.length+' casos de abastecimiento.' };
+      }
+      return { ...first, projectRuns };
+    }
     const total = (key: 'itemsEvaluated' | 'itemsMatched' | 'missionsCreated') =>
       runs.reduce((sum, r) => sum + r[key], 0);
     const deferred = runs.filter(r => r.deferredByWorkingHours).length;
@@ -976,6 +967,17 @@ export class AutomationsService implements OnModuleInit, OnModuleDestroy {
     };
   }
 
+  async prepareSupply(tenantId:string,projectId:string,ids:string[]) {
+    const handled=new Set<string>();
+    if(!this.supply || !ids.length) return handled;
+    const rules=await this.prisma.automationRule.findMany({where:{tenantId,projectId,enabled:true,continuous:true,
+      triggerJson:{path:['type'],equals:'WEEKLY_PLAN_SHORTAGE'}}});
+    for(const rule of rules) {
+      for(const id of await this.supply.discover(rule,new Date(),ids)) handled.add(id);
+    }
+    return handled;
+  }
+
   async triggerByEvent(params: {
     tenantId: string;
     projectId?: string | null;
@@ -984,7 +986,7 @@ export class AutomationsService implements OnModuleInit, OnModuleDestroy {
     ctx?: AuthUserContext;
   }) {
     const { tenantId, projectId, scopedEntityIds } = params;
-    if (!projectId || !scopedEntityIds?.length) return [];
+    if (!projectId || !scopedEntityIds?.length || process.env.SUPPLY_PILOT === 'true') return [];
     const ctx = await this.resolveSystemContext(tenantId, params.ctx?.userId);
     if (!ctx) return [];
     authorizeProjectAccess(ctx, projectId, 'write');
@@ -994,7 +996,7 @@ export class AutomationsService implements OnModuleInit, OnModuleDestroy {
     const results = [];
     for (const row of rules) {
       const rule = this.mapRuleRow(row);
-      if (rule.trigger.type !== params.triggerType) continue;
+      if (rule.continuous || rule.trigger.type !== params.triggerType) continue;
       try {
         results.push(await this.executeRuleInternal({
           ctx, rule, projectId, scopedEntityIds, dryRun: false,
@@ -1051,6 +1053,16 @@ export class AutomationsService implements OnModuleInit, OnModuleDestroy {
       }
     }
 
+    const coordinated = new Set<string>();
+    if (!dryRun && params.triggerSource === 'EVENT' && rule.trigger.type === 'WEEKLY_PLAN_SHORTAGE' &&
+      targets.length && this.prisma.supplyCase) {
+      const linked = await this.prisma.supplyCase.findMany({
+        where: { tenantId: ctx.tenantId, projectId, constraintIds: { hasSome: targets.map(t => t.entityId) } },
+        select: { constraintIds: true },
+      });
+      for (const row of linked) for (const id of row.constraintIds) coordinated.add(id);
+    }
+
     const createdMissionIds: string[] = [];
     const effects: string[] = [];
     let failures = 0;
@@ -1058,6 +1070,13 @@ export class AutomationsService implements OnModuleInit, OnModuleDestroy {
       for (const [index, item] of targets.entries()) {
         for (const action of rule.actions) {
           if (autoSimulateReply && action.type !== 'AGENTIC_CONTACT_MISSION') continue;
+          if (coordinated.has(item.entityId) && (
+            (action.type === 'AGENTIC_CONTACT_MISSION' && ['PO_SUPPLIER_MATCH','SPECIFIC_CONTACT'].includes(String(action.params.targetMode))) ||
+            (action.type === 'NOTIFY_INTERNAL_ROLE' && ['WAREHOUSE_KEEPER','FIELD_WORKER'].includes(String(action.params.projectRole)))
+          )) {
+            effects.push('Contacto a cargo del seguimiento continuo.');
+            continue;
+          }
           const actor = await this.resolveSystemContext(ctx.tenantId, ctx.userId);
           if (!actor) throw new ForbiddenException();
           authorizeProjectAccess(actor, item.projectId, 'write');
@@ -1134,11 +1153,13 @@ export class AutomationsService implements OnModuleInit, OnModuleDestroy {
     if (mode === 'PROJECT_ROLE') {
       const role = String(p.projectRole || '') as ProjectRole;
       if (!ProjectRoles.includes(role)) return null;
-      const binding = await this.prisma.userProjectRole.findFirst({
+      const bindings = await this.prisma.userProjectRole.findMany({
+        take: 2,
         where: { tenantId, projectId, role, user: { isActive: true, membership: { isNot: null } } },
         include: { user: true }, orderBy: { userId: 'asc' },
       });
-      if (!binding) return null;
+      if (bindings.length !== 1) return null;
+      const [binding] = bindings;
       return {
         userId: binding.userId, role, name: binding.user.fullName,
         roleOrTypeLabel: PROJECT_ROLE_LABELS[role],
@@ -1150,7 +1171,7 @@ export class AutomationsService implements OnModuleInit, OnModuleDestroy {
     const contact = await this.contactsService.resolveBestExternalContact({
       tenantId, projectId,
       contactId: mode === 'SPECIFIC_CONTACT' ? String(p.contactId) : undefined,
-      supplierName: mode === 'PO_SUPPLIER_MATCH' ? item.supplierName : undefined,
+      supplierName: mode === 'PO_SUPPLIER_MATCH' || (mode === 'SPECIFIC_CONTACT' && p.contactType === 'SUPPLIER') ? item.supplierName : undefined,
       materialName: mode === 'PO_SUPPLIER_MATCH' ? item.materialName : undefined,
       byTypeOnly: mode === 'CONTACT_BY_TYPE',
       contactType: String(p.contactType || 'SUPPLIER'),
@@ -1295,7 +1316,7 @@ export class AutomationsService implements OnModuleInit, OnModuleDestroy {
           where: {
             tenantId: ctx.tenantId,
             projectId: item.projectId,
-            sourceRef: item.poNumber || item.entityId,
+            ...(item.constraintId ? { id: item.constraintId } : { sourceRef: item.poNumber || item.entityId }),
             status: { in: ['OPEN', 'CONFIRMED'] },
           },
         });
@@ -1310,7 +1331,8 @@ export class AutomationsService implements OnModuleInit, OnModuleDestroy {
               cause: item.subtitle,
               sourceRef: item.poNumber || item.entityId,
               sourceText: `Propuesta generada por regla "${params.ruleName}": ${title}`,
-              slipDays: Math.max(1, item.slipDays || 2),
+              slipDays: 0,
+              slipKnown: false,
               materialName: item.materialName ?? null,
               shortageQty: item.shortageQty || null,
               unit: item.unit ?? null,
@@ -1510,6 +1532,7 @@ export class AutomationsService implements OnModuleInit, OnModuleDestroy {
     message: string,
     channel: 'CALL' | 'WHATSAPP',
     forceSim: boolean,
+    requestId?: string,
     deferWhatsappReceipt = false,
   ): Promise<ChannelResult> {
     if (channel === 'CALL') {
@@ -1517,12 +1540,23 @@ export class AutomationsService implements OnModuleInit, OnModuleDestroy {
       if (!voice) throw new Error('Canal no disponible.');
       const transportMode = forceSim ? 'sim' : voice.getTransportMode(ctx.tenantId);
       if (transportMode === 'real' && !voice.isConfigured) throw new Error('Twilio sin configurar.');
-      const call = await voice.createOutboundCall(ctx, {
-        to, projectId, objective: message, transportMode,
-      }, { forceSim });
-      if (!call.callSid || ['failed', 'canceled', 'busy', 'no-answer'].includes(call.status)) {
-        throw new Error('Llamada no aceptada.');
+      if (transportMode === 'real' && voice.trialRequired && requestId) {
+        throw new VoiceAcceptanceUnknown('La voz está restringida al ensayo autorizado. No se marcó.');
       }
+      let call: Awaited<ReturnType<VoiceService['createOutboundCall']>>;
+      try {
+        call = await voice.createOutboundCall(ctx, {
+          to, projectId, objective: message, transportMode, requestId,
+        }, { forceSim });
+      } catch (error) {
+        if (transportMode !== 'real' || !requestId) throw error;
+        throw new VoiceAcceptanceUnknown('No se confirmó la llamada. Revisa el historial antes de contactar al proveedor.');
+      }
+      if (transportMode === 'real' && requestId) {
+        if (!call.id || !call.callSid) throw new VoiceAcceptanceUnknown('Falta el identificador de la llamada. Revisa el historial.');
+        return { simulated: false, pending: true, providerJobId: call.id, summary: 'Llamada en curso. Pendiente de respuesta.' };
+      }
+      if (!call.callSid || ['failed', 'canceled', 'busy', 'no-answer'].includes(call.status)) throw new Error('Llamada no aceptada.');
       const simulated = call.transportMode === 'sim';
       return {
         summary: simulated ? 'Llamada simulada.' : 'Solicitud de llamada aceptada por Twilio.',
@@ -1628,6 +1662,15 @@ export class AutomationsService implements OnModuleInit, OnModuleDestroy {
         } });
         continue;
       }
+      // Reserve a durable request ID before calling the provider. This also
+      // lets the operator trace an interrupted send through the voice history.
+      const reservation = channel === 'CALL' ? await this.prisma.missionAttempt.create({
+        data: { ...attempt, id: randomUUID(), status: 'PENDING' },
+      }) : undefined;
+      const record = (data: Pick<Prisma.MissionAttemptUncheckedCreateInput,
+        'providerJobId' | 'status' | 'responseSummary' | 'transcriptJson'>) => reservation
+        ? this.prisma.missionAttempt.update({ where: { id: reservation.id }, data })
+        : this.prisma.missionAttempt.create({ data: { ...attempt, ...data } });
       let result: ChannelResult;
       try {
         if (!recipient) throw new Error('Sin destino.');
@@ -1642,19 +1685,23 @@ export class AutomationsService implements OnModuleInit, OnModuleDestroy {
             summary: mail.transport === 'sim' ? 'Correo simulado.' : 'Correo aceptado por el proveedor.',
           };
         } else {
-          result = await this.sendPhone(ctx, projectId, recipient, message, channel, m.simulated, true);
+          result = await this.sendPhone(ctx, projectId, recipient, message, channel, m.simulated, reservation?.id, true);
         }
       } catch (error) {
+        if (error instanceof VoiceAcceptanceUnknown && reservation) {
+          return this.finishMission(ctx, m, index, 'ESCALATED', error.message, undefined,
+            { id: reservation.id, status: 'UNKNOWN' });
+        }
         if (error instanceof QueueAcceptanceUnknown) {
           const summary = 'No hay acuse de la cola de WhatsApp. Verifica el envío antes de reintentar.';
           await this.prisma.missionAttempt.create({ data: { ...attempt, status: 'UNKNOWN', responseSummary: summary } });
           return this.stopMission(m.id, summary);
         }
-        await this.prisma.missionAttempt.create({ data: {
-          ...attempt, status: 'FAILED', responseSummary: !recipient
+        await record({
+          status: 'FAILED', responseSummary: !recipient
             ? 'Faltan los datos de contacto para este canal.'
             : 'Canal no disponible o envío rechazado.',
-        } });
+        });
         continue;
       }
 
@@ -1663,18 +1710,16 @@ export class AutomationsService implements OnModuleInit, OnModuleDestroy {
       const evaluation = reply ? await this.evaluateReply(m, channel, reply) : undefined;
       const summary = evaluation?.summary ?? result.summary;
       const timestamp = new Date().toISOString();
-      const recorded = await this.prisma.missionAttempt.create({
-        data: {
-          ...attempt, providerJobId: result.providerJobId,
-          status: result.pending ? 'PENDING' : evaluation
-            ? evaluation.achieved ? 'REPLIED_ACHIEVED' : 'REPLIED_INCOMPLETE'
-            : 'WAITING_REPLY',
-          responseSummary: summary,
-          transcriptJson: [
-            { role: 'assistant', text: message, timestamp },
-            ...(reply ? [{ role: 'user', text: reply, timestamp }] : []),
-          ],
-        },
+      const recorded = await record({
+        providerJobId: result.providerJobId,
+        status: result.pending ? 'PENDING' : evaluation
+          ? evaluation.achieved ? 'REPLIED_ACHIEVED' : 'REPLIED_INCOMPLETE'
+          : 'WAITING_REPLY',
+        responseSummary: summary,
+        transcriptJson: channel === 'CALL' && !simulated ? [] : [
+          { role: 'assistant', text: message, timestamp },
+          ...(reply ? [{ role: 'user', text: reply, timestamp }] : []),
+        ],
       });
       if (evaluation?.achieved) {
         return this.finishMission(ctx, { ...m, simulated }, index, 'ACHIEVED', summary, evaluation.extractedData);
@@ -1718,6 +1763,7 @@ export class AutomationsService implements OnModuleInit, OnModuleDestroy {
     status: 'ACHIEVED' | 'ESCALATED',
     summary: string,
     extractedData?: Record<string, string>,
+    voice?: { id: string; status: string; reply?: { text: string; at: Date } },
   ) {
     if (!m.projectId) throw new ForbiddenException();
     const projectId = m.projectId;
@@ -1726,6 +1772,7 @@ export class AutomationsService implements OnModuleInit, OnModuleDestroy {
     const achieved = status === 'ACHIEVED';
     const title = achieved
       ? `Validar compromiso conseguido con ${m.targetName} (${m.entityTitle})`
+      : voice ? `Revisar llamada por ${m.entityTitle} sin repetir el contacto`
       : `[Escalado sin respuesta] Intervenir con ${m.targetName} por ${m.entityTitle}`;
     const scope = { tenantId: m.tenantId, projectId };
     const outcome = m.simulated ? 'Simulación · ' + summary : summary;
@@ -1737,9 +1784,20 @@ export class AutomationsService implements OnModuleInit, OnModuleDestroy {
           nextRetryAt: null, resolvedAt: new Date(), outcomeSummary: outcome, extractedDataJson: extractedData,
         },
       });
+      if (voice) {
+        await tx.missionAttempt.update({
+          where: { id: voice.id, missionId: m.id, tenantId: m.tenantId, channel: 'CALL' },
+          data: {
+            status: voice.status, responseSummary: summary,
+            ...(voice.reply && { transcriptJson: [
+              { role: 'user', text: voice.reply.text, timestamp: voice.reply.at.toISOString() },
+            ] }),
+          },
+        });
+      }
       if (!achieved) {
         await tx.missionAttempt.create({ data: {
-          tenantId: m.tenantId, missionId: m.id, stepIndex: index, channel,
+          tenantId: m.tenantId, missionId: m.id, stepIndex: index, channel: 'ESCALATE_INTERNAL',
           recipient: 'Jefe de Obra', outboundPayload: title, status: m.simulated ? 'SIMULATED' : 'TASK_CREATED',
           responseSummary: outcome,
         } });
@@ -1783,6 +1841,7 @@ export class AutomationsService implements OnModuleInit, OnModuleDestroy {
     if (!m.projectId) throw new ForbiddenException();
     authorizeProjectAccess(ctx, m.projectId, 'write');
     const { action } = input;
+    if (m.rule?.continuous) throw new ConflictException('Gestiona este caso desde Seguimiento de obra.');
     if (m.status !== 'WAITING_REPLY') throw new BadRequestException('La gestión no espera una respuesta.');
     if (inbound) {
       const latest = m.attempts[0];
@@ -1891,50 +1950,11 @@ export class AutomationsService implements OnModuleInit, OnModuleDestroy {
     }
   }
 
-  // Match only the latest real attempt inside its reply window. A shared inbox
-  // must check every active project before attributing a direct message.
-  async openWhatsappQuestion(input: {
-    tenantId: string; projectId?: string; fromPhone: string; capturedAt: Date; reference?: string;
-  }) {
-    const { tenantId, projectId, fromPhone, capturedAt, reference } = input;
-    if (!Number.isFinite(+capturedAt) || !fromPhone || +capturedAt > Date.now() + 1000) return;
-    const endOfSecond = new Date(Math.floor(+capturedAt / 1000) * 1000 + 999);
-    const open = await this.prisma.agentMission.findMany({
-      where: {
-        tenantId, projectId: projectId ?? { not: null }, project: { status: 'ACTIVE' },
-        rule: { enabled: true }, simulated: false, currentChannel: 'WHATSAPP',
-        status: 'WAITING_REPLY', targetPhone: { not: null }, nextRetryAt: { gte: capturedAt },
-      },
-      select: {
-        id: true, actorUserId: true, projectId: true, targetPhone: true, currentStepIndex: true,
-        updatedAt: true, nextRetryAt: true,
-        attempts: {
-          orderBy: [{ createdAt: 'desc' }, { id: 'desc' }], take: 1,
-          select: { id: true, channel: true, stepIndex: true, status: true, recipient: true,
-            providerJobId: true, createdAt: true, outboundPayload: true },
-        },
-      },
-    });
-    let match: { attemptId: string; missionId: string; actorUserId: string; projectId: string; updatedAt: Date } | undefined;
-    for (const m of open) {
-      const a = m.attempts[0];
-      if (!m.projectId || !m.actorUserId || !m.nextRetryAt || m.nextRetryAt < capturedAt ||
-          normalizeDigits(m.targetPhone) !== fromPhone || a?.channel !== 'WHATSAPP' ||
-          a.stepIndex !== m.currentStepIndex || normalizeDigits(a.recipient) !== fromPhone ||
-          !a.providerJobId || !['PENDING', 'WAITING_REPLY', 'REPLIED_INCOMPLETE'].includes(a.status) ||
-          a.createdAt > endOfSecond ||
-          (reference && !a.outboundPayload.toUpperCase().match(/#D[A-F0-9]{8}\b/g)?.includes(reference))) continue;
-      if (match) return 'ambiguous' as const;
-      match = { attemptId: a.id, missionId: m.id, actorUserId: m.actorUserId,
-        updatedAt: m.updatedAt, projectId: m.projectId };
-    }
-    return match;
-  }
-
   async handleInboundWhatsappReply(params: {
     tenantId: string;
     projectId?: string | null;
     capturedAt?: Date;
+    supplyStepId?: string;
     missionAttemptId?: string;
     externalId?: string;
     sharedInbox?: boolean;
@@ -1945,21 +1965,28 @@ export class AutomationsService implements OnModuleInit, OnModuleDestroy {
   }): Promise<boolean> {
     const { tenantId, projectId, text, chatId } = params;
     const digits = normalizeDigits(params.fromPhone);
-    if (params.isGroup || !digits || chatId !== digits + '@c.us' || !text.trim() || detectHseCritical(text)) return false;
+    if (params.isGroup || !digits || chatId !== digits + '@c.us' || !text.trim()) return false;
     const refs = text.toUpperCase().match(/#D[A-F0-9]{8}\b/g);
     if ((refs?.length ?? 0) > 1) return false;
     const capturedAt = params.capturedAt ?? new Date();
-    const match = await this.openWhatsappQuestion({
+    const match = await openWhatsappQuestion(this.prisma, {
       tenantId, projectId: params.sharedInbox ? undefined : projectId ?? undefined,
       fromPhone: digits, capturedAt, reference: refs?.[0],
     });
-    if (!match || match === 'ambiguous' || (projectId && projectId !== match.projectId) ||
-        (params.missionAttemptId && match.attemptId !== params.missionAttemptId)) return false;
+    if (!match || match.kind === 'ambiguous' || (projectId && projectId !== match.projectId)) return false;
+    if (params.supplyStepId && (match.kind !== 'supply' || match.id !== params.supplyStepId)) return false;
+    if (params.missionAttemptId && (match.kind !== 'mission' || match.id !== params.missionAttemptId)) return false;
+    if (match.kind === 'supply') {
+      return await this.supply?.handleReply({
+        ...params, projectId: match.projectId, capturedAt, supplyStepId: match.id,
+      }) ?? false;
+    }
+    if (detectHseCritical(text)) return false;
     const ctx = await this.resolveSystemContext(tenantId, match.actorUserId);
     if (!ctx) return false;
     await this.transition(ctx, match.missionId, {
       action: 'SIMULATE_CONTACT_REPLY', replyText: text,
-    }, match.updatedAt, { attemptId: match.attemptId, capturedAt, externalId: params.externalId });
+    }, match.updatedAt, { attemptId: match.id, capturedAt, externalId: params.externalId });
     return true;
   }
 
@@ -1975,6 +2002,59 @@ export class AutomationsService implements OnModuleInit, OnModuleDestroy {
 
   onModuleDestroy() {
     if (this.retryTimer) clearInterval(this.retryTimer);
+  }
+
+  private async reconcileVoice(
+    ctx: AuthUserContext, m: AgentMission,
+    attempt: { id: string; createdAt: Date; status: string; stepIndex: number; channel: string; providerJobId: string | null },
+    now: Date, hours: WorkingHoursPolicy,
+  ) {
+    if (!m.projectId || !m.targetPhone || m.simulated || m.actorUserId !== ctx.userId ||
+        attempt.channel !== 'CALL' || attempt.stepIndex !== m.currentStepIndex ||
+        !await this.recipientStillActive(m)) throw new ForbiddenException();
+    const call = attempt.providerJobId ? await new VoiceHistory(this.prisma).find({
+      id: attempt.providerJobId, tenantId: ctx.tenantId, projectId: m.projectId,
+      requestedBy: ctx.userId, requestId: attempt.id, transportMode: 'real',
+    }) : undefined;
+    const result = attempt.providerJobId
+      ? voiceResult(call, m.targetPhone, attempt.createdAt, now) : { kind: 'unknown' as const };
+    const where = { id: m.id, tenantId: ctx.tenantId, status: 'WAITING_REPLY',
+      currentStepIndex: m.currentStepIndex, updatedAt: m.updatedAt };
+    if (result.kind === 'wait') {
+      await this.prisma.agentMission.updateMany({ where, data: { nextRetryAt: new Date(+now + RETRY_INTERVAL_MS) } });
+      return;
+    }
+    // Only a definitive no-answer may rejoin the normal channel ladder.
+    // A separate poll rechecks working hours and contact permissions first.
+    if (result.kind === 'no-answer' && !call?.trial) {
+      await this.prisma.$transaction(async tx => {
+        const claim = await tx.agentMission.updateMany({ where, data: { nextRetryAt: now } });
+        if (claim.count) await tx.missionAttempt.update({
+          where: { id: attempt.id, status: attempt.status, missionId: m.id, tenantId: m.tenantId },
+          data: { status: 'NO_ANSWER', responseSummary: 'La llamada no obtuvo respuesta.' },
+        });
+      });
+      return;
+    }
+    const claim = await this.prisma.agentMission.updateMany({
+      where, data: { status: 'PROCESSING', nextRetryAt: null },
+    });
+    if (!claim.count) return;
+    if (result.kind === 'reply') {
+      const evaluation = await this.roleSimulator.evaluateMissionOutcome({
+        objective: m.objectivePrompt, expectedFields: m.expectedFieldsJson as string[],
+        channel: MISSION_CHANNEL_LABELS.CALL, contactName: m.targetName, interactionText: result.text,
+        referenceDate: evaluateWorkingHoursWindow(result.at, hours).localDate,
+      }).catch(() => null);
+      return this.finishMission(ctx, m, m.currentStepIndex, evaluation?.achieved ? 'ACHIEVED' : 'ESCALATED',
+        evaluation?.summary ?? 'No se pudo evaluar la conversación. Revisa la respuesta antes de actuar.',
+        evaluation?.extractedData,
+        { id: attempt.id, status: evaluation?.achieved ? 'REPLIED_ACHIEVED' : 'REPLIED_INCOMPLETE', reply: result });
+    }
+    const optOut = result.kind === 'opt-out';
+    return this.finishMission(ctx, m, m.currentStepIndex, 'ESCALATED',
+      optOut ? 'La persona pidió detener el contacto.' : 'No se pudo verificar el resultado de la llamada.',
+      undefined, { id: attempt.id, status: optOut ? 'OPT_OUT' : 'UNKNOWN' });
   }
 
   private async reconcileWhatsapp(
@@ -2013,7 +2093,7 @@ export class AutomationsService implements OnModuleInit, OnModuleDestroy {
       }
     });
     if (!updated) return;
-    if (delivered && mission.projectId && mission.targetPhone) {
+    if (delivered && mission.projectId && mission.targetPhone && typeof this.prisma.siteEvent?.findMany === 'function') {
       await this.releaseWhatsappReply(ctx.tenantId, mission.projectId, mission.targetPhone, attempt, updated.updatedAt)
         .catch(() => this.logger.warn('Revisa la respuesta de WhatsApp vinculada al acuse.'));
     }
@@ -2050,6 +2130,8 @@ export class AutomationsService implements OnModuleInit, OnModuleDestroy {
     this.polling = true;
     try {
       const now = new Date();
+      await this.supply?.scanDueSupply(now).catch(()=>this.logger.warn("Error en seguimiento de abastecimiento."));
+      if (process.env.SUPPLY_PILOT === 'true') return;
       const cutoff = new Date(now.getTime() - 15 * 60_000);
       await this.prisma.agentMission.updateMany({
         where: { status: { in: ['PROCESSING', 'IN_PROGRESS'] }, updatedAt: { lt: cutoff } },
@@ -2099,14 +2181,26 @@ export class AutomationsService implements OnModuleInit, OnModuleDestroy {
         },
       });
       for (const m of pending) {
+        if (m.rule?.continuous) continue;
         const where = { id: m.id, status: 'WAITING_REPLY', updatedAt: m.updatedAt };
         try {
-          if (!m.actorUserId || !m.projectId || !m.rule?.enabled || m.project?.status !== 'ACTIVE') {
+          if (!m.actorUserId || !m.projectId || !m.rule?.enabled || m.project?.status !== 'ACTIVE' ||
+              (m.rule.projectId && m.rule.projectId !== m.projectId)) {
             throw new ForbiddenException();
           }
           const ctx = await this.resolveSystemContext(m.tenantId, m.actorUserId);
           if (!ctx) throw new ForbiddenException();
           authorizeProjectAccess(ctx, m.projectId, 'write');
+          if (!m.simulated && m.currentChannel === 'CALL') {
+            const latest = m.attempts[0];
+            if (!latest || latest.channel !== 'CALL' || latest.stepIndex !== m.currentStepIndex) {
+              throw new ForbiddenException();
+            }
+            if (latest.status !== 'NO_ANSWER') {
+              await this.reconcileVoice(ctx, m, latest, now, m.project.workingHoursJson as WorkingHoursPolicy);
+              continue;
+            }
+          }
           if (m.attempts[0]?.status === 'PENDING') {
             await this.reconcileWhatsapp(ctx, m, m.attempts[0], now);
             continue;

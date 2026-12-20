@@ -33,6 +33,8 @@ Las consultas se muestran directamente. Para aplicar cambios, enviar mensajes o 
 
 Selecciona tú los archivos de planificación de hasta 5 MB. El plan de tres semanas admite CSV o XLSX y la carga semanal también admite XLS. El emparejamiento de WhatsApp por QR requiere el teléfono. Usa el campo privado de confirmación para contraseñas y llaves de voz. Evita incluirlas en mensajes o dictarlas.
 
+Para revisar una semana sin guardarla, adjunta el archivo y pide «Revisa el plan semanal sin publicar». Si deseas publicarla con avisos, debes solicitarlos expresamente y revisar los destinatarios. Las tareas admiten compromisos con fecha, cumplimiento y verificación. Incluye el respaldo en tu mensaje y comprueba la obra y la partida antes de confirmar. [Ver el flujo de obra](seguimiento-de-obra.md).
+
 ## Contexto y configuración
 
 La conversación del panel se mantiene en memoria. **Nueva conversación** la borra junto con cualquier propuesta pendiente. Cerrar sesión también limpia el panel. Las operaciones realizadas conservan el registro habitual de la aplicación.

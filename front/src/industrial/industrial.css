@@ -2,12 +2,6 @@
 @import './panels.css';
 
 @font-face {
-  font-family: 'DM Sans';
-  src: url('./fonts/dm.woff2') format('woff2');
-  font-weight: 400 900;
-  font-display: swap;
-}
-@font-face {
   font-family: 'Barlow Condensed';
   src: url('./fonts/barlow.woff2') format('woff2');
   font-weight: 600;
@@ -81,6 +75,37 @@
 }
 .dx-title {
   margin-bottom: 14px;
+}
+.dx-view-error,
+.dx-assistant-error {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px 16px;
+  border: 1px solid #cfdae1;
+  border-radius: 10px;
+  padding: 10px 16px;
+  background: white;
+  color: #162e3e;
+}
+.dx-view-error {
+  margin: 24px auto;
+  max-width: 32rem;
+  justify-content: center;
+}
+.dx-assistant-error {
+  order: -1;
+  justify-content: center;
+  flex: none;
+  margin: 6px var(--dx-gutter) 0;
+  padding: 0 6px;
+  font-size: 13px;
+}
+.dx-view-error button,
+.dx-assistant-error button {
+  min-height: 44px;
+  text-decoration: underline;
+  color: #255776;
 }
 .dx-row,
 .dx-header,
@@ -166,9 +191,8 @@
   letter-spacing: -0.06em;
   gap: 4px;
 }
-.dx-brand svg {
+.dx-brand img {
   width: 1.2em;
-  color: #f47c22;
 }
 .dx-company,
 .dx-verb,

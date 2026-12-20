@@ -4,14 +4,34 @@
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
     <title>dextraba · Control Operativo de Obras</title>
+    <link rel="preload" as="image" href="/src/assistant/atlas.png" />
+    <link rel="stylesheet" href="/src/industrial/startup.css" />
     <link rel="preconnect" href="https://fonts.googleapis.com" />
     <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
     <link
       href="https://fonts.googleapis.com/css2?family=IBM+Plex+Mono:wght@400;500;600&family=IBM+Plex+Sans:wght@400;500;600&display=swap"
-      rel="stylesheet"
+      rel="preload" as="style"
+      onload="this.onload=null;this.rel='stylesheet'"
     />
   </head>
   <body class="bg-[#F6F5F1] text-[#17191C] antialiased">
+    <!-- Render before the entry module arrives. StartupScreen animates this
+         same artwork through session and login configuration checks. -->
+    <div id="dx-startup">
+      <div role="status" aria-label="Cargando dextraba…">
+        <div class="dx-startup-owl" role="img" aria-label="Destrabito"></div>
+        <div class="dx-startup-logo"><img src="/src/industrial/mark.svg" alt="" />dextraba</div>
+        <div class="dx-startup-track" aria-hidden="true"><i></i></div>
+      </div>
+      <button type="button" hidden onclick="window.location.reload()">Recargar página</button>
+    </div>
+    <script>
+      // Keep recovery available even when the entry module itself fails.
+      setTimeout(() => {
+        const startup = document.getElementById('dx-startup');
+        if (!startup.hidden) startup.querySelector('button').hidden = false;
+      }, 4000);
+    </script>
     <div id="root"></div>
     <script type="module" src="/src/main.tsx"></script>
   </body>

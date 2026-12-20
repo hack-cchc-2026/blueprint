@@ -32,8 +32,8 @@ export default async function planningQA(page, origin = 'http://127.0.0.1:55174'
   } })).status(), 201);
   const file = {
     name: 'losa.csv', mimeType: 'text/csv', buffer: Buffer.from(
-      'WBS,Partida,Fecha_Inicio,Fecha_Fin,Duracion,Material,Cantidad_Requerida,Unidad,Responsable\n' +
-      'A,Losa,2026-12-14,2026-12-16,3,Acero,50,kg,Jefe\n'),
+      'WBS,Partida,Fecha_Inicio,Fecha_Fin,Duracion,Material,Cantidad_Requerida,Unidad,Responsable,atraso_dias\n' +
+      'A,Losa,2026-12-14,2026-12-16,3,Acero,50,kg,Jefe,3\n'),
   };
   const upload = await page.request.post(base + 'planning/weekly/upload', {
     headers, multipart: { projectId, autoDispatch: 'false', file },
@@ -75,6 +75,10 @@ export default async function planningQA(page, origin = 'http://127.0.0.1:55174'
   await page.getByText('$3.600.000', {exact:true}).first().waitFor();
   await fits();
   await link('Trabas y Decisiones').click();
+  await page.getByText('Vincular partida y ajustar atraso').click();
+  await page.getByLabel('Fundamento del plazo').fill('Plazo informado por proveedor');
+  await btn('Guardar estimación').click();
+  await page.getByText('Fundamento · Plazo informado por proveedor').waitFor();
   await btn('Evaluar destrabe').press('Enter');
   const url = origin + '/obras/' + projectId + '/decisiones/' + constraint.id;
   await page.waitForURL(url);
@@ -130,6 +134,27 @@ export default async function planningQA(page, origin = 'http://127.0.0.1:55174'
   await page.goto(url);
   await cost.waitFor();
   assert.equal(await approve.count() + await reject.count(), 0);
+  await logout();
+  await login(email);
+  await link('Trabas y Decisiones').click();
+  await btn('Ver seguimiento').click();
+  await page.getByLabel('Fecha comprometida').fill('2026-12-18');
+  await page.getByLabel('Respaldo del compromiso').fill('Compromiso QA para el viernes');
+  await fits();
+  await btn('Registrar compromiso').click();
+  await page.getByText(/Entrega comprometida el 2026-12-18/).waitFor();
+  assert.equal((await page.request.post(base + 'projects/' + projectId + '/material-receipts', {
+    headers, data:{idempotencyKey:randomUUID(),guide:'G-44',quantity:50,material:{kind:'new',sku:'AC',name:'Acero',unit:'kg'}},
+  })).status(),201);
+  await page.reload();
+  await page.getByLabel('Evidencia de cumplimiento').fill('Entrada G-44');
+  await btn('Completar tarea').click();
+  await page.getByLabel('Evidencia de verificación').fill('Revisado en obra');
+  await btn('Verificar tarea').click();
+  await page.getByText(/Verificada por .*Revisado en obra/).waitFor();
+  await page.reload();
+  await page.getByText(/Verificada por .*Revisado en obra/).waitFor();
+  assert.equal((await read()).constraints[0].status,'RESOLVED');
   await logout();
   await login('admin@litoral.cl', 'Destraba2026!');
   await page.goto(origin + '/obras/' + projectId);

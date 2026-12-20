@@ -163,6 +163,9 @@ export default async function erpBrowser(page, origin) {
   assert.equal((await submit()).alerts[0].shortageQty, 15);
   await page.getByRole('link', { name: 'Planificación', exact: true }).click();
   await field('Seleccionar obra').selectOption(partial.projectId);
+  await page.locator('[data-skeleton="lookahead"]').waitFor({ state: 'hidden' });
+  await field('Seleccionar obra').selectOption(partial.projectId);
+  assert.ok(await button('Subir Excel / CSV').isEnabled(), 'Reselecting the current project must not restart loading');
   const upload = async (file, status) => {
     const response = page.waitForResponse('**/planning/lookahead/upload');
     await field('Archivo Lookahead').setInputFiles(file);

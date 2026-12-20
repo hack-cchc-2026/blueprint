@@ -1,4 +1,5 @@
 import { FilterField, matchesQuery } from '../industrial/FilterField';
+import { ViewSkeleton } from '../industrial/ViewSkeleton';
 import { useEffect, useRef, useState } from 'react';
 import { Building2, ExternalLink, Paperclip, Search, X } from 'lucide-react';
 import { api, ApiError, type ErpPreview, type ProjectItem } from '../lib/api';
@@ -62,7 +63,7 @@ export function ErpPanel({ projects }: { projects: ProjectItem[] }) {
 function SupplyPreview({ project }: { project: ProjectItem }) {
   const projectId = project.id;
   const [file, setFile] = useState<File | null>(null);
-  const [view, setView] = useState<{ data?: ErpPreview; loading?: boolean; error?: string }>({});
+  const [view, setView] = useState<{ data?: ErpPreview; loading?: boolean; error?: string }>({ loading: true });
   const fileInput = useRef<HTMLInputElement>(null);
   const pending = useRef<AbortController | null>(null);
   useEffect(() => {
@@ -89,7 +90,7 @@ function SupplyPreview({ project }: { project: ProjectItem }) {
     pending.current?.abort();
     const controller = new AbortController();
     pending.current = controller;
-    setView({ loading: true });
+    setView(previous => ({ data: previous.data, loading: true }));
     try {
       const data = await api.erpPreview(projectId, plan, controller.signal);
       if (!controller.signal.aborted) setView({ data });
@@ -125,6 +126,7 @@ function SupplyPreview({ project }: { project: ProjectItem }) {
         </button>
       </form>
       {view.error && <p role="alert" className="text-red-800">{view.error}</p>}
+      {view.loading && !view.data && <ViewSkeleton view="erp-data" label="Consultando bodega y órdenes de compra…" />}
       {view.data && <SupplyResults data={view.data} project={project} />}
     </section>
   );

@@ -1,4 +1,5 @@
-import { Injectable, Logger } from '@nestjs/common';
+import { pilot } from '../automations/supply-pilot';
+import { ForbiddenException, Injectable, Logger } from '@nestjs/common';
 import { createOpenAI } from '@ai-sdk/openai';
 import { embed, embedMany } from 'ai';
 import crypto from 'node:crypto';
@@ -253,6 +254,7 @@ export class VectorStoreService {
    * Fire-and-forget live indexing helper: never throws into primary request flows.
    */
   indexSafe(doc: VectorDocInput): void {
+    if (pilot()) return;
     void this.upsertDocument(doc).catch((err) => {
       this.logger.warn(
         `No se pudo indexar ${doc.sourceType}:${doc.sourceId} en base vectorial: ${
@@ -270,6 +272,7 @@ export class VectorStoreService {
     sourceTypes?: string[];
     limit?: number;
   }): Promise<VectorSearchHit[]> {
+    if (pilot()) return [];
     const limit = Math.min(Math.max(params.limit ?? 8, 1), 25);
     const { vectors } = await this.embedTexts([params.query]);
     if (!vectors.length) return [];
@@ -436,6 +439,7 @@ export class VectorStoreService {
    * automation runs, agent missions, call transcripts, and audit logs.
    */
   async syncTenant(tenantId: string, projectId?: string): Promise<VectorSyncResult> {
+    if (pilot()) throw new ForbiddenException('La memoria vectorial está desactivada para el piloto privado.');
     const started = Date.now();
     const docs: VectorDocInput[] = [];
 

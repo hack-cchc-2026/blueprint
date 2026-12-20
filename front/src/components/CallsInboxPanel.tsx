@@ -1,4 +1,5 @@
 import { useInboxDetail } from '../industrial/useInboxDetail';
+import { ViewSkeleton } from '../industrial/ViewSkeleton';
 import { reveal } from '../industrial/motion';
 import { ArrowLeft, ChevronRight } from 'lucide-react';
 import { useRef, useLayoutEffect, useCallback, useEffect, useMemo, useState } from 'react';
@@ -30,7 +31,7 @@ function normalizePhoneKey(raw?: string | null): string {
 }
 
 export function CallsInboxPanel({ projects, users }: CallsInboxPanelProps) {
-  const [status, setStatus] = useState<VoiceStatusData | null>(null);
+  const [status, setStatus] = useState<VoiceStatusData | null>();
   const [trialKey, setTrialKey] = useState('');
   const [selectedId, setSelectedId] = useState<string>('');
   const inbox = useInboxDetail(selectedId);
@@ -173,12 +174,16 @@ export function CallsInboxPanel({ projects, users }: CallsInboxPanelProps) {
         </div>
 
         <div className="p-2 border-b border-gray-200">
-          <VoiceAvailability status={status} onTrialKey={value => {
-            setError(null);
-            setProjectId('');
-            setObjective(trialObjective);
-            setTrialKey(value);
-          }} />
+          {status === undefined ? (
+            <span aria-hidden="true" className="block h-3 my-0.5 w-1/2 rounded-[5px] bg-[#dce6ed]" />
+          ) : (
+            <VoiceAvailability status={status} onTrialKey={value => {
+              setError(null);
+              setProjectId('');
+              setObjective(trialObjective);
+              setTrialKey(value);
+            }} />
+          )}
         </div>
         {error && !showDialer && <p role="alert" className="p-2 text-sm text-red-800">{error}</p>}
         {showDialer && (
@@ -246,7 +251,11 @@ export function CallsInboxPanel({ projects, users }: CallsInboxPanelProps) {
         )}
 
         <div className="flex-1 overflow-y-auto divide-y divide-[#F0EFEA]">
-          {calls.length === 0 ? (
+          {status === undefined ? (
+            <ViewSkeleton view="inbox-list" label="Cargando llamadas…" />
+          ) : status === null ? (
+            <p role="alert" className="p-3 text-sm text-red-800">No se pudo actualizar el historial de llamadas.</p>
+          ) : calls.length === 0 ? (
             <div className="p-5 text-[13px] text-[#6B7280] text-center">
               Aún no hay llamadas registradas.
             </div>
@@ -321,7 +330,9 @@ export function CallsInboxPanel({ projects, users }: CallsInboxPanelProps) {
           <ArrowLeft size={18} /> Volver a llamadas
         </button>
         {inbox.detail && error && <p role="alert" className="lg:hidden p-2 text-sm text-red-800">{error}</p>}
-        {activeCall ? (
+        {status === undefined ? (
+          <ViewSkeleton view="call-detail" label="Cargando transcripción…" />
+        ) : activeCall ? (
           <>
             <header className="px-5 py-3.5 bg-white border-b border-[#E2E0D8] flex flex-wrap items-center justify-between gap-3 shrink-0">
               <div>
@@ -415,7 +426,7 @@ export function CallsInboxPanel({ projects, users }: CallsInboxPanelProps) {
           </>
         ) : (
           <div className="flex-1 flex items-center justify-center text-[14px] text-[#6B7280]">
-            Selecciona una llamada para ver su transcripción.
+            {status === null ? 'No se pudo consultar la llamada.' : 'Selecciona una llamada para ver su transcripción.'}
           </div>
         )}
       </section>

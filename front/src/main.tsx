@@ -3,11 +3,14 @@ import { createRoot } from 'react-dom/client';
 import { BrowserRouter } from 'react-router';
 import './index.css';
 import { App } from './App';
+import { ViewBoundary } from './industrial/ViewBoundary';
 
 createRoot(document.getElementById('root')!).render(
   <StrictMode>
-    <BrowserRouter>
-      <App />
-    </BrowserRouter>
+    <ViewBoundary>
+      <BrowserRouter>
+        <App />
+      </BrowserRouter>
+    </ViewBoundary>
   </StrictMode>,
 );

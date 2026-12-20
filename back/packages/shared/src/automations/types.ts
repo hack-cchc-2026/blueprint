@@ -70,18 +70,20 @@ export interface SiteWorkingItem {
   projectId: string;
   projectName: string;
   wbsCode?: string;
+  constraintId?: string;
   title: string;
   subtitle: string;
   category4m?: Category4M;
-  amountClp: number;
-  slipDays: number;
-  isCriticalPath: boolean;
+  amountClp: string | number | null;
+  slipDays: number | null;
+  isCriticalPath: boolean | null;
   isHseCritical: boolean;
   shortageQty: number;
   unit?: string;
   materialName?: string;
   poNumber?: string;
   supplierName?: string;
+  sku?: string;
   poDispatchRequested?: boolean;
   poDelayDays: number;
   overdueHours: number;
@@ -137,6 +139,7 @@ export interface AutomationActionStep {
 }
 
 export interface AutomationRuleDefinition {
+  continuous?: boolean;
   id: string;
   name: string;
   description?: string | null;

@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from 'react';
-import { useLocation, useNavigate } from 'react-router';
+import { matchPath, useLocation, useNavigate } from 'react-router';
 import {
   ArrowUp,
   ArrowUpLeft,
@@ -92,7 +92,7 @@ export default function Assistant({ user, projects, section, logout, refresh }: 
   useEffect(() => {
     if (working || pending || locationApplied.current === location.key) return;
     const requested =
-      location.pathname.match(/^\/obras\/([^/]+)/)?.[1] ??
+      matchPath('/obras/:projectId/*', location.pathname)?.params.projectId ??
       new URLSearchParams(location.search).get('projectId') ??
       location.hash.match(/^#obra-(.+)$/)?.[1];
     if (requested && !projects.some((p) => p.id === requested)) return;
@@ -212,6 +212,9 @@ export default function Assistant({ user, projects, section, logout, refresh }: 
       return;
     }
     locked.current = true;
+    // The URL changes as soon as a tab is picked, even while React is still
+    // loading it. A delayed command can offer its link without taking over.
+    const submittedFrom = window.location.href;
     task.current?.abort();
     const controller = (task.current = new AbortController());
     const signal = controller.signal;
@@ -253,7 +256,7 @@ export default function Assistant({ user, projects, section, logout, refresh }: 
         if (outcome.animation !== 'question') setFile(undefined);
         append(outcome);
         setPose(outcome.animation || 'speak');
-        if (outcome.navigate && outcome.path) visit(outcome.path);
+        if (outcome.navigate && outcome.path && window.location.href === submittedFrom) visit(outcome.path);
       }
     } catch (cause) {
       if (!signal.aborted) {

@@ -7,6 +7,8 @@ import { z } from 'zod';
 import type { AuthUserContext } from '../common/tenant-context';
 import { PrismaService } from '../prisma/prisma.service';
 import { GovernanceService } from './governance.service';
+import { auditHseDenial, lockHse, projectHseBlocks, requireHseSigner } from './hse-gates';
+import { closeCoveredDemands } from '../planning/supply-lifecycle';
 import { RealtimeEventsService } from './realtime-events.service';
 
 const field = (length: number) => z.string().trim().min(1).max(length);
@@ -105,6 +107,7 @@ export class HseAlertsService {
         select: { name: true },
       });
       if (projectId && !project) throw new NotFoundException('Obra no disponible.');
+      if (projectId && (data.lookaheadConstraintId || data.constraintId)) await lockHse(tx, projectId);
       const existing = await tx.hseAlert.findFirst({ where: key });
       if (existing) return retry(existing);
       if (user && projectId) {
@@ -118,11 +121,21 @@ export class HseAlertsService {
         if (!lead) throw new BadRequestException('El responsable debe estar activo y asignado a la obra.');
         data.assigneeName = lead.fullName;
         if (data.lookaheadConstraintId) {
-          const row = await tx.lookaheadState.findFirst({ where: { tenantId, projectId }, select: {payload:true} });
+          const row = await tx.lookaheadState.findFirst({ where: { tenantId, projectId }, select: {payload:true, version:true} });
           const plan = row?.payload as unknown as LookaheadPlanRecord | undefined;
-          if (data.constraintId || !plan?.tasks.some(task => task.constraints.some(item =>
-            item.id === data.lookaheadConstraintId && item.category === 'SEGURIDAD' && item.approvalStatus === 'APPROVED'
-          ))) throw new BadRequestException('Revisa la restricción de seguridad de esta obra.');
+          const item = plan?.tasks.flatMap(task => task.constraints).find(item =>
+            item.id === data.lookaheadConstraintId && item.category === 'SEGURIDAD' && item.approvalStatus === 'APPROVED');
+          if (data.constraintId || !plan || !row || !item) throw new BadRequestException('Revisa la restricción de seguridad de esta obra.');
+          // A new incident revokes any earlier sign-off, even across refreshes.
+          item.releaseStatus = 'BLOQUEADA';
+          item.updatedAt = plan.updatedAt = new Date().toISOString();
+          plan.updatedBy = user.fullName;
+          plan.version = row.version + 1;
+          const result = await tx.lookaheadState.updateMany({
+            where: { tenantId, projectId, version: row.version },
+            data: { version: plan.version, payload: plan as unknown as Prisma.InputJsonValue },
+          });
+          if (!result.count) throw new ConflictException('Cambió el Lookahead. Actualiza la vista antes de publicar.');
         }
         if (data.constraintId && !await tx.planningConstraint.findFirst({
           where: { id: data.constraintId, tenantId, projectId }, select: { id: true },
@@ -164,12 +177,20 @@ export class HseAlertsService {
       const current = await tx.hseAlert.findFirst({ where });
       if (!current) throw new NotFoundException('Urgencia no disponible.');
       const { projectId, tenantId } = current;
+      const linked = projectId && (current.lookaheadConstraintId || current.constraintId);
+      if (linked) await lockHse(tx, projectId);
+      if (reason && linked) {
+        await requireHseSigner(tx, user, projectId, 'HSE_RESOLVE', {
+          constraintId: current.constraintId, lookaheadConstraintId: current.lookaheadConstraintId,
+        }, [current.folio]);
+      }
       const assigned = current.assigneeId === user.userId &&
         user.projectRoles.some(r => r.projectId === projectId && r.role !== 'AUDITOR_ITO');
       if (!canManage(user, projectId) && (reason || !assigned)) {
         throw new ForbiddenException('Tu rol no permite realizar esta acción.');
       }
       if (reason && current.status === 'OPEN') throw new ConflictException('Acusa recibo antes de resolver.');
+      const blocks = linked && reason ? await projectHseBlocks(tx, { tenantId, projectId }) : [];
       const now = new Date();
       const result = await tx.hseAlert.updateMany({
         where: { ...where, status: reason ? 'ACKNOWLEDGED' : 'OPEN' },
@@ -187,13 +208,15 @@ export class HseAlertsService {
         if (reason && updated.resolution !== reason) throw new ConflictException('Ya se resolvió con otro motivo.');
         return { alert: updated, changed: false };
       }
+      const covered = linked && reason ? await closeCoveredDemands(tx, { tenantId, projectId }, blocks, current.folio) : [];
       await this.governance.appendAuditEntry(tx, {
         tenantId, projectId, actorUserId: user.userId, actorEmail: user.email,
         folioPrefix: 'HSE', action: reason ? 'HSE_RESOLVED' : 'HSE_ACKNOWLEDGED',
-        payload: { id, folio: updated.folio, status: updated.status, reason: reason ?? null, at: now.toISOString() },
+        payload: { id, folio: updated.folio, status: updated.status, reason: reason ?? null, at: now.toISOString(),
+          ...(covered.length && { covered }) },
       });
       return { alert: updated, changed: true };
-    });
+    }).catch(error => auditHseDenial(error, this.prisma, this.governance));
     if (changed) this.notify(alert);
     return alert;
   }

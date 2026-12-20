@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useState } from 'react';
 import { Activity, History, ChevronRight, PhoneCall, PhoneForwarded, PhoneOff, RefreshCw, CheckCircle2, AlertCircle } from 'lucide-react';
 import { api, type ProjectItem } from '../lib/api';
+import { ViewSkeleton } from '../industrial/ViewSkeleton';
 import { VoiceAvailability, voiceCallLabel, trialObjective } from './VoiceAvailability';
 
 interface VoicePanelProps {
@@ -11,9 +12,8 @@ interface VoicePanelProps {
 type VoiceStatusData = Awaited<ReturnType<typeof api.voiceStatus>>;
 
 export function VoicePanel({ projects, mode }: VoicePanelProps) {
-  const [status, setStatus] = useState<VoiceStatusData | null>(null);
+  const [status, setStatus] = useState<VoiceStatusData | null>();
   const [trialKey, setTrialKey] = useState('');
-  const [loading, setLoading] = useState(true);
   const [to, setTo] = useState('+569');
   const [projectId, setProjectId] = useState<string>(projects[0]?.id || '');
   const [objective, setObjective] = useState(
@@ -35,8 +35,6 @@ export function VoicePanel({ projects, mode }: VoicePanelProps) {
     } catch (err) {
       setStatus(null);
       setError(err instanceof Error ? err.message : 'No se pudo cargar estado de llamadas');
-    } finally {
-      setLoading(false);
     }
   }, [trialKey]);
 
@@ -211,15 +209,15 @@ export function VoicePanel({ projects, mode }: VoicePanelProps) {
             </button>
           </div>
 
-          <VoiceAvailability status={status} onTrialKey={value => {
+          {status !== undefined && <VoiceAvailability status={status} onTrialKey={value => {
             setError(null);
             setProjectId('');
             setObjective(trialObjective);
             setTrialKey(value);
-          }} />
-          {loading ? (
-            <div className="text-[13px] text-[#6B7280]">Cargando...</div>
-          ) : status?.transportMode === 'sim' ? (
+          }} />}
+          {status === undefined ? (
+            <ViewSkeleton view="rows" count={3} label="Cargando estado de voz…" />
+          ) : !status ? null : status.transportMode === 'sim' ? (
             <p className="text-sm">Simulador activo. Las llamadas de prueba no usan la red telefónica.</p>
           ) : (
             <div className="space-y-3 text-[13px]">
@@ -279,7 +277,11 @@ export function VoicePanel({ projects, mode }: VoicePanelProps) {
             <span>Actualizar</span>
           </button>
         </div>
-        {!status?.recentCalls?.length ? (
+        {status === undefined ? (
+          <ViewSkeleton view="rows" count={3} label="Cargando historial de llamadas…" />
+        ) : !status ? (
+          <p className="text-[13px] text-[#6B7280]">No se pudo consultar el historial de llamadas.</p>
+        ) : !status.recentCalls?.length ? (
           <p className="text-[13px] text-[#6B7280]">
             Aún no hay llamadas registradas.
           </p>

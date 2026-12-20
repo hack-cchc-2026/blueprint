@@ -26,7 +26,7 @@ export function inProject<T>(ctx: ProjectContext, fn: () => T): T {
 }
 
 const reads = new Set(['findUnique','findUniqueOrThrow','findFirst','findFirstOrThrow','findMany','count','aggregate','groupBy']);
-const readable = new Set(['PlanVersion','GanttTask','BudgetAccount','ProjectBuilding','PlanningConstraint','PlanningDecision','ActionItem','AuditLog','QrPoint','ExternalContact','SiteEvent','ResourceItem','InventoryStock','PurchaseOrder','UserProjectRole']);
+const readable = new Set(['PlanVersion','GanttTask','BudgetAccount','ProjectBuilding','PlanningConstraint','PlanningDecision','ActionItem','AuditLog','QrPoint','ExternalContact','SiteEvent','ResourceItem','InventoryStock','PurchaseOrder','UserProjectRole','HseAlert','LookaheadState']);
 const appendable = new Set(['PlanVersion','GanttTask','AuditLog']);
 const relations = new Map(Prisma.dmmf.datamodel.models.map(model =>
   [model.name, new Set(model.fields.filter(f => f.kind === 'object').map(f => f.name))]));

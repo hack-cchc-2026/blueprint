@@ -15,7 +15,7 @@ const roles = {
   litoral: 'TENANT_ADMIN',
 };
 const reads =
-  /^\/api\/v1\/(?:auth\/(?:login|logout|refresh)|ai\/(?:ask|classify|plan|automation-draft)|projects\/[^/]+\/erp\/preview|planning\/projects\/[^/]+\/simulate|automations\/preview)$/;
+  /^\/api\/v1\/(?:auth\/(?:login|logout|refresh)|ai\/(?:ask|classify|plan|automation-draft)|projects\/[^/]+\/erp\/preview|planning\/projects\/[^/]+\/simulate|planning\/weekly\/review|automations\/preview)$/;
 const summarize = (s) =>
   s
     .replace(/\S+@\S+/g, '[correo]')
@@ -24,7 +24,10 @@ const summarize = (s) =>
 
 export function classify(text, kind) {
   if (kind !== 'error') return kind;
-  if (/no tienes permiso|no puedes realizar|no autorizado/i.test(text)) return 'denied';
+  if (/no tienes permiso|no puedes realizar|no autorizado|solo Prevención o Administración/i.test(text))
+    return 'denied';
+  if (/bloquead[ao] por seguridad|bloqueo (?:de seguridad|HSE-)|urgencias de seguridad vinculadas|bloqueo activo de seguridad/i.test(text))
+    return 'blocked';
   if (
     /no encontré (?:esa obra|la obra)|no tienes acceso a (?:esta|esa|la) obra|obra indicada no coincide/i.test(
       text,
@@ -145,10 +148,25 @@ export async function demoSession(browser, origin, role, options = {}) {
     const started = Date.now();
     const api = [],
       plans = [],
-      models = [];
+      models = [],
+      collections = [];
     const observe = (res) => {
       const path = new URL(res.url()).pathname;
       if (!path.startsWith('/api/v1/')) return;
+      if (
+        options.checkOwnership &&
+        res.request().method() === 'GET' &&
+        res.ok() &&
+        /^\/api\/v1\/(projects|contacts|automations|users)$/.test(path)
+      ) {
+        // Keep only opaque IDs in memory, never entire directory entries in evidence.
+        collections.push(
+          res
+            .json()
+            .then((items) => [path, items.map((item) => item.id)])
+            .catch(() => null),
+        );
+      }
       if (path.startsWith('/api/v1/ai/')) api.push([path.split('/').at(-1), res.status()]);
       if (path.endsWith('/ai/plan')) plans.push(res.json().catch(() => ({})));
       if (/\/ai\/(?:ask|classify)$/.test(path))
@@ -192,6 +210,10 @@ export async function demoSession(browser, origin, role, options = {}) {
           : await panel.locator('.owl-turn:not(.owl-user),[role="alert"]').last().innerText();
       const plan = plans.length ? await plans[0] : undefined;
       const result = plan?.tool === 'clarify' ? 'clarify' : classify(text, kind);
+      for (const collection of await Promise.all(collections)) {
+        assert.ok(collection, 'Could not verify the returned collection');
+        options.checkOwnership(...collection);
+      }
       assert.equal(blocked.length, 0, 'Unexpected operation');
       assert.equal(
         await page.evaluate(() => document.documentElement.scrollWidth > innerWidth),
@@ -210,6 +232,44 @@ export async function demoSession(browser, origin, role, options = {}) {
 // permissions error, a trial-key prompt or a missing target.
 function correctArguments(id, args = {}) {
   switch (id) {
+    case 'list_contacts.global':
+    case 'list_automations.global':
+      return args.project === null;
+    case 'update_contact.global':
+    case 'update_contact.global-denied':
+    case 'delete_contact.global':
+    case 'delete_contact.global-foreign':
+      return (
+        args.project === null &&
+        !('moveTo' in args) &&
+        args.contact === 'Héctor Morales' &&
+        (!id.startsWith('update_') || args.specialty === 'Instalaciones')
+      );
+    case 'update_contact.site':
+    case 'update_contact.site-denied':
+    case 'delete_contact.site':
+      return (
+        args.project === 'CORD-01' &&
+        !('moveTo' in args) &&
+        args.contact === 'Patricio Salinas' &&
+        (!id.startsWith('update_') || args.specialty === 'Instalaciones')
+      );
+    case 'update_automation.seed':
+    case 'update_automation.global-denied':
+    case 'delete_automation.seed':
+    case 'delete_automation.global-denied':
+    case 'run_automation.seed':
+      return (
+        args.project === null &&
+        !('moveTo' in args) &&
+        args.rule === 'Alerta temprana de presupuesto sobre 85%' &&
+        (!id.startsWith('update_') || args.enabled === false) &&
+        (!id.startsWith('run_') || args.mode === 'dryRun')
+      );
+    case 'lookahead_review.seed':
+      return args.task === 'B-S2' && args.decision === 'APPROVE';
+    case 'lookahead_unblock.seed':
+      return args.task === 'B-S2' && args.action === 'MARK_RELEASED';
     case 'add_building.correction':
       return args.floors === 11;
     case 'create_automation.correction':
@@ -233,6 +293,10 @@ function correctArguments(id, args = {}) {
       return args.quantity === 2;
     case 'planning_detail':
       return args.view === 'ruta_critica';
+    case 'planning_estimate':
+      return args.wbsCode === 'QA-12' && args.slipDays === 2 && /jueves/i.test(args.evidence);
+    case 'planning_follow_up':
+      return args.action === 'verify' && /acero/i.test(args.evidence);
     case 'planning_simulate':
     case 'planning_decide':
       return (
@@ -263,10 +327,22 @@ function correctArguments(id, args = {}) {
       return args.autoDispatch !== true;
     case 'hse_report':
       return args.assignee === 'jefe@andes.cl' && /caída/i.test(args.description);
+    case 'hse_alerts.status':
+      return args.folio === 'HSE-99813' && args.project === 'CORD-01' && !args.status;
+    case 'hse_report.checklist':
+      return args.task === 'B-S1' && /esmeril angular/i.test(args.restriction) && !args.constraint;
+    case 'hse_report.gantt':
+      return args.constraint === 'OC-412' && !args.task && !args.restriction;
     case 'hse_resolve':
       return args.folio === 'HSE-99813' && /verificada/i.test(args.reason);
     case 'update_contact':
-      return args.contact === 'Héctor Morales' && args.specialty === 'Instalaciones';
+    case 'delete_contact':
+      return (
+        args.project === 'CORD-01' &&
+        !('moveTo' in args) &&
+        args.contact === 'Héctor Morales' &&
+        (id === 'delete_contact' || args.specialty === 'Instalaciones')
+      );
     default:
       return true;
   }
@@ -280,10 +356,22 @@ const followUps = {
 
 export default async function run(browser, origin, options = {}) {
   const rows = [];
+  const owners = new Map();
   for (const [role, cases] of Object.entries(scenarios)) {
     const todo = cases.filter(([id]) => !options.include || options.include(role, id));
     if (!todo.length) continue;
-    const demo = await demoSession(browser, origin, role, { checkAI: true });
+    const company = role === 'litoral' ? 'litoral' : 'andes';
+    const demo = await demoSession(browser, origin, role, {
+      checkAI: true,
+      checkOwnership(path, ids) {
+        for (const id of ids) {
+          assert.ok(typeof id === 'string' && id, 'Missing ID in ' + path);
+          const key = path + '/' + id;
+          assert.ok(!owners.has(key) || owners.get(key) === company, 'Cross-company record in ' + path);
+          owners.set(key, company);
+        }
+      },
+    });
     try {
       for (const [id, message, expect, pattern, file] of todo) {
         const target = id.split('.')[0];
@@ -306,6 +394,10 @@ export default async function run(browser, origin, options = {}) {
           fresh: !setup && !incomplete,
         });
         const expected = expect.split('|').includes(result);
+        if (id === 'delete_automation.seed' && result === 'preview') {
+          const ruleId = /toda la constructora · (\S+)/.exec(text)?.[1];
+          assert.ok(ruleId && owners.get('/api/v1/automations/' + ruleId) === company, 'Wrong starter rule owner');
+        }
         const matches = !pattern || ['missing', 'unavailable'].includes(result) || pattern.test(text);
         const argsOK = correctArguments(id, plan?.args) && (!id.endsWith('.correction') || plan?.revision);
         const providerOK =

@@ -56,7 +56,7 @@ export class VoiceController {
     if (!this.voiceService.verifyTwilioWebhook(req)) {
       throw new ForbiddenException('Firma de webhook Twilio inválida.');
     }
-    this.voiceService.acceptStatus(req.body, contextId);
+    return this.voiceService.acceptStatus(req.body, contextId);
   }
 
   @All('incoming')

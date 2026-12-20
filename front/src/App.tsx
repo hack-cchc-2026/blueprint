@@ -1,12 +1,17 @@
 import { Brand, Navigation, type NavItemConfig } from './industrial/Navigation';
 import './industrial/industrial.css';
 import { QuickFind } from './industrial/QuickFind';
-import { reveal } from './industrial/motion';
+import { ViewBoundary } from './industrial/ViewBoundary';
+import { StartupScreen } from './industrial/StartupScreen';
+import { ViewSkeleton } from './industrial/ViewSkeleton';
+import { prefersReducedMotion, reveal } from './industrial/motion';
 import { canReportHse } from './lib/hse';
 import { identity as assistantIdentity } from './assistant/identity';
 import { HsePanel } from './components/HsePanel';
-import { lazy, Suspense, useCallback, useEffect, useRef, useState } from 'react';
+import { lazy, Suspense, useCallback, useEffect, useRef, useState, type ComponentType } from 'react';
+import { createPortal } from 'react-dom';
 import {
+  matchPath,
   NavLink,
   Navigate,
   Route,
@@ -42,57 +47,41 @@ import {
   type TenantUserItem,
 } from './lib/api';
 
-// bundle-dynamic-imports + bundle-preload: lazy-load route modules and expose preloaders
-const loadLoginPage = () =>
-  import('./components/LoginPage').then((m) => ({ default: m.LoginPage }));
-const loadErpPanel = () =>
-  import('./components/ErpPanel').then((m) => ({ default: m.ErpPanel }));
-const ErpPanel = lazy(loadErpPanel);
-const loadProjectsPanel = () =>
-  import('./components/ProjectsPanel').then((m) => ({ default: m.ProjectsPanel }));
-const loadUsersPanel = () =>
-  import('./components/UsersPanel').then((m) => ({ default: m.UsersPanel }));
-const loadAssistantPanel = () =>
-  import('./components/AssistantPanel').then((m) => ({ default: m.AssistantPanel }));
-const loadDevTestPage = () =>
-  import('./components/DevTestPage').then((m) => ({ default: m.DevTestPage }));
-const loadWhatsappWebPanel = () =>
-  import('./components/WhatsappWebPanel').then((m) => ({ default: m.WhatsappWebPanel }));
-const loadCallsInboxPanel = () =>
-  import('./components/CallsInboxPanel').then((m) => ({ default: m.CallsInboxPanel }));
-const loadContactsPanel = () =>
-  import('./components/ContactsPanel').then((m) => ({ default: m.ContactsPanel }));
-const loadAutomationsPanel = () =>
-  import('./components/AutomationsPanel').then((m) => ({ default: m.AutomationsPanel }));
-const loadRealPlanningView = () =>
-  import('./planning/RealPlanningView').then((m) => ({ default: m.RealPlanningView }));
-const loadLookaheadPlanningPanel = () =>
-  import('./planning/LookaheadPlanningPanel').then((m) => ({
-    default: m.LookaheadPlanningPanel,
-  }));
-const loadVectorMemoryPanel = () =>
-  import('./components/VectorMemoryPanel').then((m) => ({
-    default: m.VectorMemoryPanel,
-  }));
-const loadBackofficeOnboardingPage = () =>
-  import('./components/BackofficeOnboardingPage').then((m) => ({
-    default: m.BackofficeOnboardingPage,
-  }));
+// Share the entire import (including Vite's stylesheet preload) between hover,
+// focus and navigation. Only render a failure when the user opens that view.
+function lazyPanel<T extends ComponentType<any>>(loader: () => Promise<{ default: T }>) {
+  let request: ReturnType<typeof loader> | undefined;
+  const load = () => (request ??= loader());
+  return [lazy(load), load] as const;
+}
 
-const LoginPage = lazy(loadLoginPage);
+const LoginPage = lazy(() => import('./components/LoginPage').then(m => ({ default: m.LoginPage })));
 const FloatingAssistant = lazy(() => import('./assistant/Assistant'));
-const ProjectsPanel = lazy(loadProjectsPanel);
-const UsersPanel = lazy(loadUsersPanel);
-const AssistantPanel = lazy(loadAssistantPanel);
-const DevTestPage = lazy(loadDevTestPage);
-const WhatsappWebPanel = lazy(loadWhatsappWebPanel);
-const CallsInboxPanel = lazy(loadCallsInboxPanel);
-const ContactsPanel = lazy(loadContactsPanel);
-const AutomationsPanel = lazy(loadAutomationsPanel);
-const RealPlanningView = lazy(loadRealPlanningView);
-const LookaheadPlanningPanel = lazy(loadLookaheadPlanningPanel);
-const VectorMemoryPanel = lazy(loadVectorMemoryPanel);
-const BackofficeOnboardingPage = lazy(loadBackofficeOnboardingPage);
+const [VectorMemoryPanel, loadVectorMemoryPanel] = lazyPanel(() =>
+  import('./components/VectorMemoryPanel').then(m => ({ default: m.VectorMemoryPanel })));
+const BackofficeOnboardingPage = lazy(() =>
+  import('./components/BackofficeOnboardingPage').then(m => ({ default: m.BackofficeOnboardingPage })));
+const DevTestPage = lazy(() => import('./components/DevTestPage').then(m => ({ default: m.DevTestPage })));
+const [ErpPanel, loadErpPanel] = lazyPanel(() =>
+  import('./components/ErpPanel').then(m => ({ default: m.ErpPanel })));
+const [ProjectsPanel, loadProjectsPanel] = lazyPanel(() =>
+  import('./components/ProjectsPanel').then(m => ({ default: m.ProjectsPanel })));
+const [UsersPanel, loadUsersPanel] = lazyPanel(() =>
+  import('./components/UsersPanel').then(m => ({ default: m.UsersPanel })));
+const [AssistantPanel, loadAssistantPanel] = lazyPanel(() =>
+  import('./components/AssistantPanel').then(m => ({ default: m.AssistantPanel })));
+const [WhatsappWebPanel, loadWhatsappWebPanel] = lazyPanel(() =>
+  import('./components/WhatsappWebPanel').then(m => ({ default: m.WhatsappWebPanel })));
+const [CallsInboxPanel, loadCallsInboxPanel] = lazyPanel(() =>
+  import('./components/CallsInboxPanel').then(m => ({ default: m.CallsInboxPanel })));
+const [ContactsPanel, loadContactsPanel] = lazyPanel(() =>
+  import('./components/ContactsPanel').then(m => ({ default: m.ContactsPanel })));
+const [AutomationsPanel, loadAutomationsPanel] = lazyPanel(() =>
+  import('./components/AutomationsPanel').then(m => ({ default: m.AutomationsPanel })));
+const [RealPlanningView, loadRealPlanningView] = lazyPanel(() =>
+  import('./planning/RealPlanningView').then(m => ({ default: m.RealPlanningView })));
+const [LookaheadPlanningPanel, loadLookaheadPlanningPanel] = lazyPanel(() =>
+  import('./planning/LookaheadPlanningPanel').then(m => ({ default: m.LookaheadPlanningPanel })));
 
 export type NavTab =
   | 'projects'
@@ -125,36 +114,16 @@ const NAV_ITEMS: NavItemConfig[] = [
 const NAV_LABEL_BY_ID = new Map<NavTab, string>(NAV_ITEMS.map((item) => [item.id, item.label]));
 const NAV_PATH_BY_ID = new Map<NavTab, string>(NAV_ITEMS.map((item) => [item.id, item.to]));
 
-// js-hoist-regexp: module-level regexes for route classification
-const DECISIONS_ROUTE_RE = /^\/(trabas|obras\/[^/]+\/decisiones)(\/|$)/;
-const PLANNING_ROUTE_RE = /^\/(portafolio|obras)(\/|$)/;
-const DEV_TEST_ROUTE_RE = /^\/dev-test(\/|$)/;
+const PROJECT_ROUTE = '/obras/:projectId';
+const DECISION_ROUTE = '/obras/:projectId/decisiones/:constraintId';
 
-// rendering-hoist-jsx: static loading fallbacks hoisted out of render
-const AUTH_LOADING_FALLBACK = (
-  <div className="min-h-screen bg-[#F6F5F1] flex items-center justify-center text-[#4B525E]">
-    Cargando dextraba…
-  </div>
-);
-
-const PANEL_LOADING_FALLBACK = (
-  <div role="status" className="py-8 text-[14px] text-[#4B525E]">
-    Cargando vista…
-  </div>
-);
+const AUTH_LOADING_FALLBACK = <StartupScreen />;
+const EMPTY_WORKSPACE = { projects: [], users: [] };
 
 function resolveActiveTab(pathname: string): NavTab {
-  if (pathname === '/erp') return 'erp';
-  if (DECISIONS_ROUTE_RE.test(pathname)) return 'decisions';
-  if (PLANNING_ROUTE_RE.test(pathname)) return 'planning';
-  if (pathname.startsWith('/automatizaciones')) return 'automations';
-  if (pathname.startsWith('/contactos')) return 'contacts';
-  if (pathname.startsWith('/whatsapp')) return 'whatsapp';
-  if (pathname.startsWith('/llamadas')) return 'calls';
-  if (pathname.startsWith('/equipo')) return 'users';
-  if (pathname.startsWith('/memoria-vectorial')) return 'vector';
-  if (pathname.startsWith('/consultas')) return 'assistant';
-  return 'projects';
+  if (matchPath(DECISION_ROUTE, pathname)) return 'decisions';
+  if (matchPath(PROJECT_ROUTE, pathname)) return 'planning';
+  return NAV_ITEMS.find(item => matchPath(item.to, pathname))?.id ?? 'projects';
 }
 
 export function App() {
@@ -163,8 +132,8 @@ export function App() {
 
   const [user, setUser] = useState<AuthUser | null>(null);
   const [checkingAuth, setCheckingAuth] = useState(true);
-  const [projects, setProjects] = useState<ProjectItem[]>([]);
-  const [users, setUsers] = useState<TenantUserItem[]>([]);
+  const [workspaceData, setWorkspaceData] = useState<{ projects: ProjectItem[]; users: TenantUserItem[] }>();
+  const { projects, users } = workspaceData ?? EMPTY_WORKSPACE;
   const [workspace, setWorkspace] = useState<'loading' | 'ready' | 'error'>('loading');
   const [assistantRevision, refreshView] = useState(0);
   const [liveToast, setLiveToast] = useState<{
@@ -185,10 +154,16 @@ export function App() {
     if (liveToast) return reveal(notice.current);
   }, [liveToast]);
 
-  // Scroll to top on pathname change
+  // A section can be reopened from a project anchor, a chat link or search
+  // without changing the pathname. Let anchored destinations scroll themselves.
+  const previousPath = useRef(path);
   useEffect(() => {
-    window.scrollTo(0, 0);
-  }, [path]);
+    const samePage = previousPath.current === path;
+    previousPath.current = path;
+    if (!location.hash) {
+      window.scrollTo({ top: 0, behavior: samePage && !prefersReducedMotion() ? 'smooth' : 'instant' });
+    }
+  }, [path, location.hash, location.key]);
 
   // rerender-dependencies: depend on primitive userId rather than user object reference
   useEffect(() => {
@@ -240,12 +215,13 @@ export function App() {
       ]);
       if (version !== workspaceVersion.current) return;
       if (me) setUser(me);
-      setProjects(p);
-      setUsers(u);
+      setWorkspaceData({ projects: p, users: u });
       setWorkspace('ready');
     } catch (error) {
       if (version !== workspaceVersion.current) return;
-      if (!background) setWorkspace('error');
+      // A background refresh may have superseded a navigation read. Keep
+      // usable data on screen, but never leave the superseded load pending.
+      setWorkspace(current => background && current === 'ready' ? current : 'error');
       throw error;
     }
   }, []);
@@ -263,8 +239,7 @@ export function App() {
     clearTokens();
     setUser(null);
     setLiveToast(null);
-    setProjects([]);
-    setUsers([]);
+    setWorkspaceData(undefined);
     setWorkspace('loading');
   }, []);
 
@@ -314,9 +289,9 @@ export function App() {
       await loadWorkspaceData(true, true);
     }
     // Detail panels own their query state. Only reload the affected panel.
-    if ((['planning','decisions'].includes(activeTab) && /^(planning|weekly|lookahead)_/.test(action)) ||
+    if ((['planning','decisions'].includes(activeTab) && /^(planning|weekly|lookahead)_|^review_supply$/.test(action)) ||
         (activeTab === 'contacts' && action.includes('contact')) ||
-        (activeTab === 'automations' && /automation|mission/.test(action)) ||
+        (activeTab === 'automations' && /automation|mission|review_supply/.test(action)) ||
         (isFullBleed && /call|whatsapp|channel/.test(action))) {
       refreshView(value => value + 1);
     }
@@ -345,9 +320,9 @@ export function App() {
     );
   }
 
-  if (path === '/dev-test/erp') return <Navigate to="/erp" replace />;
+  if (matchPath('/dev-test/erp', path)) return <Navigate to="/erp" replace />;
   const erpProjects = projects.filter(p => p.erpName);
-  if (DEV_TEST_ROUTE_RE.test(path)) {
+  if (matchPath('/dev-test/*', path)) {
     return (
       <Suspense fallback={AUTH_LOADING_FALLBACK}>
         <DevTestPage
@@ -361,18 +336,19 @@ export function App() {
 
   const visibleItems = NAV_ITEMS.filter(item => item.id !== 'erp' || erpProjects.length);
   const isFullBleed = activeTab === 'whatsapp' || activeTab === 'calls';
-  const lookaheadRouteElement =
-    workspace === 'loading' ? (
-      <p role="status">Cargando planificación…</p>
-    ) : workspace === 'ready' ? (
-      <LookaheadPlanningPanel user={user} projects={projects} key={user.id + location.search} />
-    ) : null;
-  const planningRouteElement =
-    workspace === 'loading' ? (
-      <p role="status">Cargando planificación…</p>
-    ) : workspace === 'ready' ? (
-      <RealPlanningView user={user} projects={projects} path={path} navigate={navigateTo} />
-    ) : null;
+  // Inboxes and other independently fetched panels can still open during a
+  // workspace outage. Only hold views that would mistake missing data for an empty list.
+  const needsWorkspace = ['projects', 'users', 'erp', 'planning', 'decisions', 'vector'].includes(activeTab);
+  const view = matchPath(DECISION_ROUTE, path) ? 'decision'
+    : matchPath(PROJECT_ROUTE, path) ? 'project-plan' : activeTab;
+  const loading = (
+    <>
+      {view === 'projects' && projectSlot &&
+        createPortal(<ViewSkeleton view="sites" label="Cargando lista de obras…" />, projectSlot)}
+      <ViewSkeleton view={view} label={`Cargando ${NAV_LABEL_BY_ID.get(activeTab)}…`} />
+    </>
+  );
+  const planningRouteElement = <RealPlanningView user={user} projects={projects} navigate={navigateTo} />;
 
   const initials = user.fullName.trim().split(/\s+/).slice(0, 2).map(word => word[0]).join('').toUpperCase();
   return (
@@ -429,7 +405,7 @@ export function App() {
             Ver bloqueos
           </NavLink>}
         <HsePanel actionSlot={reportSlot} key={user.id} user={user} projects={projects} users={users}
-          decisions={path === '/trabas' || path === '/trabas/'}
+          decisions={!!matchPath('/trabas', path)}
           quickAction={activeTab === 'projects' || activeTab === 'decisions' ||
             (!isFullBleed && activeTab !== 'assistant' && user.projectRoles.some(r => r.role === 'HSE_OFFICER'))}
           onDecisions={() => routerNavigate('/trabas')} />
@@ -504,8 +480,10 @@ export function App() {
             </div>
           ) : null}
 
-          <Suspense fallback={PANEL_LOADING_FALLBACK}>
-            <Routes key={assistantRevision}>
+          {/* A new section needs its own Suspense boundary during router transitions.
+              Keep it stable for inbox history, decisions and workspace refreshes. */}
+          <ViewBoundary key={view === 'decision' ? 'decisions' : view} resetKey={location.key} loading={loading}>
+            {needsWorkspace && !workspaceData ? (workspace === 'loading' && loading) : <Routes key={assistantRevision}>
               <Route
                 path="/"
                 element={
@@ -513,13 +491,15 @@ export function App() {
                 }
               />
               <Route path="/erp" element={<ErpPanel projects={erpProjects} />} />
-              <Route path="/portafolio" element={<div className="space-y-6">{lookaheadRouteElement}{planningRouteElement}</div>} />
+              <Route path="/portafolio" element={
+                <div className="space-y-6">
+                  <LookaheadPlanningPanel user={user} projects={projects} key={user.id + location.search} />
+                  {planningRouteElement}
+                </div>
+              } />
               <Route path="/trabas" element={planningRouteElement} />
-              <Route path="/obras/:projectId" element={planningRouteElement} />
-              <Route
-                path="/obras/:projectId/decisiones/:constraintId"
-                element={planningRouteElement}
-              />
+              <Route path={PROJECT_ROUTE} element={planningRouteElement} />
+              <Route path={DECISION_ROUTE} element={planningRouteElement} />
               <Route
                 path="/automatizaciones"
                 element={
@@ -577,20 +557,16 @@ export function App() {
                 }
               />
               <Route path="*" element={<Navigate to="/" replace />} />
-            </Routes>
-          </Suspense>
+            </Routes>}
+          </ViewBoundary>
         </main>
+        <ViewBoundary assistant loading={null}>
+          <FloatingAssistant
+            key={assistantIdentity(user)}
+            user={user} projects={projects} section={activeTab} logout={handleLogout} refresh={refreshAfterAction}
+          />
+        </ViewBoundary>
       </div>
-      <Suspense fallback={null}>
-        <FloatingAssistant
-          key={assistantIdentity(user)}
-          user={user}
-          projects={projects}
-          section={activeTab === 'vector' ? 'assistant' : activeTab}
-          logout={handleLogout}
-          refresh={refreshAfterAction}
-        />
-      </Suspense>
     </div>
   );
 }

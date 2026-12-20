@@ -28,6 +28,7 @@ function fixture(t, selection = write) {
     if (url.endsWith('/ai/status')) return Response.json(state.aiStatus);
     if (url.endsWith('/ai/ask')) return Response.json({ answer: JSON.parse(init.body).projectId ?? 'portfolio' });
     if (url.endsWith('/users')) return Response.json([]);
+    if (url.endsWith('/events/hse')) return Response.json(state.alerts);
     if (url.endsWith('/automations/catalog')) {
       return Response.json({
         triggers: [
@@ -88,6 +89,13 @@ test('questions respect explicit projects and comparisons even if the planner om
   assert.equal((await ask('Compara C-01 y Q-02')).text, 'portfolio');
   assert.equal((await ask('¿Qué necesita esta obra?')).text, p.id);
   await assert.rejects(ask('¿Qué necesita la obra OTHER-123?'), /No encontré/);
+});
+test('explicit project overrides the selected one for an HSE folio when the AI omits the project', async (t) => {
+  const state = fixture(t, { tool: 'hse_acknowledge', args: { folio: 'HSE-001' } });
+  state.alerts = [p, q].map(site => ({ id: site.id, projectName: site.name, projectId: site.id, status: 'OPEN', folio: 'HSE-001' }));
+  const preview = await prepareCommand({ ...input('Acusa recibo de HSE-001 en la obra Q-02'), projectId: p.id });
+  assert.match(preview.text, /Obra Sur/);
+  assert.doesNotMatch(preview.text, /Obra Azúl/);
 });
 test('the planner never receives records, credentials, files or client roles', async (t) => {
   const state = fixture(t);

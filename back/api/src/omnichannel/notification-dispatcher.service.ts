@@ -1,3 +1,5 @@
+import { createHash } from 'node:crypto';
+import type { TransportMode } from './transport-mode';
 import { Inject, Injectable, Logger, Optional, forwardRef } from '@nestjs/common';
 import { PrismaService } from '../prisma/prisma.service';
 import { GovernanceService } from '../governance/governance.service';
@@ -22,6 +24,15 @@ export interface DispatchNotificationInput {
   whatsappMessage: string;
   voiceObjective: string;
   excludePhone?: string;
+  coordinated?: boolean;
+  // A committed decision keeps the transport selected by the operator, including after restart.
+  decision?: { id: string; actorId: string; callMode: TransportMode; whatsappMode: TransportMode };
+}
+
+function decisionRequestId(decisionId: string, userId: string, channel: string) {
+  const digest = createHash('sha256').update(JSON.stringify([decisionId, userId, channel])).digest('hex');
+  return [digest.slice(0, 8), digest.slice(8, 12), '4' + digest.slice(13, 16),
+    '8' + digest.slice(17, 20), digest.slice(20, 32)].join('-');
 }
 
 export interface DispatchedDelivery {
@@ -60,12 +71,17 @@ export class NotificationDispatcherService {
   private async resolveSystemContext(
     tenantId: string,
     explicitCtx?: AuthUserContext,
+    approver?: { id: string; projectId: string },
   ): Promise<AuthUserContext | null> {
     if (explicitCtx) return explicitCtx.tenantId === tenantId ? explicitCtx : null;
     const admin = await this.prisma.user.findFirst({
       where: {
         tenantId, isActive: true, tenant: { status: 'ACTIVE' },
-        membership: { role: { in: ['TENANT_ADMIN', 'OPERATIONS_MANAGER'] } },
+        ...(approver ? {
+          id: approver.id, projectRoles: { some: {
+            projectId: approver.projectId, role: 'SITE_ADMIN', project: { status: 'ACTIVE' },
+          } },
+        } : { membership: { role: { in: ['TENANT_ADMIN', 'OPERATIONS_MANAGER'] } } }),
       },
       orderBy: { createdAt: 'asc' },
       include: { tenant: true, membership: true, projectRoles: true },
@@ -96,9 +112,22 @@ export class NotificationDispatcherService {
     return 'No hay destinatarios habilitados para esta obra o un remitente disponible.';
   }
 
-  async dispatch(input: DispatchNotificationInput): Promise<DispatchedDelivery[]> {
-    const callMode = this.voiceService?.getTransportMode(input.tenantId);
-    const whatsappMode = this.whatsappService?.getTransportMode(input.tenantId);
+  modes(tenantId: string) {
+    return {
+      callMode: this.voiceService?.getTransportMode(tenantId) ?? 'sim',
+      whatsappMode: this.whatsappService?.getTransportMode(tenantId) ?? 'sim',
+    };
+  }
+
+  async preview(ctx: AuthUserContext, projectId: string, eventType: NotificationEventType) {
+    const { callMode, whatsappMode } = this.modes(ctx.tenantId);
+    const { selectedRules } = await this.recipients({ tenantId: ctx.tenantId, projectId, eventType });
+    return selectedRules.map(({ rule, channel }) => ({
+      name: rule.user.fullName, channel, mode: channel === 'CALL' ? callMode : whatsappMode,
+    }));
+  }
+
+  private async recipients(input: Pick<DispatchNotificationInput, 'tenantId' | 'projectId' | 'eventType' | 'excludePhone'>) {
     const rules = await this.prisma.notificationRule.findMany({
       where: {
         tenantId: input.tenantId,
@@ -115,11 +144,6 @@ export class NotificationDispatcherService {
       },
       orderBy: { createdAt: 'asc' },
     });
-
-    if (rules.length === 0) return [];
-
-    const authCtx = await this.resolveSystemContext(input.tenantId, input.ctx);
-    if (!authCtx) return [];
 
     const excludeDigits = this.normalizeDigits(input.excludePhone);
     const suppressed: Array<{ userId: string; channel: string; reason: string }> = [];
@@ -153,15 +177,35 @@ export class NotificationDispatcherService {
       selectedRules.push({ rule, phone, channel });
     }
 
+    return { selectedRules, suppressed };
+  }
+
+  async dispatch(input: DispatchNotificationInput): Promise<DispatchedDelivery[]> {
+    if (process.env.SUPPLY_PILOT === 'true') return [];
+    const { callMode, whatsappMode } = input.decision ?? this.modes(input.tenantId);
+    const recipients = await this.recipients(input);
+    const { suppressed } = recipients;
+    const selectedRules = recipients.selectedRules.filter(({rule}) => !input.coordinated ||
+      !rule.user.projectRoles.some(p=>p.projectId===input.projectId &&
+        ['FIELD_WORKER','WAREHOUSE_KEEPER'].includes(p.role)));
+    if (!selectedRules.length && !suppressed.length) return [];
+
+    const approver = input.decision && input.projectId
+      ? { id: input.decision.actorId, projectId: input.projectId } : undefined;
+    const authCtx = await this.resolveSystemContext(input.tenantId, input.ctx, approver);
+    if (!authCtx) return [];
+
     const deliver = async ({ rule, phone, channel }: (typeof selectedRules)[number]): Promise<DispatchedDelivery> => {
+      const requestId = input.decision && decisionRequestId(input.decision.id, rule.user.id, channel);
       if (channel === 'CALL' && this.voiceService) {
         try {
           const call = await this.voiceService.createOutboundCall(authCtx, {
             to: phone,
             projectId: input.projectId || undefined,
             transportMode: callMode,
+            requestId,
             objective: `Llamar a ${rule.user.fullName}. ${input.voiceObjective}`,
-          });
+          }, { forceSim: callMode === 'sim' });
           return {
             userId: rule.user.id,
             userName: rule.user.fullName,
@@ -198,7 +242,7 @@ export class NotificationDispatcherService {
               transportMode: whatsappMode,
               projectId: input.projectId || undefined,
             },
-            { skipOperationalSignals: true },
+            { skipOperationalSignals: true, forceSim: whatsappMode === 'sim', simulationId: requestId },
           );
           const reply = (res as { simulatedReply?: { senderName: string; text: string } })
             .simulatedReply;

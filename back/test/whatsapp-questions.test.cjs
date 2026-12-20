@@ -21,6 +21,7 @@ function fixture() {
       recipient: phone, createdAt: new Date(+capturedAt - 10000), outboundPayload: '¿Cuándo y cuánto puedes entregar?',
     }],
   }];
+  const supply = [];
   const db = {
     tenant: { findUnique: async () => ({ id: tenantId, status: 'ACTIVE' }) },
     user: { findFirst: async () => null },
@@ -37,14 +38,22 @@ function fixture() {
       assert.equal(where.simulated, false);
       assert.equal(where.project.status, 'ACTIVE');
       assert.equal(where.rule.enabled, true);
+      assert.equal(where.rule.continuous, false);
       assert.equal(select.attempts.take, 1);
       assert.equal(select.attempts.orderBy[0].createdAt, 'desc');
       return standard.filter(m => typeof where.projectId !== 'string' || m.projectId === where.projectId);
     } },
+    supplyStep: {
+      findMany: async ({ where }) => supply.filter(s => (!where.projectId || s.projectId === where.projectId)
+        && where.destination === s.destination),
+      findFirst: async ({ where }) => supply.find(s => where.reference === s.reference &&
+        (!where.projectId || s.projectId === where.projectId)),
+    },
   };
   const api = new AutomationsService(db);
   api.resolveSystemContext = async () => ({ tenantId, userId: 'actor' });
   api.transition = async (_ctx, id, body, _version, evidence) => consumed.push({ id, body, evidence });
+  api.supply = { handleReply: async input => { consumed.push({ id: input.supplyStepId, body: input.text }); return true; } };
   api.triggerByEvent = async () => [];
   const wa = new WhatsappService(db);
   wa.automationsService = api;
@@ -55,7 +64,7 @@ function fixture() {
     from: chatId, isGroup: false, timestampIso: capturedAt.toISOString(), body: text,
     externalId: 'wa-' + saved.length, ...change,
   });
-  return { api, saved, consumed, signals, indexed, standard, receive };
+  return { api, saved, consumed, signals, indexed, supply, standard, receive };
 }
 
 test('a shared inbox resolves a unique current standard question and keeps the original text and time', async () => {
@@ -92,9 +101,26 @@ test('two simultaneous questions cannot take an ambiguous reply or suppress a sa
   assert.deepEqual(consumed, []);
 });
 
-test('question selection never guesses a site or an older attempt', async () => {
-  const { receive, saved, standard, consumed, api } = fixture();
-  standard.push({ ...standard[0], id: 'stock', projectId: 'B', attempts: [{...standard[0].attempts[0], id: 'stock-attempt'}] });
+test('a standard question cannot take the answer to a concurrent supply question', async () => {
+  const { api, receive, saved, consumed, signals, supply } = fixture();
+  supply.push({ projectId: 'A', id: 'stock', destination: phone, reference: '#DABCDEF01' });
+  await receive({ projectCode: 'A' });
+  await receive();
+  assert.ok(saved.every(item => item.extractedJson.replyNeedsReview));
+  assert.equal(saved[1].projectId, undefined);
+  assert.equal(await api.handleInboundWhatsappReply({ ...reply, projectId: 'A', supplyStepId: 'stock' }), false);
+  assert.equal(await api.handleInboundWhatsappReply({ ...reply, missionAttemptId: 'attempt' }), false);
+  assert.deepEqual(consumed, []);
+  assert.deepEqual(signals, []);
+  await receive({ body: 'Accidente en obra', projectCode: 'A' });
+  assert.equal(signals[0].projectId, 'A');
+  assert.equal(signals[0].text, 'Accidente en obra');
+  assert.deepEqual(consumed, []);
+});
+
+test('question selection never guesses a site, a workflow or an older attempt', async () => {
+  const { receive, saved, standard, supply, consumed, api } = fixture();
+  supply.push({ projectId: 'B', id: 'stock', destination: phone });
   await receive();
   assert.equal(saved[0].projectId, undefined);
   assert.deepEqual(consumed, []);
@@ -115,15 +141,15 @@ test('question selection never guesses a site or an older attempt', async () => 
 });
 
 test('old references still disambiguate uniquely, never fall back to a different question', async () => {
-  const { api, standard, consumed } = fixture();
+  const { api, standard, supply, consumed } = fixture();
   standard[0].attempts[0].outboundPayload += '\nIncluye #DABCDEF09 al responder a esta solicitud.';
-  standard.push({ ...standard[0], id: 'second', attempts: [{...standard[0].attempts[0], id: 'second-attempt', outboundPayload: 'Incluye #DABCDEF01'}] });
+  supply.push({ projectId: 'A', id: 'stock', destination: phone, reference: '#DABCDEF01' });
   for (const code of ['#DABCDEF99', '#DABCDEF09 #DABCDEF01']) {
     assert.equal(await api.handleInboundWhatsappReply({ ...reply, text: text + ' ' + code }), false);
   }
   assert.equal(await api.handleInboundWhatsappReply({ ...reply, text: text + ' #dabcdef09' }), true);
   assert.equal(await api.handleInboundWhatsappReply({ ...reply, text: text + ' #DABCDEF01' }), true);
-  assert.deepEqual(consumed.map(x => x.id), ['mission', 'second']);
+  assert.deepEqual(consumed.map(x => x.id), ['mission', 'stock']);
 });
 
 async function duringSend(receipt, bodies = [text]) {

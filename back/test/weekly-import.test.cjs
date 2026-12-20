@@ -6,6 +6,18 @@ const { snapshot } = require('@destraba/database');
 const { projectScenario } = require('../api/dist/planning/projection');
 const { parseWeeklyPlan, weeklyShortages } = require('../api/dist/planning/weekly-import');
 
+test('la identidad de la demanda sigue al SKU resuelto por catálogo, aunque cambien las columnas del archivo', () => {
+  const { demandKey } = require('../api/dist/planning/supply-lifecycle');
+  const row = { wbsCode: 'SEM-01', materialName: 'WC Cerámico Completo', plannedStart: '2026-12-21' };
+  for (const connected of [false, true]) {
+    const key = demandKey(row, connected, 'SAN-WC-01');
+    assert.equal(key, demandKey({ ...row, sku: 'san-wc-01' }, connected, 'SAN-WC-01'));
+    assert.notEqual(key, demandKey(row, connected, 'SAN-WC-02'));
+    assert.notEqual(key, demandKey({ ...row, shift: 'B' }, connected, 'SAN-WC-01'));
+    assert.notEqual(key, demandKey(row, !connected, 'SAN-WC-01'));
+  }
+});
+
 const header = 'WBS,Partida,Fecha_Inicio,Material,Cantidad,Unidad';
 const parse = (...lines) => parseWeeklyPlan(Buffer.from([header, ...lines].join('\n')), 'test.csv');
 const resources = [{
@@ -135,4 +147,12 @@ test('published Chile dates survive same-day dependencies and propagate later de
   assert.deepEqual(revision.tasks, plan.tasks);
   const invalid = { ...plan, tasks: plan.tasks.map(t => ({ ...t, sameDayPredecessors:['Z'] })) };
   assert.throws(() => projectScenario('p', invalid, invalid, [], []), /Predecesora del mismo día/);
+});
+
+test('weekly import never guesses delays from criticality and validates explicit time estimates', () => {
+  const read = delay => parseWeeklyPlan(Buffer.from('WBS,Partida,critical,atraso_dias\nB,Losa,true,'+delay),'plan.csv')[0];
+  assert.equal(read('').slipDays,undefined);
+  assert.equal(read('0').slipDays,0);
+  assert.equal(read('3').slipDays,3);
+  for(const delay of ['-1','3.4','400','dos']) assert.throws(()=>read(delay),{status:400});
 });

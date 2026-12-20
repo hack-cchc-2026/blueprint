@@ -48,9 +48,9 @@ try {
   upload.set('projectId', projectId);
   upload.set('autoDispatch', 'false');
   upload.set('file', new Blob([
-    'WBS,Partida,Fecha_Inicio,Fecha_Fin,Duracion,Material,Cantidad_Requerida,Unidad,Responsable\n',
-    'A,Losa,2026-12-14,2026-12-16,3,Acero,50,kg,Jefe\n',
-    'B,Entrega,2026-12-17,2026-12-19,3,Clavos,50,kg,Jefe\n',
+    'WBS,Partida,Fecha_Inicio,Fecha_Fin,Duracion,Material,Cantidad_Requerida,Unidad,Responsable,atraso_dias\n',
+    'A,Losa,2026-12-14,2026-12-16,3,Acero,50,kg,Jefe,3\n',
+    'B,Entrega,2026-12-17,2026-12-19,3,Clavos,50,kg,Jefe,3\n',
   ], { type: 'text/csv' }), 'decisiones.csv');
   await request('planning/weekly/upload', admin, upload);
   const read = () => request(path, peer);

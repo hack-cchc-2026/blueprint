@@ -12,8 +12,16 @@ export default async function browserQA(page, origin = 'http://127.0.0.1:55174')
   const button = (name, p = page) => p.getByRole('button', { name, exact: true });
   const click = name => button(name).click();
   const navigate = async name => {
-    const link = page.getByRole('link', { name, exact: true });
-    if (page.viewportSize().width <= 950 && !(await link.count())) await click('Más');
+    const mobile = page.viewportSize().width <= 950;
+    // The browser can resize before React switches from the rail to the dock.
+    const nav = page.getByRole('navigation', { name: mobile ? 'Navegación móvil' : 'Secciones' });
+    await nav.waitFor();
+    const link = nav.getByRole('link', { name, exact: true });
+    if (mobile && !(await link.count())) {
+      await click('Más');
+      const menu = page.getByRole('dialog', { name: 'Todas las secciones' });
+      return menu.getByRole('link', { name, exact: true }).click();
+    }
     await link.click();
   };
   const see = text => page.getByText(text, { exact: false }).first().waitFor();
@@ -312,9 +320,42 @@ export default async function browserQA(page, origin = 'http://127.0.0.1:55174')
     await click('Guardar cambios');
     await see('$1.473.000');
     const building = page.locator('summary').filter({hasText: 'Torre QA'});
+    // Keep map interactions local, including when the tile provider is unavailable.
+    const tiles = 'https://tile.openstreetmap.org/**';
+    const offline = route => route.abort();
+    await page.route(tiles, offline);
+    const photon = 'https://photon.komoot.io/api/**';
+    const lookup = route => {
+      const query = new URL(route.request().url()).searchParams.get('q');
+      if (query === 'Sin conexión') return route.abort();
+      const features = query === 'Plaza de Armas' ? [
+        { properties: {name: 'Inválida'}, geometry: {type: 'Point', coordinates: [0, 99]} },
+        { properties: {name: query, city: 'Santiago'}, geometry: {type: 'Point', coordinates: [-70.65045, -33.43785]} },
+      ] : [];
+      return route.fulfill({ json: {features}, headers: {'Access-Control-Allow-Origin': '*'} });
+    };
+    await page.route(photon, lookup);
     await action('+ Agregar edificio');
     await fits('New building');
     await fill('torre', 'Torre QA', '11');
+    const address = page.getByRole('combobox', { name: 'Dirección o referencia' });
+    await address.fill('Sin conexión');
+    await see('Búsqueda no disponible');
+    await address.press('Escape');
+    await page.locator('form .maplibregl-canvas').click();
+    await page.locator('form .maplibregl-marker').waitFor();
+    const latitude = page.getByLabel('Latitud', {exact:true});
+    const longitude = page.getByLabel('Longitud', {exact:true});
+    assert.ok(await latitude.inputValue() && await longitude.inputValue());
+    await click('Quitar punto');
+    await address.fill('Plaza de Armas');
+    await page.getByRole('option', { name: 'Plaza de Armas, Santiago' }).waitFor();
+    await address.press('ArrowDown');
+    await address.press('Enter');
+    assert.equal(await address.inputValue(), 'Plaza de Armas, Santiago');
+    assert.equal(await latitude.inputValue(), '-33.43785');
+    assert.equal(await longitude.inputValue(), '-70.65045');
+    await page.locator('form .maplibregl-marker').waitFor();
     await click('Guardar');
     await building.getByText('11 pisos').waitFor();
     await action('+ Agregar edificio');
@@ -341,13 +382,23 @@ export default async function browserQA(page, origin = 'http://127.0.0.1:55174')
     await see('debe ser distinta');
     await page.getByLabel('Fin jornada').fill('16:40');
     await click('Guardar horario');
-    await see('Lun, Sáb · 07:20–16:40');
-    assert.deepEqual((await site()).workingHoursJson.holidays, ['2026-01-01']);
+    const savedHours = 'Lun, Sáb 07:20–16:40';
+    await page.locator('.dx-metrics').getByText(savedHours, { exact: true }).waitFor();
+    const { start, end, days, holidays } = (await site()).workingHoursJson;
+    assert.deepEqual({ start, end, days, holidays }, {
+      start: '07:20', end: '16:40', days: ['MON', 'SAT'], holidays: ['2026-01-01'],
+    });
     await page.reload();
     await building.click();
-    await page.locator('details[open]').getByText('Lun, Sáb · 07:20–16:40').waitFor();
+    await page.locator('details[open]').getByText(savedHours, { exact: true }).waitFor();
     await building.getByText('11 pisos').waitFor();
     await fits('Building details');
+    await click('Ver en mapa');
+    const map = page.getByRole('dialog', { name: 'Ubicación de Torre QA' });
+    await map.getByText('Plaza de Armas, Santiago').waitFor();
+    await map.getByText('-33.43785, -70.65045').waitFor();
+    await map.locator('.maplibregl-marker').waitFor();
+    await button('Cerrar', map).click();
     await action('Cambiar horario');
     assert.deepEqual(await page.locator('input[name=days]:checked').evaluateAll(days => days.map(d => d.value)), ['MON', 'SAT']);
     await click('Cancelar');
@@ -364,9 +415,10 @@ export default async function browserQA(page, origin = 'http://127.0.0.1:55174')
     assert.equal(await page.getByLabel('Cantidad recibida (kg)').inputValue(), '');
     await page.getByLabel('Cantidad recibida (kg)').fill('10.5');
     await resource.selectOption('');
-    assert.deepEqual(await fields.evaluateAll(inputs => inputs.map(i => i.value)), ['QA-OTHER','Other draft','lt','0.125']);
+    assert.deepEqual(await fields.evaluateAll(inputs => inputs.map(i => i.value)), ['QA-OTHER','Other draft','lt','0.125','']);
     await resource.selectOption({ label: 'QA-CEM · Cemento (kg)' });
     assert.equal(await page.getByLabel('Cantidad recibida (kg)').inputValue(), '10.5');
+    await page.getByLabel(/Guía de despacho/).fill('G-450');
     const stock = siteUrl + '/material-receipts';
     const attempts = [];
     const loseResponse = async route => {
@@ -385,6 +437,7 @@ export default async function browserQA(page, origin = 'http://127.0.0.1:55174')
     await see('25 kg en bodega');
     await page.unroute(stock, loseResponse);
     assert.equal(attempts.length, 2);
+    assert.equal(attempts[0].guide, 'G-450');
     assert.match(attempts[0].idempotencyKey, /^[a-f\d-]{36}$/);
     assert.deepEqual(attempts[0], attempts[1]);
     assert.equal((await site()).stocks[0].availableQty, 25);
@@ -414,9 +467,14 @@ export default async function browserQA(page, origin = 'http://127.0.0.1:55174')
     await conflict(tower, { floors: 13 }, 'Guardar cambios');
     assert.equal(await page.getByRole('spinbutton', { name: 'Pisos', exact: true }).inputValue(), '13');
     await page.getByLabel('Nombre edificio').fill('Torre renovada');
+    assert.equal(await latitude.inputValue(), '-33.43785');
+    await click('Quitar punto');
     await page.getByRole('spinbutton', { name: 'Pisos', exact: true }).fill('12');
     await click('Guardar cambios');
     await page.locator('summary').filter({ hasText: 'Torre renovada' }).getByText('12 pisos').waitFor();
+    assert.equal(await button('Ver en mapa').count(), 0);
+    await page.unroute(tiles, offline);
+    await page.unroute(photon, lookup);
     await click('Eliminar Torre renovada');
     await conflict(tower, { floors: 14 }, 'Eliminar edificio', false);
     await click('Cancelar');

@@ -30,6 +30,7 @@ function PlanForm({ view, reload, cancel }: Props & { cancel: () => void }) {
 
   async function publish(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
+    if (view.hseBlocks?.length) return;
     const data = new FormData(event.currentTarget);
     setSaving(true);
     setError('');
@@ -105,7 +106,7 @@ function PlanForm({ view, reload, cancel }: Props & { cancel: () => void }) {
       </div>
       {error && <div role="alert">{error}</div>}
       <div className="inline">
-        <button className="primary-btn">{saving ? 'Publicando…' : current ? 'Publicar versión' : 'Publicar línea base'}</button>
+        <button disabled={!!view.hseBlocks?.length} className="primary-btn">{saving ? 'Publicando…' : current ? 'Publicar versión' : 'Publicar línea base'}</button>
         <button type="button" className="outline-btn" onClick={cancel}>Cancelar</button>
       </div>
     </fieldset>
@@ -116,6 +117,10 @@ export function PublishedPlan({ view, reload }: Props) {
   const [editing, setEditing] = useState(false);
   const { current, canPublish } = view;
   return <section className="planning plan-stack">
+    {!!view.hseBlocks?.length && <p role="status" className="text-[#991B1B]">
+      Publicación y avance bloqueados por seguridad · {view.hseBlocks.join(', ')}
+      {view.scenario && <span className="block">La proyección es provisional. El cierre de seguridad aún no tiene fecha confirmada.</span>}
+    </p>}
     <div className="row">
       {current ? <div className="inline">
         <h3>Plan vigente · v{current.version}</h3>
@@ -123,7 +128,7 @@ export function PublishedPlan({ view, reload }: Props) {
       </div> : <span className="muted">{canPublish ? 'Define la planificación inicial de la obra.' : 'Sin línea base publicada'}</span>}
       {!editing && <div className="inline">
         <button className="outline-btn" onClick={reload}><RefreshCw size={14} />Actualizar</button>
-        {canPublish && <button className="primary-btn" onClick={() => setEditing(true)}>
+        {canPublish && <button className="primary-btn" disabled={!!view.hseBlocks?.length} onClick={() => setEditing(true)}>
           <Plus size={16} />{current ? 'Nueva versión' : 'Crear línea base'}
         </button>}
       </div>}

@@ -56,7 +56,7 @@ try {
   const upload = (lines, status = 201, auto = false, user = admin) => {
     const form = new FormData();
     form.set('projectId', project.id);
-    form.set('autoDispatch', String(auto));
+    if (auto !== null) form.set('autoDispatch', String(auto));
     form.set('file', new Blob(['WBS,Partida,Fecha_Inicio,Material,Cantidad,Unidad,gantt_ref\n', lines]), 'prueba.csv');
     return request('planning/weekly/upload', user, form, status);
   };
@@ -80,6 +80,17 @@ try {
     trigger: { id: 'weekly', type: 'WEEKLY_PLAN_SHORTAGE', params: {} },
     actions: [{ id: 'task', type: 'CREATE_ACTION_ITEM', params: { titleTemplate: 'QA {{partida}}' } }],
   });
+  const recipients = 'planning/weekly/recipients?projectId=' + project.id;
+  assert.deepEqual(await request(recipients, admin), { contacts:[], rules:['Crear tarea para faltante'] });
+  const review = new FormData();
+  review.set('projectId', project.id);
+  review.set('file', new Blob(['WBS,Partida,Fecha_Inicio,Material,Cantidad,Unidad,gantt_ref\n', valid]), 'prueba.csv');
+  const [preview] = await request('planning/weekly/review', admin, review);
+  assert.equal(preview.shortage,20);
+  assert.equal(await db.planningConstraint.count({ where:scope }),0);
+  const defaultOff = await upload(row('TRES', 1, 'ton'),201,null);
+  assert.equal(defaultOff.alerts[0].notificationNote,undefined);
+  assert.equal(await db.actionItem.count({ where:scope }),0);
   const first = await upload(row('DOS', 60, 'kg', '2026-12-16') + '\n' + row('UNO', 0.06, 'ton'), 201, true);
   assert.equal(first.alertCount, 1);
   const a = first.alerts[0];
@@ -96,6 +107,10 @@ try {
   assert.equal(next.alerts[0].shortageQty, 900);
   assert.deepEqual(next.alerts[0].actions, []);
   assert.match(next.alerts[0].notificationNote, /desactivadas/i);
+  assert.equal(next.alerts[0].constraintId,defaultOff.alerts[0].constraintId);
+  const replay = await upload(row('TRES', 1, 'ton'), 201, true);
+  assert.match(replay.alerts[0].notificationNote,/omitió el reenvío/);
+  assert.deepEqual(replay.alerts[0].actions,[]);
   const tasks = await db.actionItem.findMany({ where: scope, select: { title:true } });
   assert.deepEqual(tasks.map(t => t.title).sort(), ['QA B · Instalación DOS','QA B · Instalación TRES']);
   assert.equal(await db.inventoryStock.count({ where: { ...scope, availableQty:100 } }), 1);
@@ -107,6 +122,10 @@ try {
     await request('users',admin,{ email,password,fullName: 'QA usuario',projectAssignments:[{projectId,role}] });
     return request('auth/login',null,{email,password});
   };
+  const operator = await staff(project.id,'FIELD_CHIEF');
+  await upload(valid,403,true,operator);
+  await request(recipients,operator,undefined,403);
+  await request('planning/weekly/alerts/'+a.id+'/action',operator,{ action:'call_manager' },403);
   const viewer = await staff(second.id, 'OPERATOR');
   const audit = await staff(project.id, 'AUDITOR_ITO');
   assert.deepEqual(await request('planning/weekly/alerts?projectId=' + second.id, admin), []);
@@ -133,6 +152,19 @@ try {
   await request(decide(previous.alerts[0]), admin, { action:'approve' }, 409);
   await request(decide(amended.alerts[0]), admin, { action:'dismiss' });
   assert.equal(await db.actionItem.count({ where: scope }), 3);
+  const dismissed = await upload(row('OTRA',140),201,true);
+  assert.equal(dismissed.alerts[0].constraintId,amended.alerts[0].constraintId);
+  assert.equal(dismissed.alerts[0].resolutionStatus,'DISMISSED');
+  assert.deepEqual(dismissed.alerts[0].actions,[]);
+  assert.equal(await db.actionItem.count({ where: scope }), 3);
+  const corrected = new FormData();
+  corrected.set('projectId',project.id);
+  corrected.set('file', new Blob(['WBS,Partida,Fecha_Inicio,Material,Cantidad,Unidad,gantt_ref,atraso_dias\n',
+    row('UNO',60)+',0\n'+row('DOS',60,'kg','2026-12-16')+',3']), 'correccion.csv');
+  const correctedWeek = await request('planning/weekly/upload',admin,corrected);
+  assert.equal(correctedWeek.alerts[0].constraintId,a.constraintId);
+  const correctedDemand = await db.planningConstraint.findUniqueOrThrow({where:{id:a.constraintId}});
+  assert.deepEqual([correctedDemand.slipKnown,correctedDemand.slipDays,correctedDemand.supplyState],[true,3,'AUTHORIZED']);
   console.log('Weekly · tenant/project permissions, stale edits and duplicate approval passed');
 
   await change(true);

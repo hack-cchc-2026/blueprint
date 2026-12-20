@@ -1,6 +1,7 @@
-import { ArrowRight, LoaderCircle, Sparkles } from 'lucide-react';
+import { ArrowRight, Sparkles } from 'lucide-react';
 import { useEffect, useRef, useState, type FormEvent } from 'react';
 import { planAutomation } from '../assistant/plan-automation';
+import { LoadingDots } from '../industrial/LoadingDots';
 import { WorkspaceDialog } from '../industrial/WorkspaceDialog';
 import type {
   AutomationCatalogResponse,
@@ -173,7 +174,7 @@ export function AutomationPrompt({
           >
             {busy ? (
               <>
-                <LoaderCircle size={16} className="motion-safe:animate-spin" /> Preparando…
+                <LoadingDots /> Preparando…
               </>
             ) : (
               <>

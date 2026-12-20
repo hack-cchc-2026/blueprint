@@ -1,4 +1,5 @@
 import { reveal, prefersReducedMotion } from '../industrial/motion';
+import { ViewSkeleton } from '../industrial/ViewSkeleton';
 import { useEffect, useLayoutEffect, useRef, useState, type KeyboardEvent } from 'react';
 import { ArrowUpRight, CheckCircle2, AlertTriangle, Send, ClipboardList } from 'lucide-react';
 import { api } from '../lib/api';
@@ -212,6 +213,7 @@ export function AssistantPanel({ defaultProjectName, allowHse, onNavigate }: Ass
             </button>
           </form>
 
+          {asking && <ViewSkeleton view="answer" label="Consultando tus obras…" />}
           {askError && (
             <div className="p-3.5 rounded-[6px] bg-[#FEF3F2] border border-[#FECDCA] text-[#B42318] text-[13px]">
               {askError}
@@ -280,6 +282,7 @@ export function AssistantPanel({ defaultProjectName, allowHse, onNavigate }: Ass
               className="min-h-11 px-4 rounded-md bg-red-800 text-white">Reportar urgencia</button>}
           </form>
 
+          {classifying && <ViewSkeleton view="answer" label="Revisando aviso…" />}
           {classifyError && (
             <div className="p-3.5 rounded-[6px] bg-[#FEF3F2] border border-[#FECDCA] text-[#B42318] text-[13px]">
               {classifyError}

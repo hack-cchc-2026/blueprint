@@ -8,11 +8,14 @@ sql() { compose exec -T db psql -qAt -v ON_ERROR_STOP=1 -U qa -d qa; }
 trap 'compose down' EXIT
 compose up -d --wait db
 compose build api
-compose run --rm --no-deps -e FROM_0008="${FROM_0008:-0}" --entrypoint sh api -ec '
+compose run --rm --no-deps -e FROM_0008="${FROM_0008:-0}" -e FROM_0015="${FROM_0015:-0}" --entrypoint sh api -ec '
   prev=$(mktemp -d)
   mkdir "$prev/migrations"
   cp packages/database/prisma/schema.prisma "$prev/"
-  if [ "$FROM_0008" = 1 ]; then
+  if [ "$FROM_0015" = 1 ]; then
+    # Building locations shipped independently, before the two planning migrations.
+    cp -R packages/database/prisma/migrations/000[1-9]_* packages/database/prisma/migrations/001[0125]_* "$prev/migrations/"
+  elif [ "$FROM_0008" = 1 ]; then
     cp -R packages/database/prisma/migrations/000[1-8]_* "$prev/migrations/"
   else
     cp -R packages/database/prisma/migrations/000[1-57]_* "$prev/migrations/"
@@ -42,6 +45,13 @@ if [ "${FROM_0008:-0}" = 1 ]; then
 po2|8'
   echo "Synthetic 0008 backup restored and verified"
 fi
+if [ "${FROM_0015:-0}" = 1 ]; then
+  sql <<'SQL'
+INSERT INTO "PlanningConstraint" (id,"tenantId","projectId","wbsCode","taskName",cause,
+  "sourceRef","sourceText","requiredQty","shortageQty","slipDays","updatedAt")
+  VALUES ('c','t','p','SEM-01','Material','Faltante','SEM-01','Material',10,8,3,now());
+SQL
+fi
 for run in 1 2; do
   compose run --rm --no-deps -e AUTO_SEED_DEMO=false --entrypoint npm api run db:migrate
 done
@@ -56,16 +66,22 @@ DO $$ BEGIN
 EXCEPTION WHEN unique_violation THEN NULL;
 END $$;
 SQL
-if [ "${FROM_0008:-0}" = 1 ]; then
-  test "$(echo 'SELECT count(*) FROM _prisma_migrations WHERE finished_at IS NOT NULL' | sql)" = 12
+if [ "${FROM_0015:-0}" = 1 ]; then
+  test "$(echo 'SELECT "slipKnown","supplyState","shortageQty" FROM "PlanningConstraint" WHERE id=$$c$$' | sql)" = 'f|PENDING|8'
+  echo "Upgrade with 0015 already deployed, repeat deploy and unverified historical delay passed"
+elif [ "${FROM_0008:-0}" = 1 ]; then
+  test "$(echo 'SELECT count(*) FROM _prisma_migrations WHERE finished_at IS NOT NULL' | sql)" = "$(find back/packages/database/prisma/migrations -name migration.sql | wc -l | tr -d ' ')"
   sql <<'SQL'
 SELECT "pendingErpReceiptQty" FROM "InventoryStock" LIMIT 0;
 SELECT "supplyJson" FROM "PlanVersion" LIMIT 0;
 SELECT "lookaheadConstraintId" FROM "HseAlert" LIMIT 0;
 SELECT "payload" FROM "LookaheadState" LIMIT 0;
+SELECT "payload" FROM "WeeklyUpload" LIMIT 0;
+SELECT "supplyState" FROM "PlanningConstraint" LIMIT 0;
+SELECT "verificationEvidence" FROM "ActionItem" LIMIT 0;
 SELECT "fulfilledQty" FROM "InternalDispatch" LIMIT 0;
 SQL
-  echo "Upgrade 0008 to 0012, repeat deploy and order preservation passed"
+  echo "Upgrade from 0008, repeat deploy and order preservation passed"
 else
   echo "Dispatch upgrade from 0007, repeat deploy and order preservation passed"
 fi

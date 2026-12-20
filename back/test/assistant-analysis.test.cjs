@@ -2,6 +2,35 @@ const { test } = require('node:test');
 const assert = require('node:assert/strict');
 const { planCommand } = require('../api/dist/ai/assistant-plan');
 
+test('priority answers retain active site safety blocks even without a matching Gantt constraint', async () => {
+  const { AiService } = require('../api/dist/ai/ai.service');
+  const empty = { findMany: async () => [] };
+  const ctx = { tenantId: 'north', tenantRole: 'MEMBER', projectRoles: [{projectId:'a',role:'AUDITOR_ITO'}] };
+  const project = { id:'a', name:'Test', code:'QA-1', siteFixedDailyClp:0, planningDecisions:[], planVersions:[],
+    buildings:[], budgetAccounts:[], stocks:[], purchaseOrders:[], actionItems:[], auditLogs:[],
+    planningConstraints:[{id:'c', wbsCode:'T1', status:'OPEN', cause:'Despacho'}],
+    lookaheadState:{version:2, payload:{projectId:'a',tenantId:'north', erpSummary:{},tasks:[
+      {wbsCode:'QA-4',ganttRef:'T2',constraints:[{id:'r'}]},
+    ]}},
+    hseAlerts:[
+      {folio:'HSE-101',status:'OPEN',constraintId:'c'},
+      {folio:'HSE-102',status:'ACKNOWLEDGED',lookaheadConstraintId:'r'},
+      {folio:'HSE-103',status:'RESOLVED',constraintId:'c'},
+      {folio:'HSE-104',status:'OPEN'},
+    ],
+  };
+  const service = new AiService({project:{findMany:async ({where})=>{
+    assert.equal(where.tenantId, 'north');
+    assert.deepEqual(where.id, {in:['a']});
+    return [project];
+  }}, planVersion:empty, siteEvent:empty}, {appendAuditEntry:async()=>{}});
+  const response = await service.ask(ctx,{question:'¿Qué prioridad tienen los bloqueos de la obra?'});
+  assert.match(response.answer,/HSE-101.*T1/);
+  assert.match(response.answer,/HSE-102.*T2/);
+  assert.doesNotMatch(response.answer,/HSE-10[34]/);
+  assert.ok(!response.citations.some(c => c.path.includes('/decisiones/c')));
+});
+
 function plan(message, tool, args) {
   return planCommand({ message, section: 'projects', scoped: !args.project, attached: false }, () => ({
     specificationVersion: 'v1', provider: 'fixture', modelId: 'planner',

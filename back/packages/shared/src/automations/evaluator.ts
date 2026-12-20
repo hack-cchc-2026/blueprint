@@ -195,8 +195,8 @@ function toSample(items: SiteWorkingItem[], limit = 4): TraceSampleItem[] {
     title: item.title,
     subtitle: item.subtitle,
     badge:
-      item.amountClp > 0
-        ? `$${Math.round(item.amountClp).toLocaleString('es-CL')}`
+      item.amountClp != null
+        ? `$${BigInt(item.amountClp).toLocaleString('es-CL')}`
         : item.poNumber || item.wbsCode || undefined,
   }));
 }
@@ -323,16 +323,18 @@ export function evaluateConditionStep(
       };
     }
     case 'MIN_FINANCIAL_IMPACT_CLP': {
-      const minClp = Math.max(0, Number(params.minAmountClp ?? 0) || 0);
-      const matched = items.filter((i) => i.amountClp >= minClp);
+      const raw = String(params.minAmountClp ?? 0).trim();
+      if (!/^\d+$/.test(raw)) return { matched: [], detail: 'El umbral debe ser un monto entero en CLP.' };
+      const minClp = BigInt(raw);
+      const matched = items.filter(i => i.amountClp != null && BigInt(i.amountClp) >= minClp);
       return {
         matched,
-        detail: `${matched.length} de ${items.length} superan $${minClp.toLocaleString('es-CL')} CLP en riesgo.`,
+        detail: `${matched.length} de ${items.length} alcanzan $${minClp.toLocaleString('es-CL')} CLP. Se excluyen montos sin cálculo.`,
       };
     }
     case 'MIN_SLIP_DAYS': {
-      const minDays = Math.max(0, Number(params.minDays ?? 1) || 1);
-      const matched = items.filter((i) => i.slipDays >= minDays);
+      const minDays = Math.max(0, Number(params.minDays ?? 1));
+      const matched = items.filter((i) => i.slipDays != null && i.slipDays >= minDays);
       return {
         matched,
         detail: `${matched.length} de ${items.length} proyectan ≥ ${minDays} días de atraso.`,

@@ -118,9 +118,9 @@ const upload = new FormData();
 upload.append('projectId', id);
 upload.append('autoDispatch', 'false');
 upload.append('file', new Blob([
-  'WBS,Partida,Fecha_Inicio,Fecha_Fin,Duracion,Material,Cantidad_Requerida,Unidad,Responsable\n',
-  'ZZ,Sin referencia,2027-01-14,2027-01-17,4,Clavos,20,unidad,Jefe de Terreno\n',
-  '02,Losa,2027-01-14,2027-01-17,4,Acero,20,unidad,Jefe de Terreno\n',
+  'WBS,Partida,Fecha_Inicio,Fecha_Fin,Duracion,Material,Cantidad_Requerida,Unidad,Responsable,atraso_dias\n',
+  'ZZ,Sin referencia,2027-01-14,2027-01-17,4,Clavos,20,unidad,Jefe de Terreno,3\n',
+  '02,Losa,2027-01-14,2027-01-17,4,Acero,20,unidad,Jefe de Terreno,3\n',
 ], {type: 'text/csv'}), 'qa.csv');
 const response = await fetch('http://web/api/v1/planning/weekly/upload', {
   method: 'POST', headers: { Authorization: 'Bearer ' + admin }, body: upload,

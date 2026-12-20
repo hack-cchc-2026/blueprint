@@ -44,8 +44,13 @@ async function keyboard(tab, input, value) {
 
 async function chief(tab) {
   const refresh = button(tab.locator('#bloqueos'), 'Actualizar');
-  await visible(refresh);
-  await visible(refresh, { label: true });
+  // The weekly results arrive above the hash target. The link itself must
+  // leave the action reachable without Playwright scrolling to rescue it.
+  await tab.locator('#plan-semanal').getByText(/OC-412 · despacho por confirmar/).first().waitFor();
+  await visible(refresh, { firstScreen: true });
+  // The last visible control above the mobile dock must also accept taps.
+  await refresh.evaluate(node => node.scrollIntoView({ block: 'end' }));
+  await visible(refresh, { firstScreen: true, label: true });
   const request = tab.waitForResponse('**/planning/portfolio');
   await refresh.click();
   assert.equal((await request).status(), 200);

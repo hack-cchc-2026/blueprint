@@ -85,8 +85,9 @@ export default async function assistantQA(page, origin = 'http://127.0.0.1:55586
   assert.equal(await draft.inputValue(), 'Lista mis obras');
   assert.equal(await panel.locator('.owl-user').count(), 0);
   await button('Enviar instrucción').click();
-  await see(/CORD-01.*PON-02/s);
+  // The project picker already contains the same names before the reply.
   const report = panel.locator('.owl-report');
+  await report.filter({ hasText: /CORD-01.*PON-02/s }).waitFor();
   assert.ok(await report.locator('ol > li > strong').count() >= 2);
   assert.doesNotMatch(await report.innerText(), /\*\*/);
   await send('Quiero registrar una nueva obra de ensayo');
@@ -130,7 +131,7 @@ export default async function assistantQA(page, origin = 'http://127.0.0.1:55586
   await signIn('auditor@andes.cl');
   assert.equal(await panel.getByText(/Mirador QA/).count(), 0);
   await send('Lista mis obras');
-  await see(/CORD-01/);
+  await report.filter({ hasText: /CORD-01/ }).waitFor();
   assert.doesNotMatch(await panel.innerText(), /PON-02|Mirador QA|Obra Puerto/);
   await send('Crea una obra Mirador QA con código QA-998');
   await see(/No tienes permiso/);
@@ -142,7 +143,7 @@ export default async function assistantQA(page, origin = 'http://127.0.0.1:55586
   await signOut();
   await signIn('admin@litoral.cl');
   await send('Lista mis obras');
-  await see(/Obra Puerto/);
+  await report.filter({ hasText: /Obra Puerto/ }).waitFor();
   assert.doesNotMatch(await panel.innerText(), /CORD-01|PON-02|Mirador QA/);
   await signOut();
   assert.deepEqual(errors, []);

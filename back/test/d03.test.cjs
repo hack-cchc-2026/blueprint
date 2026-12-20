@@ -110,9 +110,8 @@ const { PlanningApiService } = require('../api/dist/planning/planning-api.servic
 function weekly(roles = []) {
   const service = Object.create(WeeklyPlanningService.prototype);
   const alert = { id:'a', projectId:'norte', managerContact:{phone:'old'}, warehouseContact:{phone:'old'}, actions:[], erpCheck:{} };
-  service.uploads = [{ tenantId:'andes', alerts:[alert] }];
-  service.persistToDisk = () => {};
-  service.prisma = { userProjectRole: { findMany: async ({where}) =>
+  service.persistAlert = async () => {};
+  service.prisma = { weeklyUpload:{findFirst:async()=>({payload:{alerts:[alert]}})}, userProjectRole: { findMany: async ({where}) =>
     roles.filter(r => !where.user?.isActive || r.user.isActive) } };
   return service;
 }
@@ -138,15 +137,13 @@ test('weekly dispatch never reuses removed, inactive or cleared recipients', asy
 });
 
 test('voice creation, history and hangup respect the current project roles', async () => {
-  const service = Object.create(VoiceService.prototype);
-  const { TransportModes } = require('../api/dist/omnichannel/transport-mode');
-  Object.assign(service,{recentCalls:[],callContexts:new Map(),modes:new TransportModes('sim'),persistToDisk:()=>{},
-    prisma:{project:{findFirst:async()=>({name:'Norte'})}}});
+  const service = new VoiceService(require('./voice-prisma.cjs')());
+  service.setTransportMode(principal.tenantId, 'sim');
   const body = {projectId:'norte', to:'+56911112222', objective:'Solo norte'};
   const call = await service.createOutboundCall(principal,body);
   const revoked = {...principal,projectRoles:[]};
-  assert.equal(service.getStatus(principal).recentCalls[0].projectId, 'norte');
-  assert.deepEqual(service.getStatus(revoked).recentCalls, []);
+  assert.equal((await service.getStatus(principal)).recentCalls[0].projectId, 'norte');
+  assert.deepEqual((await service.getStatus(revoked)).recentCalls, []);
   await assert.rejects(service.hangupByContextId(revoked,call.id), {status:404});
   await assert.rejects(service.createOutboundCall(revoked,body), {status:403});
   await assert.rejects(service.createOutboundCall(principal,{...body,projectId:'sur'}), {status:403});

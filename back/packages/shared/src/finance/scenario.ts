@@ -79,6 +79,36 @@ function exposure(baseline: Schedule, forecast: Schedule, daily: bigint, interve
   };
 }
 
+const unknownImpact = (constraintId: string) => ({
+  constraintId, delayDays: null, amountClp: null, isCriticalPath: null,
+});
+
+// Each start is the maximum of its own bounds and its predecessors' finishes.
+// Only a binding bound on a critical task can move the finish. When two bind
+// there, either one alone still holds the same finish. So at most one extra
+// schedule is needed to measure the marginal delay of *every* constraint.
+function marginalImpacts(
+  constraints: PlanningConstraint[], plan: PlanInput, bounds: Map<string, StartBound[]>,
+  baseline: Schedule, forecast: Schedule, delayDays: number, daily: bigint,
+) {
+  const critical = new Set(forecast.criticalWbs);
+  const binding = forecast.tasks.filter(t => t.critical).flatMap(t => t.bindingConstraintIds);
+  return constraints.filter(c => c.state !== 'VERIFIED').map(({ id, wbs, earliestStart }) => {
+    if (!wbs || !earliestStart) return unknownImpact(id);
+    let days = 0;
+    if (delayDays > 0 && binding.length === 1 && binding[0] === id) {
+      const remaining = new Map(bounds);
+      remaining.set(wbs, bounds.get(wbs)!.filter(bound => bound.id !== id));
+      const without = exposure(baseline, schedulePlan(plan, remaining), daily, 0n);
+      days = delayDays - without.delayDays;
+    }
+    return {
+      constraintId: id, delayDays: days, amountClp: (BigInt(days) * daily).toString(),
+      isCriticalPath: critical.has(wbs),
+    };
+  });
+}
+
 export function simulate(input: ScenarioInput) {
   const data = ScenarioInputSchema.parse(input);
   const { current: plan, intervention, valuationDate, siteFixedDailyClp, costVersion } = data;
@@ -108,6 +138,7 @@ export function simulate(input: ScenarioInput) {
   if (blockedBy.length) {
     return {
       ...common, status: 'BLOCKED' as const,
+      constraintImpacts: constraints.filter(c => c.state !== 'VERIFIED').map(c => unknownImpact(c.id)),
       forecast: null, withoutAction: null, endExclusive: null, delayDays: null, recoveredDays: null,
       riskClp: null, interventionClp: null, totalClp: null, projectedBenefitClp: null,
       riskUf: null, interventionUf: null, totalUf: null, projectedBenefitUf: null,
@@ -130,6 +161,7 @@ export function simulate(input: ScenarioInput) {
   const toUf = (clp: string) => ufRate ? clpToUf(clp, ufRate.clpPerUf) : null;
   return {
     ...common, status: 'FORECAST' as const, forecast, withoutAction, ...amounts, projectedBenefitClp,
+    constraintImpacts: marginalImpacts(constraints, plan, bounds, baseline, forecast, amounts.delayDays, daily),
     recoveredDays: day(waiting.endExclusive) - day(forecast.endExclusive),
     riskUf: toUf(amounts.riskClp), interventionUf: toUf(amounts.interventionClp),
     totalUf: toUf(amounts.totalClp), projectedBenefitUf: toUf(projectedBenefitClp),

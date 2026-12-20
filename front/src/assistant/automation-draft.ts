@@ -7,7 +7,7 @@ import type {
   UpsertAutomationPayload,
 } from '../lib/api';
 import { findOne } from './tools';
-import { destination, labels, project, ref } from './communications-common';
+import { destination, labels, recordProject, ref } from './communications-common';
 
 const ruleName = z.string().trim().min(3).max(140);
 const params = z
@@ -83,7 +83,7 @@ export const create = z.object({
     ),
   ...ruleFields,
 });
-export const edit = z.object({ rule: ref, project, moveTo: destination, ...ruleFields });
+export const edit = z.object({ rule: ref, project: recordProject, moveTo: destination, ...ruleFields });
 
 function step(input: { type: string; params?: Record<string, unknown> }, blocks: CatalogBlockItem[]) {
   const spec = blocks.find((b) => b.type === input.type);

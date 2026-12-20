@@ -17,6 +17,7 @@ export const ProjectRoles = [
   'WAREHOUSE_KEEPER',
   'PROCUREMENT',
   'OPERATOR',
+  'FIELD_WORKER',
   'AUDITOR_ITO',
 ] as const;
 export type ProjectRole = (typeof ProjectRoles)[number];
@@ -178,6 +179,8 @@ export interface WaOutboundJob {
   sessionId: string;
   tenantId: string;
   projectId?: string;
+  // Never displayed to the recipient. Used only to bind direct answers.
+  supplyReference?: string;
   to: string;
   chatId?: string;
   message: string;
@@ -201,6 +204,7 @@ export const PROJECT_ROLE_LABELS: Record<ProjectRole, string> = {
   WAREHOUSE_KEEPER: 'Bodeguero',
   PROCUREMENT: 'Adquisiciones',
   OPERATOR: 'Operador de Máquina',
+  FIELD_WORKER: 'Obrero',
   AUDITOR_ITO: 'Auditor / ITO (Solo lectura)',
 };
 

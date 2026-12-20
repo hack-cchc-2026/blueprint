@@ -1,0 +1,96 @@
+@font-face {
+  font-family: 'DM Sans';
+  src: url('./fonts/dm.woff2') format('woff2');
+  font-weight: 400 900;
+  font-display: swap;
+}
+
+/* The entry HTML loads this sheet before React or the login module. */
+#dx-startup {
+  position: fixed;
+  inset: 0;
+  overflow: auto;
+  color: #162e3e;
+  background-color: #edf6fb;
+  background-image:
+    radial-gradient(ellipse at center, #f9fcff 5%, transparent 75%),
+    linear-gradient(#91bdda36 1px, transparent 1px),
+    linear-gradient(90deg, #91bdda36 1px, transparent 1px),
+    linear-gradient(#89b5d221 1px, transparent 1px),
+    linear-gradient(90deg, #89b5d221 1px, transparent 1px);
+  background-size: auto, 24px 24px, 24px 24px, 120px 120px, 120px 120px;
+  background-position: center;
+  font-family: 'DM Sans', system-ui, sans-serif;
+}
+#dx-startup:not([hidden]) {
+  display: grid;
+  place-items: center;
+}
+#dx-startup [role='status'] {
+  display: grid;
+  justify-items: center;
+  padding: 12px 0 64px;
+}
+.dx-startup-owl {
+  width: min(192px, 46vw, 39svh);
+  aspect-ratio: 1;
+  image-rendering: pixelated;
+  /* Idle poster until GSAP takes over the assistant's 8 x 28 atlas. */
+  background: url('../assistant/atlas.png') no-repeat 0 0 / 800% 2800%;
+  transform-origin: 50% 90%;
+}
+.dx-startup-logo {
+  display: flex;
+  align-items: center;
+  gap: .14em;
+  font-size: min(86px, 15.5vw, 19svh);
+  font-weight: 850;
+  line-height: 1;
+  letter-spacing: -.065em;
+  padding-right: .065em;
+}
+.dx-startup-logo img {
+  width: 1.16em;
+  height: 1.16em;
+}
+.dx-startup-track {
+  position: relative;
+  margin-top: clamp(18px, 4svh, 36px);
+  width: 64%;
+  height: 4px;
+  border-radius: 2px;
+  background: #cfdee8;
+}
+.dx-startup-track i {
+  display: block;
+  width: 25%;
+  height: 100%;
+  border-radius: inherit;
+  background: #f47c22;
+  margin: auto;
+}
+.dx-startup-track::before,
+.dx-startup-track::after {
+  content: '';
+  position: absolute;
+  top: -4px;
+  left: -6px;
+  height: 12px;
+  border-left: 2px solid #85a5b9;
+  transform: skew(-30deg);
+}
+.dx-startup-track::after {
+  left: auto;
+  right: -6px;
+}
+#dx-startup button {
+  position: absolute;
+  bottom: max(12px, env(safe-area-inset-bottom));
+  min-height: 44px;
+  font: 600 14px 'DM Sans', system-ui, sans-serif;
+  color: #255776;
+  text-decoration: underline;
+  cursor: pointer;
+  background: none;
+  border: 0;
+}

@@ -159,22 +159,22 @@ export function attachVoiceMediaStreamServer(app: INestApplication): void {
     const startDeadline = setTimeout(() => connection.close(1008, 'Missing start'), 10_000);
     connection.once('close', () => clearTimeout(startDeadline));
     connection.on('error', () => connection.close());
-    function bindCall(message: WebSocket.RawData) {
+    async function bindCall(message: WebSocket.RawData) {
       try {
         const data = JSON.parse(message.toString());
         if (data.event === 'connected') return;
         const start = data.start;
-        const call = voiceService.getContext(start?.customParameters?.contextId);
-        if (data.event !== 'start' || !call?.tenantId || call.transportMode !== 'real' ||
-            !call.callSid || call.callSid !== start?.callSid || !start?.streamSid || call.streamSid || call.endedAt) {
+        if (data.event !== 'start' || !start?.customParameters?.contextId) {
           connection.close(1008, 'Invalid call');
           return;
         }
-        clearTimeout(startDeadline);
         connection.off('message', bindCall);
-        voiceService.setCallMetadata(call, { streamSid: start.streamSid });
-        voiceService.markStatus(call, 'in-progress');
-        voiceService.appendLog(call, 'twilio', 'stream.start');
+        const call = await voiceService.bindStream(start.customParameters.contextId, start.callSid, start.streamSid);
+        clearTimeout(startDeadline);
+        if (connection.readyState !== WebSocket.OPEN) {
+          voiceService.markStatus(call, 'completed');
+          return;
+        }
         startLiveBridge(connection, call);
       } catch {
         connection.close(1008, 'Invalid start');

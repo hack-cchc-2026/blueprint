@@ -34,6 +34,13 @@ export default async function weeklyBrowser(page, origin = 'http://127.0.0.1:551
   const upload = async name => {
     const data = await readFile(new URL('../datasets/' + name,import.meta.url));
     await input.setInputFiles({name:name.split('/').at(-1),mimeType:name.endsWith('csv')?'text/csv':'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',buffer:data});
+    const review = page.waitForResponse(r => r.url() === base+'planning/weekly/review');
+    await page.getByRole('button', {name:'Revisar archivo'}).click();
+    assert.equal((await review).status(),201);
+    const consent = page.getByRole('checkbox',{name:'Autorizar avisos y automatizaciones de esta carga'});
+    await consent.waitFor();
+    assert.equal(await consent.isChecked(),false);
+    await page.getByText('Sin destinatarios ni automatizaciones habilitadas.').waitFor();
     const done = page.waitForResponse(r => r.url() === base+'planning/weekly/upload');
     await submit.click();
     const response = await done;
@@ -54,7 +61,8 @@ export default async function weeklyBrowser(page, origin = 'http://127.0.0.1:551
   assert.equal(data.rowCount,14);
   assert.match(data.rows[1].taskName,/eléctricas/);
   await page.getByText('Faltan 4200 kg · fierro').waitFor();
-  await page.getByText('No hay reglas de notificación configuradas.').waitFor();
+  assert.ok(data.alerts.every(a => !a.notificationNote && !a.actions.length));
+  await page.getByText(/Sin verificar ·/).first().waitFor();
   assert.equal(await approve.count(),1);
   await input.setInputFiles({name:'draft.csv',mimeType:'text/csv',buffer:Buffer.from('draft')});
   const filtered = page.waitForResponse(r => r.url() === base + 'planning/weekly/alerts?projectId=' + second);
@@ -97,8 +105,8 @@ export default async function weeklyBrowser(page, origin = 'http://127.0.0.1:551
     assert.ok(await page.locator('main').evaluate(m => m.scrollWidth <= m.clientWidth),'overflow at '+width);
   }
   await approve.click();
-  await page.getByText('Aprobado',{exact:true}).first().waitFor();
+  await page.getByText('Gestión autorizada',{exact:true}).first().waitFor();
   await page.reload();
-  await page.getByText('Aprobado',{exact:true}).first().waitFor();
+  await page.getByText('Gestión autorizada',{exact:true}).first().waitFor();
   return 'Weekly · XLSX and both CSV samples, project switch, file reset, delayed response, five widths, approval and reload passed';
 }

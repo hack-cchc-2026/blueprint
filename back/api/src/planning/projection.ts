@@ -14,7 +14,9 @@ export function addDays(isoDate: string, delta: number): string {
 
 export function projectScenario(
   projectId: string, baseline: SavedPlan, current: SavedPlan,
-  constraints: Pick<PlanningConstraint, 'id' | 'status' | 'wbsCode' | 'slipDays' | 'planVersion'>[],
+  constraints: (Pick<PlanningConstraint, 'id' | 'status' | 'wbsCode' | 'slipDays' | 'planVersion'> & {
+    slipKnown?: boolean; supplyState?: string | null; isHardGate?: boolean;
+  })[],
   decisions: Pick<PlanningDecision, 'id' | 'status' | 'costClp'>[],
   intervention?: { constraintId: string; costClp: string; recoverDays: number },
   citedPlans: SavedPlan[] = [],
@@ -36,11 +38,12 @@ export function projectScenario(
   }
 
   const activeConstraints = constraints
-    .filter((c) => c.status === 'OPEN' || c.status === 'CONFIRMED')
+    .filter((c) => (c.status === 'OPEN' || c.status === 'CONFIRMED') &&
+      c.supplyState !== 'RECEIVED' && c.supplyState !== 'VERIFIED')
     .map((c) => {
       // Reports before the first publication use the baseline once available.
       const planVersion = c.planVersion ?? baseline.version;
-      const baseStart = startsFor(planVersion).get(c.wbsCode);
+      const baseStart = c.slipKnown === false ? undefined : startsFor(planVersion).get(c.wbsCode);
       const targetWbs = baseStart && startsFor(current.version).has(c.wbsCode) ? c.wbsCode : null;
       const slip = Math.max(0, c.slipDays);
       return {
@@ -52,7 +55,9 @@ export function projectScenario(
         wbs: targetWbs,
         earliestStart: !baseStart ? null : slip > 0 ? addDays(baseStart, slip) : baseStart,
         state: 'OPEN' as const,
-        isHardGate: false,
+        // The operational HSE lock is enforced independently. Unknown dates
+        // stay unmodeled and cannot be simulated, even on a gated task.
+        isHardGate: !!c.isHardGate && targetWbs !== null,
       };
     });
 

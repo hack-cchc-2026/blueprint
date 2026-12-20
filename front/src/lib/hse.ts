@@ -2,6 +2,8 @@ import { request, type AuthUser } from './api';
 
 export interface HseAlert {
   id: string;
+  constraintId?: string | null;
+  lookaheadConstraintId?: string | null;
   projectId: string | null;
   projectName: string | null;
   folio: string;
@@ -33,8 +35,17 @@ export function openHseReport(draft: HseDraft = {}) {
 }
 
 export function canReportHse(user: AuthUser, projectId?: string | null) {
-  return user.tenantRole !== 'MEMBER' || user.projectRoles.some(role =>
+  return user.tenantRole !== 'MEMBER' || canSignHse(user, projectId);
+}
+
+export function canSignHse(user: AuthUser, projectId?: string | null) {
+  return user.projectRoles.some(role =>
     (projectId === undefined || role.projectId === projectId) && ['SITE_ADMIN', 'HSE_OFFICER'].includes(role.role));
+}
+
+export function canResolveHse(user: AuthUser, alert: HseAlert) {
+  return alert.constraintId || alert.lookaheadConstraintId
+    ? canSignHse(user, alert.projectId) : canReportHse(user, alert.projectId);
 }
 
 const endpoint = '/events/hse';

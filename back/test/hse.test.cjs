@@ -9,10 +9,23 @@ const reporter = {
 };
 const body = { projectId: 'north', front: 'Piso 3', description: 'Baranda suelta', assigneeId: 'lead', requestId: 'qa-1234' };
 
+test('HSE links by explicit Gantt reference or constraint, including other restrictions on the same work front', () => {
+  const { withHseGates } = require('../api/dist/governance/hse-gates');
+  const constraints = [
+    { id: 'stock', wbsCode: 'A-01' }, { id: 'trade', wbsCode: 'A-01' }, { id: 'other', wbsCode: 'B-01' },
+  ];
+  const checklist = { tasks: [{ wbsCode: 'B-01', ganttRef: 'A-01', constraints: [{ id: 'barrier' }] }] };
+  const flags = alerts => withHseGates(constraints, alerts, checklist).map(c => c.isHardGate);
+  assert.deepEqual(flags([{ lookaheadConstraintId: 'barrier', status: 'ACKNOWLEDGED' }]), [true, true, false]);
+  assert.deepEqual(flags([{ constraintId: 'trade', status: 'OPEN' }]), [true, true, false]);
+  assert.deepEqual(flags([{ constraintId: 'trade', status: 'RESOLVED' }, { status: 'OPEN' }]), [false, false, false]);
+});
+
 function setup() {
   const alerts = [], audits = [], seen = [];
   let committed = false;
   const tx = {
+    auditCounter: { upsert: async () => ({ sequence: 1 }) },
     project: { findFirst: async ({ where }) => where.id === 'north' && where.tenantId === 'andes' ? { name: 'Norte' } : null },
     user: { findFirst: async ({ where }) => where.id === 'lead' ? { id: 'lead', fullName: 'Jefa' } : null },
     planningConstraint: { findFirst: async () => null },
@@ -48,8 +61,50 @@ function setup() {
     const { HseAlertsService } = require('../api/dist/governance/hse-alerts.service');
     return new HseAlertsService(db, governance, events);
   }
-  return { restart, seen, audits };
+  return { restart, seen, audits, tx };
 }
+
+test('linked sign-off rechecks current membership under the project lock and audits a stale role', async () => {
+  const { restart, seen, audits, tx } = setup();
+  tx.planningConstraint.findFirst = async () => ({ id: 'barrier' });
+  tx.planningConstraint.findMany = async () => [{ id: 'barrier', wbsCode: 'A-01' }];
+  tx.planningConstraint.updateManyAndReturn = async ({ where }) => {
+    assert.equal(where.wbsCode, 'A-01');
+    assert.equal(where.supplyState, 'RECEIVED');
+    return [{ id: 'covered' }];
+  };
+  const hse = restart();
+  const { id, folio } = await hse.publish(reporter, { ...body, constraintId: 'barrier' });
+  const steps = [];
+  tx.auditCounter.upsert = async ({ where }) => steps.push(where.id);
+  await hse.ack(reporter, id);
+  let authorized = false;
+  tx.user.findFirst = async ({ where }) => {
+    steps.push('role');
+    assert.equal(where.id, reporter.userId);
+    assert.equal(where.tenantId, reporter.tenantId);
+    assert.equal(where.membership.rolesVersion, reporter.rolesVersion);
+    assert.equal(where.isActive, true);
+    assert.equal(where.tenant.status, 'ACTIVE');
+    assert.deepEqual(where.projectRoles.some, {
+      tenantId: reporter.tenantId, projectId: body.projectId, project: { status: 'ACTIVE' },
+      role: { in: ['SITE_ADMIN', 'HSE_OFFICER'] },
+    });
+    return authorized ? { id: reporter.userId } : null;
+  };
+  const close = () => hse.resolve(reporter, id, { reason: 'Inspección verificada' });
+  await assert.rejects(close(), { status: 403 });
+  assert.deepEqual(steps, ['project/north', 'project/north', 'role']);
+  assert.equal((await hse.list(reporter))[0].status, 'ACKNOWLEDGED');
+  assert.equal(seen.length, 2);
+  assert.equal(audits.at(-1).action, 'HSE_GATE_DENIED');
+  assert.equal(audits.at(-1).payload.reason, 'ROLE');
+  assert.deepEqual(audits.at(-1).payload.folios, [folio]);
+  authorized = true;
+  assert.equal((await close()).status, 'RESOLVED');
+  assert.equal(audits.at(-1).action, 'HSE_RESOLVED');
+  assert.deepEqual(audits.at(-1).payload.covered, ['covered']);
+});
 
 test('an assigned recipient may acknowledge, but only administration or HSE may close', async () => {
   const { restart } = setup();

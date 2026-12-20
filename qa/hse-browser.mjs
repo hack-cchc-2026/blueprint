@@ -153,8 +153,19 @@ export default async function hseBrowser(page, origin) {
     const linkedAlert = await (await published).json();
     assert.equal(linkedAlert.lookaheadConstraintId, security.id);
     await card(page, security.title).first().waitFor();
+    const blocked = field.getByText('Partida bloqueada por seguridad · ' + linkedAlert.folio, { exact: true });
+    const manual = field.locator('#checklist').getByRole('button', { name: 'Marcar liberada' }).last();
+    await blocked.waitFor();
+    assert.equal(await manual.isDisabled(), true);
+    assert.equal(await field.getByRole('button', { name: 'Subir Excel / CSV' }).isDisabled(), true);
     await admin.post(cases + '/' + linkedAlert.id + '/ack', {});
+    await field.reload();
+    await blocked.waitFor();
+    assert.equal(await manual.isDisabled(), true);
     await admin.post(cases + '/' + linkedAlert.id + '/resolve', { reason: 'Ensayo de checklist verificado' });
+    await blocked.waitFor({ state: 'hidden' });
+    await manual.waitFor();
+    assert.equal(await manual.isEnabled(), true);
     // A new tenant keeps the mechanics of the constraint link independent of prior fixture plans.
     const slug = 'hse-' + randomUUID().slice(0, 8);
     const email = slug + '@example.test';
@@ -195,8 +206,26 @@ export default async function hseBrowser(page, origin) {
       const linked = await (await pending).json();
       assert.equal(linked.constraintId, constraintId);
       assert.equal(linked.projectId, localId);
+      const warning = third.getByText('Partida bloqueada por seguridad', { exact: true });
+      await warning.waitFor();
+      await third.getByText('Gestión bloqueada por seguridad', { exact: true }).waitFor();
+      const authorize = third.getByRole('button', { name: 'Autorizar despacho', exact: true });
+      assert.equal(await authorize.isDisabled(), true);
+      assert.equal(await third.getByRole('button', { name: 'Descartar', exact: true }).isDisabled(), true);
       await local.post(cases + '/' + linked.id + '/ack', {});
+      await third.goto(origin + '/obras/' + localId);
+      const publication = third.getByRole('button', { name: 'Crear línea base' });
+      const hold = third.getByText('Publicación y avance bloqueados por seguridad · ' + linked.folio, { exact: true });
+      await hold.waitFor();
+      assert.equal(await publication.isDisabled(), true);
       await local.post(cases + '/' + linked.id + '/resolve', { reason: 'QA' });
+      await hold.waitFor({ state: 'hidden' });
+      assert.equal(await publication.isEnabled(), true);
+      await third.goto(origin + '/trabas');
+      await authorize.waitFor();
+      await warning.waitFor({ state: 'hidden' });
+      await third.getByText('Gestión bloqueada por seguridad', { exact: true }).waitFor({ state: 'hidden' });
+      assert.equal(await authorize.isEnabled(), true);
     } finally {
       await third.close();
     }

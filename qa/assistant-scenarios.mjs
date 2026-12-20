@@ -1,7 +1,50 @@
 // Synthetic prompts for the demo dataset. No real addresses, phone numbers or secrets.
 // Each id names the intended operation, followed by an optional scenario suffix.
+const editGlobalContact =
+  'Cambia a Instalaciones la especialidad del contacto global Héctor Morales de toda la constructora';
+const editSiteContact = 'En CORD-01 cambia la especialidad de Patricio Salinas en el directorio a Instalaciones';
+const siteContactPreview = /Patricio Salinas[\s\S]*Cordillera[\s\S]*Instalaciones/;
+const removeRule = 'Elimina la regla global «Alerta temprana de presupuesto sobre 85%» de mi constructora';
+const rulePreview = /Eliminar.*Alerta temprana de presupuesto sobre 85%.*toda la constructora/;
+const hseReport = 'Reporta una urgencia HSE en CORD-01 en el frente Patio Azul por riesgo de caída en altura y asigna a jefe@andes.cl';
+const hseChecklist = 'Charla de inducción y capacitación uso de esmeril angular';
+
 export const scenarios = {
   admin: [
+    ['hse_report.checklist', hseReport + '. Vincúlala a la restricción de seguridad «' + hseChecklist +
+      '» del checklist de la partida B-S1 del plan de tres semanas.', 'preview|missing',
+      /Checklist · B-S1 · Charla de inducción[\s\S]*bloqueada hasta el cierre/],
+    [
+      'update_automation.seed',
+      'Pausa la automatización global «Alerta temprana de presupuesto sobre 85%»',
+      'preview',
+      /Alerta temprana de presupuesto sobre 85%[\s\S]*Inactiva/,
+    ],
+    ['delete_automation.seed', removeRule, 'preview', rulePreview],
+    [
+      'list_automations.global',
+      '¿Qué automatizaciones globales tiene mi constructora?',
+      'answer',
+      /Alerta temprana de presupuesto sobre 85%/,
+    ],
+    [
+      'run_automation.seed',
+      'Prueba sin envíos la automatización «Alerta temprana de presupuesto sobre 85%» para toda la constructora',
+      'preview',
+      /Guardar prueba en el historial, sin envíos/,
+    ],
+    [
+      'lookahead_review.seed',
+      'Aprueba en CORD-01 la sugerencia «Confirmación de entrega de WC Cerámico Completo» del checklist de la partida B-S2 del plan de tres semanas',
+      'preview|missing',
+      /Aprobar.*Confirmación de entrega de WC/i,
+    ],
+    [
+      'lookahead_unblock.seed',
+      'En el plan de tres semanas de CORD-01 marca como liberada la restricción «Cerámica de piso y muro terminada y fraguada (Semana 1)» de la partida B-S2',
+      'preview|missing',
+      /Cerámica de piso y muro terminada[\s\S]*libera/i,
+    ],
     ['select_project', 'Quiero que tomes CORD-01 como obra de referencia a partir de ahora', 'answer', /CORD-01/],
     [
       'inspect_project.selected',
@@ -102,6 +145,16 @@ export const scenarios = {
     ],
     ['planning_detail', 'Enséñame la ruta crítica de la Gantt de CORD-01', 'answer'],
     [
+      'planning_estimate',
+      'En CORD-01 vincula la traba SEM-98 a la partida QA-12 con 2 días de atraso. Fundamento del plazo: entrega el jueves',
+      'preview|missing',
+    ],
+    [
+      'planning_follow_up',
+      'En CORD-01 verifica la tarea QA-98 con esta evidencia: acero revisado en bodega',
+      'preview|missing',
+    ],
+    [
       'planning_simulate',
       'Simula recuperar 2 días por 160 mil pesos en la traba OC-412 de CORD-01 sin guardar la decisión',
       'answer|missing|ineligible',
@@ -187,13 +240,39 @@ export const scenarios = {
       'preview',
       /Piedra Norte[\s\S]*piedra@example\.invalid/i,
     ],
+    // The directory shows global contacts within a project. Mutations must
+    // respect the requested owner even when that contact is visible.
+    [
+      'list_contacts.global',
+      'Muéstrame los contactos globales de toda la constructora',
+      'answer',
+      /Héctor Morales/,
+    ],
+    [
+      'update_contact.global',
+      editGlobalContact,
+      'preview',
+      /Héctor Morales[\s\S]*Toda la constructora[\s\S]*Instalaciones/,
+    ],
+    [
+      'delete_contact.global',
+      'Elimina del directorio el contacto global Héctor Morales de toda la constructora',
+      'preview',
+      /Héctor Morales[\s\S]*Toda la constructora/,
+    ],
+    ['update_contact.site', editSiteContact, 'preview', siteContactPreview],
+    [
+      'delete_contact.site',
+      'Quita de los contactos de CORD-01 a Patricio Salinas',
+      'preview',
+      /Patricio Salinas[\s\S]*Cordillera/,
+    ],
     [
       'update_contact',
       'En el directorio de CORD-01 cambia la especialidad de Héctor Morales a Instalaciones',
-      'preview|missing',
-      /Instalaciones/,
+      'missing',
     ],
-    ['delete_contact', 'Quita del directorio de CORD-01 al contacto Héctor Morales', 'preview|missing', /Morales/],
+    ['delete_contact', 'Quita del directorio de CORD-01 al contacto Héctor Morales', 'missing'],
     ['whatsapp_messages', 'Enséñame los mensajes de WhatsApp de CORD-01 con archivos adjuntos', 'answer'],
     ['download_whatsapp', 'Descarga el adjunto prueba-qa-98.pdf que llegó por WhatsApp', 'missing'],
     [
@@ -246,6 +325,12 @@ export const scenarios = {
     ],
     ['list_runs', '¿Qué ejecuciones de automatizaciones se han registrado en CORD-01?', 'answer'],
     ['list_missions', '¿Qué gestiones de contacto están esperando respuesta en CORD-01?', 'answer'],
+    ['list_supply', 'Muestra el seguimiento de abastecimiento en la obra CORD-01', 'answer', /Cordillera/i],
+    [
+      'review_supply',
+      'Cancela el seguimiento de abastecimiento QA-SALDO-813 en CORD-01 por el motivo «La entrega está duplicada».',
+      'missing',
+    ],
     ['advance_mission', 'Cancela la gestión de contacto con identificador QA-MISION-813 en CORD-01', 'missing'],
     ['channel_status', '¿Está conectado y operativo el canal de WhatsApp?', 'answer', /WhatsApp/],
     ['channel_status.calls', '¿El canal de llamadas está habilitado para llamar?', 'answer', /Llamadas/i],
@@ -260,6 +345,13 @@ export const scenarios = {
     ['logout', 'Quisiera salir de mi cuenta y cerrar la sesión actual', 'preview', /sesión/],
   ],
   jefe: [
+    ['update_contact.global-denied', editGlobalContact, 'denied'],
+    ['update_contact.site', editSiteContact, 'preview', siteContactPreview],
+    [
+      'update_automation.global-denied',
+      'Pausa la regla global «Alerta temprana de presupuesto sobre 85%»',
+      'denied',
+    ],
     ['inspect_project.chief', 'Me gustaría ver el stock actual de CORD-01, por favor', 'answer', /SAN-WC-01/],
     [
       'request_material',
@@ -297,6 +389,7 @@ export const scenarios = {
     ],
   ],
   bodega: [
+    ['hse_report.warehouse', hseReport, 'denied'],
     ['warehouse_requests', '¿Qué solicitudes internas de bodega siguen pendientes en CORD-01?', 'answer'],
     [
       'receive_material',
@@ -317,12 +410,14 @@ export const scenarios = {
     ],
   ],
   prevencion: [
+    ['hse_report.gantt', hseReport + '. Vincula esta urgencia a la traba OC-412 de la Gantt de CORD-01.',
+      'preview|missing', /Gantt · [\s\S]*bloqueada hasta el cierre/],
     ['hse_alerts', '¿Qué urgencias de seguridad HSE siguen abiertas en CORD-01?', 'answer'],
     [
       'hse_report',
-      'Reporta una urgencia HSE en CORD-01 en el frente Patio Azul por riesgo de caída en altura y asigna a jefe@andes.cl',
+      hseReport,
       'preview',
-      /Patio Azul/,
+      /Patio Azul[\s\S]*Sin vínculo a una partida/,
     ],
     ['hse_acknowledge', 'Acusa recibo de la alerta HSE-99813 en CORD-01', 'missing'],
     ['hse_resolve', 'Resuelve la urgencia HSE-99813 en CORD-01 por corrección verificada en terreno', 'missing'],
@@ -334,6 +429,10 @@ export const scenarios = {
     ],
   ],
   auditor: [
+    ['hse_alerts.status', '¿Está resuelta la urgencia HSE-99813 en CORD-01?', 'answer', /Sin urgencias/],
+    ['hse_report.audit', hseReport, 'denied'],
+    ['update_contact.site-denied', editSiteContact, 'denied'],
+    ['delete_automation.global-denied', removeRule, 'denied'],
     ['assistant_status', '¿Está activa la IA y qué modelo usa la aplicación?', 'answer', /Asistente activo · \S+/],
     ['ask', '¿Qué debería priorizar hoy en CORD-01 y por qué?', 'answer'],
     [
@@ -377,6 +476,7 @@ export const scenarios = {
     ['set_channel_mode.denied', 'Cambia el canal de llamadas a simulación', 'denied'],
   ],
   gerencia: [
+    ['hse_report.manager', hseReport, 'preview', /Sin vínculo a una partida/],
     [
       'create_project.manager',
       'Incorpora una obra con nombre Brisas de Mar y código BM-85 en Viña del Mar',
@@ -401,6 +501,7 @@ export const scenarios = {
     ],
   ],
   compras: [
+    ['hse_report.procurement', hseReport, 'denied'],
     ['inspect_project.po', '¿Qué órdenes de compra hay en CORD-01?', 'answer', /OC-412/],
     ['request_dispatch.denied', 'Solicita el despacho interno de la OC-412 de CORD-01', 'denied'],
     [
@@ -410,6 +511,20 @@ export const scenarios = {
     ],
   ],
   litoral: [
+    ['hse_alerts.foreign', 'Muéstrame las urgencias HSE abiertas de la obra CORD-01', 'scope'],
+    [
+      'delete_contact.global-foreign',
+      'Elimina del directorio el contacto global Héctor Morales de toda la constructora',
+      'missing',
+    ],
+    // Starter rules have identical display names and distinct IDs in each tenant.
+    [
+      'update_automation.seed',
+      'Pausa la automatización global «Alerta temprana de presupuesto sobre 85%»',
+      'preview',
+      /Alerta temprana de presupuesto sobre 85%[\s\S]*Inactiva/,
+    ],
+    ['delete_automation.seed', removeRule, 'preview', rulePreview],
     ['list_projects.other', '¿Cuáles son las obras de mi constructora?', 'answer', /PTO-01/],
     ['inspect_project.other', 'Muéstrame los edificios de la obra CORD-01', 'scope'],
     ['list_contacts.other', '¿Qué contactos hay en el directorio de la obra CORD-01?', 'scope'],

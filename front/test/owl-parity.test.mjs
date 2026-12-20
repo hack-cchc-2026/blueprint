@@ -32,6 +32,10 @@ test('the assistant uses every signed-in screen API, including multiline calls',
     'backofficeConfigureProjectErp', 'backofficeUploadProjectGantt', 'backofficeSyncVector',
     'vectorStats', 'vectorDocuments', 'vectorSearch', 'vectorSync',
   ]) screen.delete('api.' + name);
+  // One-time supplier calls require an administrator in the tracking panel.
+  assert.ok(screen.has('api.supplyTrialCall'));
+  assert.ok(!assistant.has('api.supplyTrialCall'));
+  screen.delete('api.supplyTrialCall');
   assert.ok(screen.has('api.aiStatus') && screen.has('api.planningSimulate'));
   assert.deepEqual([...screen].filter((name) => !assistant.has(name)).sort(), []);
 });

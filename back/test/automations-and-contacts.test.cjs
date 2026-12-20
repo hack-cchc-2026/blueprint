@@ -459,6 +459,9 @@ test('agentic mission climbs CALL -> WHATSAPP -> EMAIL -> ESCALATE_INTERNAL ladd
       ],
       planVersions: [],
       planningConstraints: [],
+      planningDecisions: [],
+      hseAlerts: [],
+      lookaheadState: null,
       actionItems: [],
       siteEvents: [],
     };

@@ -3,6 +3,17 @@ require('node:http')
     let s = '';
     for await (const c of req) s += c;
     const b = JSON.parse(s);
+    // Keep the simulated model alive when the vector store indexes an event.
+    if (req.url === '/v1/embeddings') {
+      const inputs = Array.isArray(b.input) ? b.input : [b.input];
+      const data = inputs.map((text, index) => {
+        const embedding = Array(1536).fill(0);
+        for (const char of String(text)) embedding[char.codePointAt(0) % embedding.length]++;
+        return { index, embedding, object: 'embedding' };
+      });
+      res.setHeader('Content-Type', 'application/json');
+      return res.end(JSON.stringify({ object: 'list', data, usage: { prompt_tokens: 1, total_tokens: 1 } }));
+    }
     const q = b.messages.at(-1).content;
     const classification = {
       category4m: 'MATERIALES',

@@ -1,4 +1,5 @@
 import { matchesQuery } from '../industrial/FilterField';
+import { ViewSkeleton } from '../industrial/ViewSkeleton';
 import { WorkspaceDialog } from '../industrial/WorkspaceDialog';
 import { reveal } from '../industrial/motion';
 import '../industrial/automation.css';
@@ -58,6 +59,9 @@ import {
 } from '../lib/api';
 import { AutomationPrompt } from './AutomationPrompt';
 import { DropdownSelect, type DropdownOption } from './DropdownSelect';
+import { SupplyRuleEditor, type SupplySelection } from './SupplyRuleEditor';
+import { SupplyTracking, useSupplyCases } from './SupplyTracking';
+import { attemptText, canManageSupply, canSchedule, maskPhone, pendingMessage } from '../lib/supply';
 
 interface AutomationsPanelProps {
   currentUser: AuthUser;
@@ -66,7 +70,7 @@ interface AutomationsPanelProps {
 }
 
 type ViewMode = 'hub' | 'editor';
-type HubTab = 'rules' | 'missions' | 'templates' | 'runs';
+type HubTab = 'rules' | 'missions' | 'templates' | 'runs' | 'supply';
 type CatalogTab = 'actions' | 'conditions' | 'triggers';
 
 const NEW_DRAFT_ID = '__new_draft__';
@@ -86,6 +90,8 @@ const MISSION_STATUS_STYLE: Record<
   { label: string; color: string; bg: string; border: string }
 > = {
   PROCESSING: { label: 'Procesando', color: '#1C3D8C', bg: '#EBF0FA', border: '#C5D4F2' },
+  COORDINATING: { label: 'Coordinando llamada', color: '#1C3D8C', bg: '#EBF0FA', border: '#C5D4F2' },
+  TRIAL_READY: { label: 'Esperando autorización de llamada', color: '#993C08', bg: '#FDF3EC', border: '#F5CBB0' },
   FAILED: { label: 'Entrega fallida', color: '#B42318', bg: '#FEF3F2', border: '#FECDCA' },
   ACHIEVED: {
     label: 'Objetivo logrado',
@@ -327,16 +333,16 @@ function StepTraceTray({ trace }: { trace?: StepExecutionTraceItem }) {
           {trace.sampleItems.map((item) => (
             <div
               key={item.id}
-              className="px-3.5 py-2.5 flex items-center justify-between gap-4"
+              className="px-3.5 py-2.5 flex flex-wrap items-center justify-between gap-x-4 gap-y-1"
             >
-              <div className="min-w-0">
+              <div className="min-w-0 flex-1 basis-52">
                 <div className="text-[13px] font-semibold text-[#17191C] truncate">
                   {item.title}
                 </div>
-                <div className="text-[12px] text-[#6B7280] truncate mt-0.5">{item.subtitle}</div>
+                <div className="text-[12px] text-[#6B7280] break-words mt-0.5">{item.subtitle}</div>
               </div>
               {item.badge && (
-                <div className="font-numeric text-[13px] font-semibold text-[#17191C] whitespace-nowrap shrink-0">
+                <div className="font-numeric text-[13px] font-semibold text-[#17191C] min-w-0 break-all">
                   {item.badge}
                 </div>
               )}
@@ -365,6 +371,10 @@ export function AutomationsPanel({
 }: AutomationsPanelProps) {
   const [viewMode, setViewMode] = useState<ViewMode>('hub');
   const [hubTab, setHubTab] = useState<HubTab>('rules');
+  const [selection, setSelection] = useState<SupplySelection>();
+  const [scope, setScope] = useState('');
+  const activeSite = projects.find(p => p.id === scope) ?? projects[0];
+  const supply = useSupplyCases(hubTab === 'supply' && !selection ? activeSite?.id : undefined, true);
   const [catalogTab, setCatalogTab] = useState<CatalogTab>('actions');
   const [catalogSearch, setCatalogSearch] = useState('');
   const [catalogOpen, setCatalogOpen] = useState(false);
@@ -448,7 +458,8 @@ export function AutomationsPanel({
     currentUser.projectRoles.some(r => r.projectId === projectId && r.role !== 'AUDITOR_ITO');
   const writableProjects = projects.filter(p => canWrite(p.id));
   const canEdit = draft ? canWrite(draft.projectId) : canWriteGlobal || writableProjects.length > 0;
-  const canExecute = canEdit && !isNewDraft && !dirty && draft?.enabled === true;
+  const canExecute = canEdit && !isNewDraft && !dirty && draft?.enabled === true && !draft.continuous;
+  const isContinuous = (m: AgentMissionItem) => m.entityType === 'SUPPLY' || rules.some(r => r.id === m.ruleId && r.continuous);
 
   function resetTestOptions() {
     setRunProjectId('');
@@ -500,13 +511,29 @@ export function AutomationsPanel({
       if ((ev as CustomEvent<{ type?: string }>).detail?.type === 'mission_updated') refresh();
     };
     // Provider receipts can arrive without a new conversation event.
+    if (hubTab === 'missions') refresh();
     const timer = hubTab === 'missions' ? window.setInterval(refresh, 15000) : undefined;
     window.addEventListener('destraba:sse-event', onSse);
+    window.addEventListener('destraba:stream-open', refresh);
     return () => {
       sequence++;
       window.clearInterval(timer);
       window.removeEventListener('destraba:sse-event', onSse);
+      window.removeEventListener('destraba:stream-open', refresh);
     };
+  }, [hubTab]);
+
+  useEffect(() => {
+    if (hubTab !== 'runs') return;
+    let active = true;
+    const refresh = () => void api.listAutomationRuns().then(list => {
+      if (active) setRuns(list);
+    }).catch(() => {
+      if (active) setBanner({kind:'warn',text:'No se pudo actualizar el historial.'});
+    });
+    refresh();
+    const timer = window.setInterval(refresh, 15000);
+    return () => { active = false; window.clearInterval(timer); };
   }, [hubTab]);
 
   const traceByStepId = useMemo(() => {
@@ -539,7 +566,9 @@ export function AutomationsPanel({
   const stats = useMemo(() => {
     let activeRules = 0;
     let totalExecutions = 0;
-    for (const r of rules) {
+    const refreshed = new Map(supply.rules.map(r => [r.id, r]));
+    for (const rule of rules) {
+      const r = refreshed.get(rule.id) ?? rule;
       if (r.enabled) activeRules += 1;
       totalExecutions += r.runCount;
     }
@@ -547,7 +576,7 @@ export function AutomationsPanel({
     let inFlightMissions = 0;
     let achievedMissions = 0;
     for (const m of missions) {
-      if (['WAITING_REPLY', 'IN_PROGRESS', 'PROCESSING'].includes(m.status)) {
+      if (['WAITING_REPLY', 'IN_PROGRESS', 'PROCESSING', 'COORDINATING', 'TRIAL_READY'].includes(m.status)) {
         inFlightMissions += 1;
       } else if (m.status === 'ACHIEVED') {
         achievedMissions += 1;
@@ -555,9 +584,14 @@ export function AutomationsPanel({
     }
 
     return { activeRules, inFlightMissions, achievedMissions, totalExecutions };
-  }, [rules, missions]);
+  }, [rules, missions, supply.rules]);
 
   function openRuleEditor(rule: AutomationRuleItem, autoSimulate = false) {
+    if (rule.continuous) {
+      setSelection({rule, intent:autoSimulate ? 'simulate' : undefined});
+      window.scrollTo(0, 0);
+      return;
+    }
     setDraft(structuredClone(rule));
     setIsNewDraft(false);
     setDirty(false);
@@ -711,6 +745,16 @@ export function AutomationsPanel({
   }
 
   async function handleToggleRuleInGallery(rule: AutomationRuleItem) {
+    if (busyAction) return;
+    if (rule.continuous) {
+      if (!canManageSupply(currentUser,rule)) return;
+      if (!rule.enabled) {
+        setSelection({rule,intent:'activate'});
+        window.scrollTo(0, 0);
+        return;
+      }
+    }
+    setBusyAction(true);
     try {
       const updated = await api.updateAutomation(rule.id, { enabled: !rule.enabled });
       setRules((prev) => prev.map((r) => (r.id === updated.id ? updated : r)));
@@ -719,7 +763,7 @@ export function AutomationsPanel({
         kind: 'err',
         text: err instanceof Error ? err.message : 'No se pudo cambiar el estado.',
       });
-    }
+    } finally { setBusyAction(false); }
   }
 
   async function handleDeleteCurrentRule() {
@@ -942,8 +986,8 @@ export function AutomationsPanel({
                     min={tok.min}
                     max={tok.max}
                     step={tok.step || 1}
-                    value={numVal}
-                    onChange={(e) => onChangeParam(tok.key, Number(e.target.value))}
+                    value={isMoney ? String(rawVal) : numVal}
+                    onChange={(e) => onChangeParam(tok.key, isMoney ? e.target.value : Number(e.target.value))}
                     className={`${isMoney ? 'w-24' : 'w-12'} bg-transparent text-center focus:outline-none`}
                   />
                   {displaySuffix && (
@@ -1133,12 +1177,17 @@ export function AutomationsPanel({
   }, [catalog, catalogTab, catalogSearch]);
 
   if (loading) {
-    return (
-      <div className="p-8 text-[14px] text-[#4B525E]">
-        Cargando automatizaciones y gestiones...
-      </div>
-    );
+    return <ViewSkeleton view="automations" label="Cargando automatizaciones y gestiones…" />;
   }
+
+  function syncSupplyRule(saved: AutomationRuleItem) {
+    setRules(list => [saved, ...list.filter(r => r.id !== saved.id)]);
+    setScope(saved.projectId ?? '');
+  }
+
+  if (selection && catalog) return <SupplyRuleEditor {...selection} user={currentUser} projects={projects}
+    contacts={contacts} catalog={catalog} onSaved={syncSupplyRule}
+    onClose={() => { setSelection(undefined); setHubTab('rules'); window.scrollTo(0,0); }}/>;
 
   const promptDialog = promptOpen && catalog && canEdit && (
     <AutomationPrompt catalog={catalog} contacts={contacts} projects={writableProjects}
@@ -1838,7 +1887,7 @@ export function AutomationsPanel({
   return (
     <div className="space-y-5">
       {/* Encabezado limpio estilo Shortcuts */}
-      <div className="flex flex-col gap-3 lg:flex-row lg:items-center lg:justify-between">
+      <div className="flex flex-col gap-3 xl:flex-row xl:items-center xl:justify-between">
         <div>
           <h2 className="dx-title">
             Automatizaciones
@@ -1849,7 +1898,12 @@ export function AutomationsPanel({
         </div>
 
         {canEdit && catalog && (
-          <div className="flex flex-wrap gap-2 shrink-0">
+          <div className="flex flex-wrap gap-2 xl:shrink-0 xl:justify-end">
+            {projects.some(p => canSchedule(currentUser,p.id)) &&
+              <button type="button" onClick={() => setSelection({})}
+                className="h-10 px-3 rounded-[6px] border border-[var(--dx-line)] bg-white hover:bg-[var(--dx-soft)] font-semibold inline-flex items-center gap-2">
+                <PackageSearch size={16} className="text-[var(--dx-rust)]"/>Coordinar abastecimiento
+              </button>}
             <button type="button" onClick={() => setPromptOpen(true)}
               className="h-10 px-3 rounded-[6px] border border-[#C8C5BA] bg-white hover:bg-[#F6F5F1] font-semibold inline-flex items-center gap-2">
               <Sparkles size={16} className="text-[var(--dx-rust)]" />
@@ -1881,6 +1935,12 @@ export function AutomationsPanel({
             <LayoutGrid className="w-3.5 h-3.5" strokeWidth={1.75} />
             Mis reglas ({rules.length})
           </button>
+
+          {!!projects.length && <button type="button" aria-pressed={hubTab === 'supply'} onClick={() => setHubTab('supply')}
+            className={'h-8 px-3 rounded-[6px] text-[13px] font-medium inline-flex items-center gap-1.5 ' +
+              (hubTab === 'supply' ? 'bg-white' : 'text-[#4B525E]')}>
+            <PackageSearch size={15}/>Seguimiento de obra
+          </button>}
 
           <button
             type="button"
@@ -1967,11 +2027,22 @@ export function AutomationsPanel({
         </div>
       )}
 
+      {hubTab === 'supply' && activeSite && <>
+        <label className="block text-[13px] font-semibold">Obra en seguimiento
+          <select value={activeSite.id} onChange={e => setScope(e.target.value)}
+            className="mt-1 block w-full max-w-md min-h-11 border border-[var(--dx-line)] bg-white px-3 text-sm">
+            {projects.map(p => <option key={p.id} value={p.id}>{p.name} ({p.code})</option>)}
+          </select>
+        </label>
+        <SupplyTracking key={activeSite.id} data={supply} user={currentUser} onPaused={syncSupplyRule}/>
+      </>}
+
       {/* TAB 1: GRILLA DE TARJETAS ESTILO MACOS SHORTCUTS */}
       {hubTab === 'rules' && (
         <div className="dx-rules">
           {rules.map((r) => {
             const { tone, Icon } = getRuleTheme(r);
+            const editable = r.continuous ? canManageSupply(currentUser,r) : canWrite(r.projectId);
             const triggerSummary = summarizeTrigger(r.trigger, catalog);
             return (
               <div
@@ -1992,6 +2063,7 @@ export function AutomationsPanel({
                       <button
                         type="button"
                         title="Simular flujo"
+                        disabled={r.continuous && !editable}
                         onClick={(e) => {
                           e.stopPropagation();
                           openRuleEditor(r, true);
@@ -2003,7 +2075,7 @@ export function AutomationsPanel({
 
                       <ToggleSwitch
                         checked={r.enabled}
-                        disabled={!canWrite(r.projectId)}
+                        disabled={!editable || busyAction}
                         ariaLabel={`Activar o pausar ${r.name}`}
                         onChange={() => void handleToggleRuleInGallery(r)}
                       />
@@ -2015,6 +2087,9 @@ export function AutomationsPanel({
                     <h3 className="text-[15.5px] font-semibold text-[#17191C] leading-snug">
                       {r.name}
                     </h3>
+                    {r.continuous && <p className="mt-1 text-[13px] font-medium text-[var(--dx-rust)]">
+                      Seguimiento continuo · Cada minuto en horario laboral
+                    </p>}
                     <p className="text-[13px] text-[#6B7280] mt-1 line-clamp-2 leading-relaxed">
                       {triggerSummary}
                     </p>
@@ -2053,8 +2128,8 @@ export function AutomationsPanel({
                         : 'Listo · Activa 24/7'}
                   </span>
                   <button type="button" className="font-semibold text-[#17191C] inline-flex items-center gap-1 shrink-0 min-h-11"
-                    aria-label={(canWrite(r.projectId) ? 'Editar flujo de ' : 'Ver flujo de ') + r.name}>
-                    {canWrite(r.projectId) ? 'Editar flujo' : 'Ver flujo'}
+                    aria-label={(editable ? 'Editar flujo de ' : 'Ver flujo de ') + r.name}>
+                    {editable ? 'Editar flujo' : 'Ver flujo'}
                     <ArrowRight className="w-3.5 h-3.5" strokeWidth={2} />
                   </button>
                 </div>
@@ -2098,8 +2173,8 @@ export function AutomationsPanel({
           ) : (
             missions.map((m) => {
               const st = MISSION_STATUS_STYLE[m.status] || MISSION_STATUS_STYLE.IN_PROGRESS;
-              const pending = m.attempts.at(-1)?.status === 'PENDING';
-              const isOpen = m.status === 'WAITING_REPLY' && !pending;
+              const pending = pendingMessage(m);
+              const isOpen = m.status === 'WAITING_REPLY' && !pending && !isContinuous(m);
               return (
                 <div
                   key={m.id}
@@ -2109,14 +2184,14 @@ export function AutomationsPanel({
                     <div className="space-y-1">
                       <div className="flex flex-wrap items-center gap-2">
                         <span
-                          className="px-2 py-0.5 rounded-[4px] text-[11.5px] font-semibold border whitespace-nowrap"
+                          className="px-2 py-0.5 rounded-[4px] text-[11.5px] font-semibold border"
                           style={{
                             color: st.color,
                             backgroundColor: st.bg,
                             borderColor: st.border,
                           }}
                         >
-                          {m.simulated && 'Simulación · '}{pending ? 'En espera de entrega' : st.label}
+                          {m.simulated && 'Simulación · '}{pending ?? st.label}
                         </span>
                         <span className="text-[15px] font-semibold text-[#17191C]">
                           {m.entityTitle}
@@ -2131,7 +2206,7 @@ export function AutomationsPanel({
                         <span className="text-[#4B525E]">({m.targetRoleOrType})</span>
                         {m.targetPhone && (
                           <span className="font-numeric text-[12.5px] text-[#6B7280] ml-2">
-                            {m.targetPhone}
+                            {isContinuous(m) ? maskPhone(m.targetPhone) : m.targetPhone}
                           </span>
                         )}
                         {m.targetEmail && (
@@ -2223,6 +2298,9 @@ export function AutomationsPanel({
                     })}
                   </div>
 
+                  {m.attempts.filter(a => a.status.startsWith('REPORT_')).map(a => (
+                    <p key={a.id} className="text-[13px] font-medium">{attemptText(a)}</p>
+                  ))}
                   {m.outcomeSummary && (
                     <div
                       className={`rounded-[6px] px-3 py-2 text-[13px] border ${
@@ -2322,7 +2400,8 @@ export function AutomationsPanel({
                             : 'bg-[#EBF0FA] border-[#C5D4F2] text-[#1C3D8C]'
                         }`}
                       >
-                        {r.mode === 'LIVE' ? 'Ejecución real' : 'Simulación'}
+                        {r.mode !== 'LIVE' ? 'Simulación' : r.triggerSource === 'SCHEDULED'
+                          ? 'Seguimiento continuo' : r.triggerSource === 'EVENT' ? 'Por evento' : 'Manual'}
                       </span>
                     </td>
                     <td className="py-3 px-4 font-numeric font-semibold text-[#17191C] whitespace-nowrap">
@@ -2368,7 +2447,8 @@ export function AutomationsPanel({
                   {selectedMission.targetRoleOrType})
                 </div>
                 <div className="font-numeric text-[12.5px] text-[#4B525E] flex flex-wrap gap-3">
-                  {selectedMission.targetPhone && <span>Tel: {selectedMission.targetPhone}</span>}
+                  {selectedMission.targetPhone && <span>Tel: {isContinuous(selectedMission)
+                    ? maskPhone(selectedMission.targetPhone) : selectedMission.targetPhone}</span>}
                   {selectedMission.targetEmail && (
                     <span>Correo: {selectedMission.targetEmail}</span>
                   )}
@@ -2386,7 +2466,7 @@ export function AutomationsPanel({
                   <div className="rounded-[8px] bg-[#EDF7F1] border border-[#B7E1C8] p-4 space-y-2">
                     <div className="text-[13px] font-semibold text-[#157347] flex items-center gap-1.5">
                       <CheckCircle2 className="w-4 h-4" strokeWidth={1.75} />
-                      Datos confirmados y registrados en bitácora
+                      {selectedMission.simulated ? 'Datos de la simulación' : 'Datos de la respuesta'}
                     </div>
                     <dl className="grid grid-cols-1 gap-1.5 text-[13px]">
                       {Object.entries(selectedMission.extractedData).map(([k, v]) => (
@@ -2402,7 +2482,8 @@ export function AutomationsPanel({
                   </div>
                 )}
 
-              {selectedMission.status === 'WAITING_REPLY' && canWrite(selectedMission.projectId) && (
+              {pendingMessage(selectedMission) && <p role="status">{pendingMessage(selectedMission)}</p>}
+              {selectedMission.status === 'WAITING_REPLY' && !isContinuous(selectedMission) && canWrite(selectedMission.projectId) && (
                   <div className="rounded-[8px] border border-[#C5D4F2] bg-[#EBF0FA]/45 p-4 space-y-3">
                     <div className="text-[13px] font-semibold text-[#1C3D8C]">
                       {selectedMission.simulated ? 'Seguimiento de la simulación' : 'Seguimiento de la gestión'}
@@ -2486,7 +2567,7 @@ export function AutomationsPanel({
                       <div className="inline-flex items-center gap-1.5 text-[13px] font-semibold text-[#17191C]">
                         <ChannelIcon channel={att.channel} className="w-4 h-4 text-[#1C3D8C]" />
                         <span>
-                          Intento {idx + 1}: {att.channelLabel} · {att.status}
+                          {!att.status.startsWith('REPORT_') && 'Intento ' + (idx + 1) + ' · '}{attemptText(att)}
                         </span>
                       </div>
                       <span className="font-numeric text-[11.5px] text-[#6B7280]">
@@ -2498,7 +2579,8 @@ export function AutomationsPanel({
                     </div>
 
                     <div className="text-[12px] text-[#6B7280] font-numeric">
-                      Destinatario: {att.recipient}
+                      Destinatario: {isContinuous(selectedMission) || att.status.startsWith('REPORT_')
+                        ? maskPhone(att.recipient) || 'Interno' : att.recipient}
                     </div>
 
                     {att.responseSummary && (
@@ -2507,7 +2589,7 @@ export function AutomationsPanel({
                       </div>
                     )}
 
-                    {att.transcript && att.transcript.length > 0 && (
+                    {!att.status.startsWith('REPORT_') && att.transcript && att.transcript.length > 0 && (
                       <div className="space-y-1.5 pt-1 border-t border-[#E2E0D8]">
                         {att.transcript.map((turn, tIdx) => (
                           <div

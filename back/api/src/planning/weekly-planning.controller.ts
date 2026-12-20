@@ -21,6 +21,18 @@ import { WeeklyPlanningService } from './weekly-planning.service';
 export class WeeklyPlanningController {
   constructor(private readonly weeklyService: WeeklyPlanningService) {}
 
+  @Post('review')
+  @UseInterceptors(FileInterceptor('file', { limits: { fileSize: 5 * 1024 * 1024 } }))
+  review(@CurrentUser() user: AuthUserContext, @UploadedFile() file: Express.Multer.File,
+    @Body('projectId') projectId: string) {
+    return this.weeklyService.review(user, projectId, file);
+  }
+
+  @Get('recipients')
+  recipients(@CurrentUser() user: AuthUserContext, @Query('projectId') projectId: string) {
+    return this.weeklyService.recipients(user, projectId);
+  }
+
   @Post('upload')
   @UseInterceptors(
     FileInterceptor('file', {
@@ -40,7 +52,7 @@ export class WeeklyPlanningController {
       user,
       projectId,
       file,
-      autoDispatch !== 'false',
+      autoDispatch === 'true',
     );
   }
 
@@ -58,6 +70,7 @@ export class WeeklyPlanningController {
     @Param('alertId') alertId: string,
     @Body('action')
     action: 'call_warehouse' | 'whatsapp_manager' | 'call_manager' | 'approve' | 'dismiss',
+    @Body('expectedShortageQty') expectedShortageQty?: number,
   ) {
     if (
       !['call_warehouse', 'whatsapp_manager', 'call_manager', 'approve', 'dismiss'].includes(
@@ -66,6 +79,9 @@ export class WeeklyPlanningController {
     ) {
       throw new BadRequestException('Acción de agente no válida.');
     }
-    return this.weeklyService.executeAlertAction(user, alertId, action);
+    if (expectedShortageQty !== undefined && (!Number.isFinite(expectedShortageQty) || expectedShortageQty <= 0)) {
+      throw new BadRequestException('Revisa la cantidad pendiente.');
+    }
+    return this.weeklyService.executeAlertAction(user, alertId, action, expectedShortageQty);
   }
 }

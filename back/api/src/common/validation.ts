@@ -7,6 +7,7 @@ const labels: Record<string, string> = {
   fullName: 'Nombre completo', initialProjectName: 'Obra inicial',
   email: 'Correo electrónico', password: 'Contraseña', projectAssignments: 'Obra y cargo',
   code: 'Código', name: 'Nombre', floors: 'Pisos', siteFixedDailyClp: 'Costo diario',
+  location: 'Ubicación', latitude: 'Latitud', longitude: 'Longitud',
   start: 'Hora de inicio', end: 'Hora de término', timezone: 'Zona horaria',
   holidays: 'Feriados', days: 'Días laborales',
   sku: 'Código de material', unit: 'Unidad', quantity: 'Cantidad', resourceId: 'Material',

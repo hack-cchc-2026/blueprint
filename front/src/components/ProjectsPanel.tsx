@@ -2,6 +2,7 @@ import { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { prefersReducedMotion, reveal } from '../industrial/motion';
 import { ProjectPicker } from '../industrial/ProjectPicker';
 import { BuildingPlan } from '../industrial/BuildingPlan';
+import { BuildingLocation } from './BuildingLocation';
 import {
   Building2,
   Clock,
@@ -607,8 +608,8 @@ function BuildingSection({ project, daysText, wh, busy, canManage, open }: {
                 <dd>
                   {project.name} · {project.code}
                 </dd>
-                <dt>Ubicación</dt>
-                <dd>{project.location || 'Por definir'}</dd>
+                <dt>Ubicación del edificio</dt>
+                <dd><BuildingLocation building={b} /></dd>
                 <dt>Horario jornada laboral</dt>
                 <dd>
                   {(daysText === 'Lun, Mar, Mié, Jue, Vie' ? 'Lunes a viernes' : daysText)} {wh.start}–{wh.end}

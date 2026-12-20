@@ -29,12 +29,12 @@ const CATEGORY_4M_OPTIONS = [
 export const TEMPLATE_VARIABLES_HELP: Array<{ token: string; label: string; example: string }> = [
   { token: '{{obra}}', label: 'Nombre de la obra', example: 'Edificio Oficinas Cordillera' },
   { token: '{{material}}', label: 'Material o recurso', example: 'Acero A630-420H' },
-  { token: '{{faltante}}', label: 'Cantidad faltante', example: '2.700 kg' },
+  { token: '{{faltante}}', label: 'Cantidad faltante o saldo de la OC', example: '2.700 kg' },
   { token: '{{oc}}', label: 'Número de orden de compra', example: 'OC-2026-412' },
   { token: '{{proveedor}}', label: 'Proveedor o empresa', example: 'AceroSur SpA' },
-  { token: '{{dias_atraso}}', label: 'Días de retraso', example: '3' },
+  { token: '{{dias_atraso}}', label: 'Días de atraso atribuibles a la traba según CPM', example: '3' },
   { token: '{{partida}}', label: 'Partida afectada', example: 'G-04 · Enfierradura losa piso 7' },
-  { token: '{{monto_riesgo}}', label: 'Costo en riesgo en CLP', example: '$3.700.000' },
+  { token: '{{monto_riesgo}}', label: 'Costo marginal según CPM o uso de la cuenta en CLP', example: '$3.700.000' },
 ];
 
 export const AUTOMATION_TRIGGERS: Record<
@@ -191,7 +191,7 @@ export const AUTOMATION_CONDITIONS: Record<
   IS_CRITICAL_PATH: {
     type: 'IS_CRITICAL_PATH',
     title: 'Afecta la ruta crítica',
-    summary: 'Filtra únicamente partidas sin holgura que retrasan el término de la obra.',
+    summary: 'Usa la holgura del pronóstico vigente. Excluye registros sin cálculo y órdenes sin una única traba vinculada.',
     defaultParams: { mustBeCritical: 'true' },
     tokens: [
       { kind: 'text', text: 'La partida afectada está en' },
@@ -210,7 +210,7 @@ export const AUTOMATION_CONDITIONS: Record<
   MIN_FINANCIAL_IMPACT_CLP: {
     type: 'MIN_FINANCIAL_IMPACT_CLP',
     title: 'Costo en riesgo mínimo (CLP)',
-    summary: 'Filtra según el sobrecosto proyectado por días de atraso o monto comprometido.',
+    summary: 'Compara el sobrecosto que se evitaría al quitar solo esa traba del pronóstico. En cuentas usa el monto comprometido y gastado.',
     defaultParams: { minAmountClp: 1500000 },
     tokens: [
       { kind: 'text', text: 'El impacto económico en riesgo es igual o mayor a' },
@@ -228,7 +228,7 @@ export const AUTOMATION_CONDITIONS: Record<
   MIN_SLIP_DAYS: {
     type: 'MIN_SLIP_DAYS',
     title: 'Días de atraso proyectado',
-    summary: 'Filtra cuando la desviación estimada iguala o supera N días corridos.',
+    summary: 'Compara los días que se adelantaría la entrega al quitar solo esta traba, descontando holguras y atrasos superpuestos.',
     defaultParams: { minDays: 2 },
     tokens: [
       { kind: 'text', text: 'El atraso estimado es de al menos' },

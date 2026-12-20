@@ -2,6 +2,7 @@ import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from 're
 import { Grid2X2, X, type Building2 } from 'lucide-react';
 import { gsap } from 'gsap';
 import { reveal, prefersReducedMotion } from './motion';
+import mark from './mark.svg';
 import { NavLink, useLocation } from 'react-router';
 import type { NavTab } from '../App';
 
@@ -28,10 +29,7 @@ const shortcuts: Partial<Record<NavTab, string>> = {
 export function Brand() {
   return (
     <NavLink className="dx-brand" to="/">
-      <svg viewBox="0 0 32 32" width="33" height="33" fill="currentColor" aria-hidden="true">
-        <path d="M2 12.5 13 7v7.5l-4.3 2.2v6L2 19.3zM15 6l9-4.5 6 3V21l-15 7.7v-7.6l8.3-4.2v-6.5L15 14.6z" />
-        <path d="m11 18 10-5v2.7l-7.9 4V28L11 26.8z" />
-      </svg>
+      <img src={mark} width="33" height="33" alt="" />
       dextraba
     </NavLink>
   );
@@ -59,7 +57,16 @@ export function Navigation({
   }, []);
   useLayoutEffect(() => {
     menu.current?.close();
-  }, [location.key]);
+    // Chat, search and history can select a link outside a short sidebar.
+    // Scroll only the sidebar so the main view keeps its own target.
+    const rail = nav.current;
+    if (!desktop || !rail) return;
+    const target = rail.querySelector('[data-active=true]')?.getBoundingClientRect();
+    if (!target) return;
+    const bounds = rail.getBoundingClientRect();
+    if (target.top < bounds.top) rail.scrollTop += target.top - bounds.top;
+    else if (target.bottom > bounds.bottom) rail.scrollTop += target.bottom - bounds.bottom;
+  }, [location.key, desktop, items.length]);
 
   // Move just the orange index mark. The actual links stay still and tappable.
   useLayoutEffect(() => {
@@ -89,6 +96,7 @@ export function Navigation({
     const item = items.find((candidate) => candidate.id === id);
     if (!item) return null;
     const Icon = item.icon;
+    const preload = () => void item.preload().catch(() => undefined);
     return (
       <NavLink
         key={id}
@@ -97,13 +105,9 @@ export function Navigation({
         aria-label={item.label}
         data-active={active === id}
         data-section-link={id}
-        onMouseEnter={() => void item.preload()}
-        onFocus={() => void item.preload()}
-        onClick={() => {
-          menu.current?.close();
-          if (item.to === location.pathname)
-            window.scrollTo({ top: 0, behavior: prefersReducedMotion() ? 'instant' : 'smooth' });
-        }}
+        onMouseEnter={preload}
+        onFocus={preload}
+        onClick={() => menu.current?.close()}
       >
         <i aria-hidden="true" />
         <Icon size={18} strokeWidth={1.8} />

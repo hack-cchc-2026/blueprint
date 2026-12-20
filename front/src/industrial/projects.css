@@ -269,6 +269,111 @@
 .dx-editor :is(input:not([type='radio'], [type='checkbox']), select, .dx-form-actions button) {
   min-height: 44px;
 }
+.dx-location-fields {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 10px;
+  width: 100%;
+  min-width: 0;
+}
+.dx-location-fields > :is(.dx-address, .dx-row, .dx-location-map) {
+  grid-column: 1 / -1;
+}
+.dx-address {
+  position: relative;
+  min-width: 0;
+}
+.dx-address > label {
+  margin-bottom: 8px;
+}
+.dx-address input {
+  scroll-margin-block-start: calc(var(--dx-offset) + 96px);
+}
+.dx-address-results {
+  position: absolute;
+  inset: calc(100% + 4px) 0 auto;
+  z-index: 3;
+  border: 1px solid var(--dx-line);
+  border-radius: 7px;
+  background: white;
+  box-shadow: 0 6px 20px #162e3e21;
+  font-size: 13px;
+}
+.dx-address-results ul {
+  max-height: min(36dvh, 280px);
+  overflow-y: auto;
+  overscroll-behavior: contain;
+}
+.dx-address-results li {
+  display: flex;
+  align-items: center;
+  min-height: 44px;
+  padding: 9px 12px;
+  gap: 9px;
+  cursor: pointer;
+  border-bottom: 1px solid var(--dx-line);
+  scroll-margin: 0;
+}
+.dx-address-results li:is(:hover, [aria-selected='true']) {
+  background: #eaf4fa;
+  box-shadow: inset 3px 0 var(--dx-accent);
+}
+.dx-address-results svg {
+  flex: none;
+  color: var(--dx-rust);
+}
+.dx-address-results :is(small, [role='status']) {
+  display: block;
+  color: var(--dx-muted);
+  padding: 6px 12px;
+}
+.dx-location-fields > .dx-row {
+  font-size: 13px;
+  font-weight: 400;
+  color: var(--dx-muted);
+  min-height: 40px;
+}
+.dx-location-fields > .dx-row button,
+.dx-view-location {
+  display: flex;
+  gap: 5px;
+  align-items: center;
+  min-height: 40px;
+  flex: none;
+  color: var(--dx-rust);
+  font-weight: 650;
+}
+.dx-location-map {
+  position: relative;
+  isolation: isolate;
+  height: clamp(220px, 32vh, 340px);
+  border: 1px solid var(--dx-line);
+  border-radius: 7px;
+  overflow: hidden;
+  background: var(--dx-soft);
+}
+.dx-location-map > span {
+  position: absolute;
+  inset: 8px 54px auto 8px;
+  background: white;
+  border-radius: 5px;
+  padding: 8px;
+  font-size: 13px;
+}
+.dx-location-dialog .dx-location-map {
+  height: 52dvh;
+}
+@media (min-width: 731px) {
+  .dx-location-fields {
+    grid-template-columns: 2fr minmax(130px, 1fr) minmax(130px, 1fr);
+  }
+  .dx-location-fields > .dx-address {
+    grid-column: auto;
+  }
+  .dx-dialog.dx-location-dialog {
+    width: min(92vw, 840px);
+  }
+}
 .dx-plan {
   border-color: #bfced7;
 }

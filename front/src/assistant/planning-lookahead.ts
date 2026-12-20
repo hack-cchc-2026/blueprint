@@ -1,5 +1,6 @@
 import { z } from 'zod';
 import { api, type LookaheadPlanRecord, type LookaheadTask } from '../lib/api';
+import { canSignHse } from '../lib/hse';
 import { findOne, normalize, tool, type Context, type Tool } from './tools';
 import { attachment, channel, currentLookahead, lookaheadTask, project, ref, task, wbs, writable } from './planning-common';
 
@@ -12,6 +13,7 @@ function label(t: LookaheadTask) {
 }
 
 function state(t: LookaheadTask) {
+  if (t.hseBlocks?.length) return 'bloqueada';
   const items = t.constraints.filter(c => c.approvalStatus === 'APPROVED');
   if (items.some(c => c.releaseStatus === 'BLOQUEADA')) return 'bloqueada';
   return items.length && items.every(c => c.releaseStatus === 'LIBERADA') ? 'lista' : 'pendiente';
@@ -28,6 +30,10 @@ async function importPlan(ctx: Context, name: string | undefined, demo: boolean)
   const p = writable(ctx, name);
   const file = demo ? undefined : attachment(ctx);
   const current = await currentLookahead(p.id);
+  // A linked Gantt alert can also prevent the first lookahead import.
+  const blocks = current ? current.hseBlocks : (await api.planningProject(p.id)).hseBlocks;
+  if (blocks?.length) throw new Error((current ? 'No puedes reemplazar el plan mientras siga activo el bloqueo '
+    : 'Plan bloqueado por seguridad · ') + blocks.join(', '));
   return {
     text: 'Cargar ' + (file ? '«' + file.name + '»' : 'la demostración de terminación de baño') +
       ' como plan de tres semanas de ' + p.name + '.' +
@@ -76,10 +82,13 @@ export const lookaheadTools: Tool[] = [
       (!a.week || t.weekNumber === a.week) && (!a.status || state(t) === a.status) &&
       (!a.owner || normalize(t.owner || t.subcontractorName || '').includes(normalize(a.owner))));
     const lines = tasks.flatMap(t => [
-      [label(t), 'semana ' + t.weekNumber, t.zone, t.plannedStart, t.plannedEnd, t.owner || t.executionMode, state(t)].filter(Boolean).join(' · '),
+      [label(t), 'semana ' + t.weekNumber, t.zone, t.plannedStart, t.plannedEnd, t.owner || t.executionMode, state(t),
+        t.hseBlocks?.length && 'Bloqueo de seguridad · ' + t.hseBlocks.join(', ')].filter(Boolean).join(' · '),
       ...(selected ? t.constraints.map(c => [
         c.title, c.category, c.approvalStatus === 'APPROVED' ? c.releaseStatus : c.approvalStatus === 'REJECTED' ? 'rechazada' : 'por revisar',
-        c.detail, c.erp?.summary, c.automationLogs[0]?.detail,
+        c.detail, c.erp?.summary,
+        // A new linked incident invalidates a previous manual sign-off.
+        c.releaseStatus !== 'LIBERADA' && c.automationLogs[0]?.action === 'MARK_RELEASED' ? null : c.automationLogs[0]?.detail,
       ].filter(Boolean).join(' · ')) : []),
     ]);
     return {
@@ -191,6 +200,12 @@ export const lookaheadTools: Tool[] = [
     const e = await edit(ctx, a);
     const c = findOne(e.task.constraints.filter(c => c.approvalStatus === 'APPROVED'), a.restriction, i => [i.title, i.materialQuery, i.id], 'restricción aprobada');
     if (c.releaseStatus === 'LIBERADA') throw new Error('La restricción ya está liberada.');
+    if (a.action === 'MARK_RELEASED') {
+      if (e.task.hseBlocks?.length) throw new Error('Partida bloqueada por seguridad · ' + e.task.hseBlocks.join(', '));
+      if (c.category === 'SEGURIDAD' && !canSignHse(ctx.user, e.plan.projectId)) {
+        throw new Error('Solo Prevención o Administración de la obra pueden liberar una restricción de seguridad.');
+      }
+    }
     // Match the choices available in the checklist for this restriction and crew.
     const allowed = c.category === 'MATERIALES' ? ['VERIFY_ERP', 'CALL_SUPPLIER']
       : c.category === 'MANO_DE_OBRA' && e.task.executionMode === 'SUBCONTRATISTA'

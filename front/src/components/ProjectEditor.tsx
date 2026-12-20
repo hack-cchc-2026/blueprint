@@ -1,4 +1,6 @@
 import { useEffect, useRef, useState, type FormEvent } from 'react';
+import { ViewSkeleton } from '../industrial/ViewSkeleton';
+import { BuildingLocationFields } from './BuildingLocation';
 import { api, ApiError, type DispatchPreview, type DispatchRecipient, type MaterialReceipt, type ProjectItem } from '../lib/api';
 
 export const DAY_LABELS: Record<string, string> = {
@@ -55,7 +57,12 @@ async function save(
       return 'Obra creada correctamente con horario laboral Lunes a Viernes 08:00 a 18:00.';
     }
     case 'building': {
-      const values = { code: text('code'), name: text('name'), floors: Number(text('floors')) };
+      const values = {
+        code: text('code'), name: text('name'), floors: Number(text('floors')),
+        location: text('location') || null,
+        latitude: text('latitude') ? Number(text('latitude')) : null,
+        longitude: text('longitude') ? Number(text('longitude')) : null,
+      };
       if (editor.building) {
         await api.updateBuilding(editor.project.id, editor.building.id, values, editor.building.updatedAt);
         return 'Edificio actualizado.';
@@ -70,6 +77,7 @@ async function save(
       const resourceId = text('resourceId');
       const payload: MaterialReceipt = {
         quantity: Number(text('quantity')),
+        guide: text('guide') || undefined, purchaseOrderId: text('purchaseOrderId') || undefined,
         material: resourceId
           ? { kind: 'existing', resourceId }
           : { kind: 'new', sku: text('sku'), name: text('name'), unit: text('unit') },
@@ -121,11 +129,13 @@ function ReceiptFields({ project }: { project: ProjectItem }) {
   const receiptField = field + ' max-lg:min-h-11 max-lg:text-base';
   const [resourceId, setResourceId] = useState(catalogOnly ? project.resources?.[0]?.id ?? '' : '');
   const [quantities, setQuantities] = useState<Record<string, string>>({});
+  const [order, setOrder] = useState('');
+  const orders = project.purchaseOrders.filter(o => o.resource.id === resourceId && o.status === 'OPEN' && o.remainingQty > 0);
   const selected = project.resources?.find(r => r.id === resourceId);
   return (
     <>
       <label className="w-full min-w-0">Material
-        <select className={receiptField} name="resourceId" value={resourceId} onChange={e => setResourceId(e.target.value)}>
+        <select className={receiptField} name="resourceId" value={resourceId} onChange={e => { setOrder(''); setResourceId(e.target.value); }}>
           {!catalogOnly && <option value="">Nuevo material</option>}
           {project.resources?.map(r => <option key={r.id} value={r.id}>{r.sku} · {r.name} ({r.unit})</option>)}
         </select>
@@ -146,6 +156,15 @@ function ReceiptFields({ project }: { project: ProjectItem }) {
           value={quantities[resourceId] ?? ''}
           onChange={e => setQuantities({ ...quantities, [resourceId]: e.target.value })}
           min="0.001" step="0.001" max="1000000000" />
+      </label>
+      {orders.length > 0 && <label className="flex-1 min-w-0 basis-48">Orden de compra
+        <select name="purchaseOrderId" className={receiptField} value={order} onChange={e => setOrder(e.target.value)}>
+          <option value="">Sin vincular a OC</option>
+          {orders.map(o => <option key={o.id} value={o.id}>{o.poNumber} · saldo {o.remainingQty} {selected?.unit}</option>)}
+        </select>
+      </label>}
+      <label className="flex-1 min-w-0 basis-40">Guía de despacho{!order && ' (opcional)'}
+        <input key={resourceId} name="guide" maxLength={100} required={!!order} className={receiptField} />
       </label>
       <p className="w-full text-[#4B525E] font-normal">La cantidad{selected && ' de ' + selected.name} se suma al inventario local de {project.name}.
         {project.erpReadOnly && ' El ERP debe confirmar la recepción por separado.'}</p>
@@ -247,7 +266,7 @@ export function ProjectEditor({ editor, busy, setBusy, onCancel, onSaved, onDirt
           <div className="w-full space-y-1 [overflow-wrap:anywhere]">
             <h2>Solicitar despacho de {editor.order.poNumber} · {editor.project.name}</h2>
             <p>{editor.order.supplierName} · {editor.order.resource.name} · {formatQuantity(editor.order.remainingQty, editor.order.resource.unit)}</p>
-            {!preview && !error && <p role="status">Consultando contacto y conexión de WhatsApp…</p>}
+            {!preview && !error && <ViewSkeleton view="rows" count={1} label="Consultando contacto y conexión de WhatsApp…" />}
             {preview?.reason && <p className="text-amber-800">{preview.reason}</p>}
             {preview?.recipient && (
               <fieldset className="min-w-0 pt-2">
@@ -317,6 +336,8 @@ export function ProjectEditor({ editor, busy, setBusy, onCancel, onSaved, onDirt
               <input className={field} name="floors" type="number" required min={1} max={120}
                 defaultValue={editor.building?.floors ?? 7} />
             </label>
+            <BuildingLocationFields building={editor.building} project={editor.project}
+              field={field} busy={busy} onDirty={onDirty} />
           </>
         )}
         {editor.kind === 'delete' && (

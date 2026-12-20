@@ -20,6 +20,9 @@ export interface WeeklyPlanRow {
   status?: string;
   restrictionText?: string;
   critical?: boolean;
+  slipDays?: number;
+  shift?: string;
+  front?: string;
 }
 
 function header(value: string) {
@@ -50,7 +53,7 @@ export function readRows(buffer: Buffer, filename: string) {
       // Excel stores civil dates as serials. A local display style such as dd/mm/yyyy
       // or #,##0.00 must not change the date or quantity. Retain formatted WBS codes.
       const first = XLSX.utils.decode_range(sheet['!ref']).s.r;
-      const numbers = new Set(['cantidad_requerida', 'cantidad', 'qty', 'duracion', 'dias', 'duration']);
+      const numbers = new Set(['cantidad_requerida', 'cantidad', 'qty', 'duracion', 'dias', 'duration', 'atraso_dias', 'slip_days']);
       for (const address of Object.keys(sheet)) {
         const cell = sheet[address];
         if (cell.t !== 'n') continue;
@@ -106,7 +109,7 @@ export function parseWeeklyPlan(buffer: Buffer, filename: string): WeeklyPlanRow
     const restrictionText = [fields.restriction_1, fields.restriction_2].filter(Boolean).join(' · ');
     let materialName = fields.material || fields.recurso || fields.insumo || fields.sku;
     let quantity = fields.cantidad_requerida || fields.cantidad || fields.qty || '0';
-    let unit = fields.unidad || fields.unit || 'unidad';
+    let unit = fields.unidad || fields.unit || '';
     // Last Planner can express demand as "OC y despacho 4.200 kg fierro".
     if (!materialName && restrictionText) {
       const match = restrictionText.match(
@@ -123,7 +126,14 @@ export function parseWeeklyPlan(buffer: Buffer, filename: string): WeeklyPlanRow
       throw new BadRequestException(`Fila ${line}. Revisa el material y la cantidad requerida.`);
     }
 
+    const delay = fields.atraso_dias || fields.slip_days;
+    if (delay && (!/^\d+$/.test(delay) || Number(delay) > 365)) {
+      throw new BadRequestException(`Fila ${line}. Indica un atraso en días enteros de 0 a 365 o deja el dato pendiente.`);
+    }
     rows.push({
+      slipDays: delay ? Number(delay) : undefined,
+      shift: fields.turno || fields.time_slot || undefined,
+      front: fields.frente || fields.zona || fields.sector || undefined,
       wbsCode, ganttRef: fields.gantt_ref || undefined, taskName, plannedStart, plannedEnd, durationDays,
       materialName: materialName || undefined, sku: fields.sku || undefined, requiredQty, unit, programType,
       owner: fields.responsable || fields.crew_id || fields.cargo || fields.owner || undefined,
@@ -169,12 +179,12 @@ export function weeklyBalances<Order>(
   const ordered = [...rows].sort((a, b) => a.plannedStart.localeCompare(b.plannedStart));
   for (const row of ordered) {
     if (row.programType?.toUpperCase() === 'HABER' || ['cumplido', 'completed', 'done'].includes(row.status?.toLowerCase() ?? '')) continue;
-    if (!row.materialName || !row.requiredQty) continue;
-    const explicitSku = match === 'exact' && row.sku;
+    if (!row.materialName || !row.requiredQty || !row.unit) continue;
+    const explicitSku = row.sku;
     const needle = normalized(explicitSku || row.materialName);
     const sku = resources.find(r => normalized(r.sku) === needle);
     const exact = explicitSku ? [] : resources.filter(r => normalized(r.name) === needle);
-    const matches = sku ? [sku] : exact.length || match === 'exact' ? exact : resources.filter(r =>
+    const matches = sku ? [sku] : explicitSku || exact.length || match === 'exact' ? exact : resources.filter(r =>
       normalized(r.name).includes(needle) || needle.includes(normalized(r.name)));
     if (matches.length > 1) {
       throw new BadRequestException(`WBS ${row.wbsCode}. Hay varios materiales posibles. Usa el SKU de bodega.`);

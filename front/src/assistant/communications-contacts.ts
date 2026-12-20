@@ -2,7 +2,7 @@ import { z } from 'zod';
 import { contactChannels } from '@shared/contact-phone';
 import { api, type UpsertContactPayload, type ExternalContactItem } from '../lib/api';
 import { findOne, tool, type Tool, type Context } from './tools';
-import { canWrite, destination, labels, lines, list, project, ref, scope, splitScope } from './communications-common';
+import { canWrite, destination, labels, lines, list, ownedBy, recordProject, ref, scope, splitScope } from './communications-common';
 
 const path = '/contactos';
 const contactType = z.enum(['SUPPLIER', 'TRANSPORTER', 'SUBCONTRACTOR', 'EXTERNAL_FOREMAN',
@@ -38,9 +38,10 @@ function contactDetails(ctx: Context, c: UpsertContactPayload) {
   );
 }
 
-async function lookup(ctx: Context, name: string, project?: string) {
-  const contacts = await api.listContacts({ projectId: scope(ctx, project) });
-  return findOne(contacts, name, labels, 'contacto');
+async function lookup(ctx: Context, name: string, project?: string | null) {
+  const projectId = scope(ctx, project);
+  const contacts = await api.listContacts({ projectId });
+  return findOne(ownedBy(contacts, project === null ? null : projectId), name, labels, 'contacto');
 }
 
 function validateChannels(payload: Partial<UpsertContactPayload>) {
@@ -66,13 +67,14 @@ function parseCreate(raw: string) {
 
 export const contactTools: Tool[] = [
   tool('list_contacts', 'Buscar contactos externos y proveedores por texto, obra o tipo. Incluye canales, órdenes abiertas y gestiones.',
-    z.object({ project, search: ref.optional(), contactType: contactType.optional() }),
+    z.object({ project: recordProject, search: ref.optional(), contactType: contactType.optional() }),
     async (ctx, args) => {
       const contacts = await api.listContacts({
         projectId: scope(ctx, args.project),
         search: args.search, contactType: args.contactType,
       });
-      return { path, animation: 'inspect', text: list(contacts.map(c => lines(
+      const matches = args.project === null ? ownedBy(contacts, null) : contacts;
+      return { path, animation: 'inspect', text: list(matches.map(c => lines(
         contactDetails(ctx, c), c.activeMissionsCount ? `${c.activeMissionsCount} gestiones abiertas` : null,
         ...c.linkedOpenPos.map(po => `${po.projectName} · ${po.poNumber} · ${po.resourceName} · saldo ${po.remainingQty} ${po.unit}`),
       )), 'No encontré contactos con esos datos.') };
@@ -102,7 +104,7 @@ export const contactTools: Tool[] = [
       };
     }, parseCreate),
   tool('update_contact', 'Editar un contacto existente. contact identifica al original, project acota la búsqueda y moveTo cambia su alcance. Solo incluye los cambios pedidos.',
-    fields.partial().extend({ project, contact: ref, moveTo: destination }),
+    fields.partial().extend({ project: recordProject, contact: ref, moveTo: destination }),
     async (ctx, { contact, project, moveTo, ...changes }) => {
       const current = await lookup(ctx, contact, project);
       canWrite(ctx.user, current.projectId);
@@ -125,7 +127,7 @@ export const contactTools: Tool[] = [
       const m = raw.match(/^(?:cambia|actualiza|modifica) (?:el )?(tel[eé]fono|correo) (?:de|del contacto) (.+?) (?:a|por) (.+)$/iu);
       return m ? { contact: m[2], [m[1].toLowerCase() === 'correo' ? 'email' : 'phone']: m[3] } : undefined;
     }),
-  tool('delete_contact', 'Quitar un contacto del directorio.', z.object({ contact: ref, project }),
+  tool('delete_contact', 'Quitar un contacto del directorio.', z.object({ contact: ref, project: recordProject }),
     async (ctx, args) => {
       const current = await lookup(ctx, args.contact, args.project);
       canWrite(ctx.user, current.projectId);

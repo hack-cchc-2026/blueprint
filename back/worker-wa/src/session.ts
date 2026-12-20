@@ -1,5 +1,7 @@
 import { randomUUID } from 'node:crypto';
+import type Redis from 'ioredis';
 import QRCode from 'qrcode';
+import { supplyPilot } from './pilot';
 import { MessageAck, MessageMedia, type Client, type Message } from 'whatsapp-web.js';
 import {
   classifyWaMediaMime,
@@ -63,6 +65,7 @@ async function inboundMessage(client: Client, msg: Message): Promise<WaInboundJo
 
 export class WhatsappSession {
   private client?: Client;
+  private readonly pilot: ReturnType<typeof supplyPilot>;
   private state: Omit<WaStatus, 'updatedAt'> = { status: 'OFFLINE', qrDataUrl: null, info: null };
   private revision = 0;
   private changedAt = 0;
@@ -74,11 +77,17 @@ export class WhatsappSession {
     private readonly createClient: () => Client,
     private readonly publish: (state: WaStatus) => Promise<unknown>,
     private readonly receive: (data: WaInboundJob) => Promise<unknown>,
-  ) {}
+    store?: Pick<Redis, 'get' | 'set'>,
+  ) {
+    this.pilot = supplyPilot(store);
+  }
 
   private async report() {
     try {
-      await this.publish({ ...this.state, updatedAt: new Date().toISOString() });
+      const blocked = this.pilot && (this.pilot.expired() ||
+        (this.state.status === 'CONNECTED' && (!this.client || !this.pilot.active(this.client))));
+      const state = blocked ? { status: 'OFFLINE' as const, qrDataUrl: null, info: null } : this.state;
+      await this.publish({ ...state, updatedAt: new Date().toISOString() });
     } catch {
       console.error('[worker-wa] No se pudo publicar el estado de WhatsApp.');
     }
@@ -130,7 +139,12 @@ export class WhatsappSession {
     client.on('auth_failure', () => this.reconnect('AUTH_FAILURE'));
     client.on('disconnected', () => this.reconnect('DISCONNECTED'));
     client.on('message', (msg: Message) => {
-      void inboundMessage(client, msg).then(data => data && this.receive(data)).catch(() => {
+      const incoming = this.pilot ? this.pilot.receive(client, msg) : inboundMessage(client, msg);
+      void incoming.then(data => {
+        if (!data || (this.pilot && (this.client !== client || this.state.status !== 'CONNECTED' ||
+            !this.pilot.active(client)))) return;
+        return this.receive(data);
+      }).catch(() => {
         console.error('[worker-wa] Error reenviando mensaje entrante.');
       });
     });
@@ -162,6 +176,7 @@ export class WhatsappSession {
     if (!client || !job.sessionId || this.state.sessionId !== job.sessionId) {
       throw new Error('La sesión de WhatsApp ya no está conectada.');
     }
+    this.pilot?.checkJob(client, job);
     let chatId: string;
     let message: string;
     if (job.chatId && /@(g\.us|c\.us|lid)$/.test(job.chatId)) {
@@ -172,10 +187,14 @@ export class WhatsappSession {
       const parsed = WaSendSchema.parse(job);
       message = parsed.message;
       const address = await client.getNumberId(parsed.to);
-      if (!address?._serialized) throw new Error('El número no está registrado en WhatsApp.');
-      chatId = address._serialized;
+      // WhatsApp Web can serialize IDs as $1. The pilot also verifies the resolved phone.
+      const id = address?._serialized || (this.pilot && (address as { $1?: string } | null)?.$1);
+      if (!id) throw new Error('El número no está registrado en WhatsApp.');
+      chatId = id;
+      if (this.pilot) await this.pilot.authorize(client, chatId, parsed.to, message, job.supplyReference);
     }
     if (this.state.sessionId !== job.sessionId) throw new Error('La sesión de WhatsApp cambió.');
+    this.pilot?.checkJob(client, job);
 
     let sent;
     if (job.media) {
@@ -199,6 +218,7 @@ export class WhatsappSession {
     if (!sent?.id?._serialized || sent.ack === MessageAck.ACK_ERROR) {
       throw new Error('WhatsApp no confirmó el envío.');
     }
+    await this.pilot?.sent(job.to, job.supplyReference);
     return { delivered: [MessageAck.ACK_DEVICE, MessageAck.ACK_READ, MessageAck.ACK_PLAYED].includes(sent.ack) };
   }
 

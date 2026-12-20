@@ -138,7 +138,13 @@ try {
   assert.ok(latency <= 2000, 'SSE tardó ' + latency + ' ms');
   const alert = 'events/hse/' + report.id;
   assert.equal((await api(admin, alert + '/ack', {})).status, 'ACKNOWLEDGED');
+  const release = plans + '/' + plan.id + '/tasks/' + first.id + '/constraints/' + safety.id + '/unblock';
+  await api(admin, release, {action:'MARK_RELEASED'}, 'POST', 409);
   await api(admin, alert + '/resolve', { reason: 'Fin de simulacro' });
+  const [held] = await api(admin, plans + '?projectId=' + projectId);
+  const state = plan => plan.tasks.find(t => t.id === first.id).constraints.find(c => c.id === safety.id).releaseStatus;
+  assert.equal(state(held), 'BLOQUEADA');
+  assert.equal(state(await api(admin, release, {action:'MARK_RELEASED'})), 'LIBERADA');
   const closed = (await api(hse, 'events/hse')).find(a => a.id === report.id);
   assert.deepEqual([closed.status, closed.lookaheadConstraintId, closed.resolvedById], ['RESOLVED', safety.id, admin.user.id]);
   console.log('HSE · ' + report.folio + ' recibido por SSE en ' + latency + ' ms, acusado y resuelto.');
@@ -194,7 +200,7 @@ try {
   audit.forEach((e, i) => assert.equal(e.prevHash, audit[i - 1]?.entryHash ?? 'GENESIS'));
   for (const action of ['WEEKLY_PLAN_UPLOADED', 'MATERIAL_RECEIVED', 'INTERNAL_DISPATCH_REQUESTED',
     'INTERNAL_DISPATCH_ISSUED', 'LOOKAHEAD_PLAN_UPLOADED', 'LOOKAHEAD_MODE', 'HSE_PRIORITY_ALERT',
-    'HSE_ACKNOWLEDGED', 'HSE_RESOLVED', 'AI_ASK', 'AUTOMATION_RULE_CREATED']) {
+    'HSE_ACKNOWLEDGED', 'HSE_RESOLVED', 'HSE_GATE_DENIED', 'LOOKAHEAD_RELEASE', 'AI_ASK', 'AUTOMATION_RULE_CREATED']) {
     assert.equal(audit.filter(e => e.action === action).length, 1, action);
   }
   console.log('Preproducción local T2 aprobada · ' + requests + ' peticiones HTTP, ' +

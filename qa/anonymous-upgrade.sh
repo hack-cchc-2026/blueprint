@@ -79,4 +79,4 @@ DO $$ BEGIN
   END IF;
 END $$;
 SQL
-echo 'Anonymous upgrade 0008 to 0012, row preservation and repeat deploy passed'
+echo 'Anonymous upgrade from 0008, row preservation and repeat deploy passed'

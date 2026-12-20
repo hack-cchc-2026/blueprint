@@ -1,7 +1,10 @@
 import { FilterField, matchesQuery } from '../industrial/FilterField';
-import { canReportHse, openHseReport } from '../lib/hse';
+import { LoadingDots } from '../industrial/LoadingDots';
+import { ViewSkeleton } from '../industrial/ViewSkeleton';
+import { canReportHse, canSignHse, openHseReport } from '../lib/hse';
 import type { AuthUser, LookaheadTask } from '../lib/api';
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
+import { useLocation } from 'react-router';
 import { reveal } from '../industrial/motion';
 import { Jump, jumpTo } from './PlanNavigation';
 import {
@@ -20,7 +23,6 @@ import {
   HardHat,
   Layers,
   List,
-  Loader2,
   MessageSquare,
   Package,
   PhoneCall,
@@ -134,6 +136,7 @@ function getQuickActions(
 }
 
 function state(task: LookaheadTask) {
+  if (task.hseBlocks?.length) return 'Bloqueada';
   const active = task.constraints.filter(c => c.approvalStatus === 'APPROVED');
   if (active.some(c => c.releaseStatus === 'BLOQUEADA')) return 'Bloqueada';
   return active.length && active.every(c => c.releaseStatus === 'LIBERADA') ? 'Lista' : 'Pendiente';
@@ -150,8 +153,11 @@ interface ConstraintDraft {
 const emptyDraft: ConstraintDraft = { open: false, category: 'ARQUITECTURA', title: '', detail: '', saveToTemplate: false };
 
 export function LookaheadPlanningPanel({ projects, user }: LookaheadPlanningPanelProps) {
-  const params = new URLSearchParams(window.location.search);
-  const [projectId, setProjectId] = useState(projects.find(p => p.id === params.get('projectId'))?.id || projects[0]?.id || '');
+  const { search, hash, key } = useLocation();
+  const params = new URLSearchParams(search);
+  const requestedProject = projects.find(p => p.id === params.get('projectId'))?.id;
+  const requestedTask = params.get('task');
+  const [projectId, setProjectId] = useState(requestedProject || projects[0]?.id || '');
   const [buildingId, setBuildingId] = useState('');
   const [week, setWeek] = useState('');
   const [status, setStatus] = useState('');
@@ -160,9 +166,10 @@ export function LookaheadPlanningPanel({ projects, user }: LookaheadPlanningPane
   const generation = useRef(0);
   const [plan, setPlan] = useState<LookaheadPlanRecord | null>(null);
   const [templates, setTemplates] = useState<LookaheadChecklistTemplate[]>([]);
-  const [selectedTaskId, setSelectedTaskId] = useState<string>(params.get('task') || '');
-  const [loading, setLoading] = useState(true);
+  const [selectedTaskId, setSelectedTaskId] = useState<string>(requestedTask || '');
+  const [loading, setLoading] = useState(Boolean(projectId));
   const [busyKey, setBusyKey] = useState<string | null>(null);
+  const busy = loading || busyKey !== null;
   const [error, setError] = useState<string | null>(null);
   const [banner, setBanner] = useState<string | null>(null);
 
@@ -177,6 +184,31 @@ export function LookaheadPlanningPanel({ projects, user }: LookaheadPlanningPane
     setStatus('');
     setOwner('');
   }
+
+  function switchProject(id: string) {
+    // Only a changed ID starts a new read. Preserve the current plan and drafts otherwise.
+    if (id === projectId) return;
+    setLoading(true);
+    setPlan(null);
+    setProjectId(id);
+    setBuildingId('');
+    setDrafts({});
+    clearFilters();
+    setBanner(null);
+  }
+
+  // Opening a previous chat result can revisit the same URL after filtering
+  // or changing projects. Apply it once per visit, preserving same-site drafts.
+  const lastVisit = useRef(key);
+  useLayoutEffect(() => {
+    if (lastVisit.current === key) return;
+    lastVisit.current = key;
+    if (requestedProject && requestedProject !== projectId) switchProject(requestedProject);
+    if (requestedTask) {
+      clearFilters();
+      setSelectedTaskId(requestedTask);
+    }
+  }, [key, requestedProject, requestedTask, projectId]);
 
   const fileInputRef = useRef<HTMLInputElement>(null);
 
@@ -226,7 +258,18 @@ export function LookaheadPlanningPanel({ projects, user }: LookaheadPlanningPane
 
   useEffect(() => {
     void loadData(projectId);
-    return () => { generation.current++; };
+    const refresh = () => { void loadData(projectId); };
+    const onSse = (event: Event) => {
+      const detail = (event as CustomEvent).detail;
+      if (detail?.type === 'hse_alert' && detail.projectId === projectId) refresh();
+    };
+    window.addEventListener('destraba:sse-event', onSse);
+    window.addEventListener('destraba:stream-open', refresh);
+    return () => {
+      generation.current++;
+      window.removeEventListener('destraba:sse-event', onSse);
+      window.removeEventListener('destraba:stream-open', refresh);
+    };
   }, [projectId, loadData]);
 
   const visibleTasks = (plan?.tasks ?? []).filter(t =>
@@ -264,8 +307,10 @@ export function LookaheadPlanningPanel({ projects, user }: LookaheadPlanningPane
     return reveal(checklist.current);
   }, [selectedTask?.id]);
   useEffect(() => {
-    if (!loading && window.location.hash === '#checklist') document.getElementById('checklist')?.scrollIntoView();
-  }, [loading]);
+    if (loading || hash !== '#checklist') return;
+    const frame = requestAnimationFrame(() => checklist.current?.scrollIntoView());
+    return () => cancelAnimationFrame(frame);
+  }, [loading, hash, key]);
 
   const stats = useMemo(() => {
     if (!plan) {
@@ -477,7 +522,7 @@ export function LookaheadPlanningPanel({ projects, user }: LookaheadPlanningPane
   return (
     <div id="plan-tres-semanas" tabIndex={-1} className="space-y-6 min-w-0 [overflow-wrap:break-word]">
       <div className="dx-jumps md:w-fit" role="group" aria-label="Ir a una sección de planificación">
-        {plan && !loading && <Jump id="partidas"><List size={17} /> Partidas ({plan.tasks.length})</Jump>}
+        {plan && <Jump id="partidas"><List size={17} /> Partidas ({plan.tasks.length})</Jump>}
         <Jump id="portafolio-obras"><ChartGantt size={17} /> Gantt y presupuesto</Jump>
       </div>
       {/* Header & Controls Bar */}
@@ -534,10 +579,7 @@ export function LookaheadPlanningPanel({ projects, user }: LookaheadPlanningPane
                 aria-label="Seleccionar obra"
                 value={projectId}
                 disabled={!!busyKey}
-                onChange={(e) => {
-                  setPlan(null); setProjectId(e.target.value); setBuildingId(''); setDrafts({});
-                  clearFilters(); setBanner(null);
-                }}
+                onChange={(e) => switchProject(e.target.value)}
                 className="min-h-11 px-3 rounded-[6px] border border-[#D4D2C9] bg-white text-[13px] font-medium text-[#17191C] min-w-0 max-w-full"
               >
                 {projects.map((p) => (
@@ -574,17 +616,18 @@ export function LookaheadPlanningPanel({ projects, user }: LookaheadPlanningPane
             ref={fileInputRef}
             type="file"
             aria-label="Archivo Lookahead" accept=".xlsx,.csv"
+            disabled={!!plan?.hseBlocks?.length}
             className="hidden"
             onChange={(e) => void handleFileUpload(e.target.files?.[0] || null)}
           />
           <button
             type="button"
-            disabled={busyKey !== null || !projectId}
+            disabled={busy || !projectId || !!plan?.hseBlocks?.length}
             onClick={() => fileInputRef.current?.click()}
             className="min-h-11 px-3.5 rounded-[6px] border border-[#132347] bg-[#132347] hover:bg-[#1C3263] text-white text-[13px] font-medium inline-flex items-center gap-2 disabled:opacity-50 transition-colors"
           >
             {busyKey === 'upload' ? (
-              <Loader2 className="w-4 h-4 animate-spin" />
+              <LoadingDots />
             ) : (
               <Upload className="w-4 h-4" />
             )}
@@ -593,19 +636,19 @@ export function LookaheadPlanningPanel({ projects, user }: LookaheadPlanningPane
 
           <button
             type="button"
-            disabled={busyKey !== null || !projectId}
+            disabled={busy || !projectId || !!plan?.hseBlocks?.length}
             onClick={() => void handleLoadBathroomDemo()}
             className="min-h-11 px-3.5 rounded-[6px] border border-[#1C3D8C] bg-[#EEF2FF] hover:bg-[#E0E7FF] text-[#132347] text-[13px] font-semibold inline-flex items-center gap-2 disabled:opacity-50 transition-colors"
           >
             {busyKey === 'demo' ? (
-              <Loader2 className="w-4 h-4 animate-spin" />
+              <LoadingDots />
             ) : (
               <Sparkles className="w-4 h-4 text-[#1C3D8C]" />
             )}
             <span>Cargar demo: Baño (3 semanas)</span>
           </button>
 
-          <div className="ml-auto text-[12px] text-[#6B7280] flex items-center gap-2">
+          <div className={`ml-auto text-[12px] text-[#6B7280] flex items-center gap-2 ${loading && !plan && !templates.length ? 'invisible' : ''}`}>
             <Layers className="w-3.5 h-3.5" />
             <span>
               {templates.length} plantillas base ·{' '}
@@ -643,10 +686,8 @@ export function LookaheadPlanningPanel({ projects, user }: LookaheadPlanningPane
         </div>
       ) : null}
 
-      {loading ? (
-        <div className="bg-white border border-[#E2E0D8] rounded-[10px] p-10 text-center text-[14px] text-[#4B525E]">
-          Cargando planificación y conexión ERP…
-        </div>
+      {loading && !plan ? (
+        <ViewSkeleton view="lookahead" label="Cargando planificación y conexión ERP…" />
       ) : !plan ? (
         <div className="bg-white border border-[#E2E0D8] rounded-[10px] p-10 text-center space-y-4">
           <div className="w-12 h-12 rounded-full bg-[#EEF2FF] text-[#1C3D8C] flex items-center justify-center mx-auto">
@@ -665,10 +706,14 @@ export function LookaheadPlanningPanel({ projects, user }: LookaheadPlanningPane
         </div>
       ) : (
         <>
+          {!!plan.hseBlocks?.length && <p role="status" className="p-3 rounded-md bg-red-50 text-red-800">
+            No puedes reemplazar el plan mientras haya urgencias de seguridad vinculadas · {plan.hseBlocks.join(', ')}
+          </p>}
           <div className="flex flex-wrap items-center justify-between gap-2 text-[13px]">
             <span>{plan.projectName} · v{plan.version} · {plan.updatedBy || plan.uploadedBy} · {new Date(plan.updatedAt || plan.uploadedAt).toLocaleString('es-CL', {timeZone:'America/Santiago'})}</span>
-            <button type="button" className="dx-plan-jump" disabled={!!busyKey} onClick={() => void loadData(projectId)}>
-              <RefreshCw size={16} /> Actualizar Lookahead
+            <button type="button" className="dx-plan-jump" disabled={busy} onClick={() => void loadData(projectId)}>
+              {loading ? <LoadingDots /> : <RefreshCw size={16} />}
+              {loading ? 'Actualizando Lookahead…' : 'Actualizar Lookahead'}
             </button>
           </div>
           {/* KPI Summary Strip */}
@@ -913,6 +958,9 @@ export function LookaheadPlanningPanel({ projects, user }: LookaheadPlanningPane
                       <h3 aria-live="polite" className="text-[19px] font-semibold text-[#132347] mt-1.5">
                         {selectedTask.name}
                       </h3>
+                      {!!selectedTask.hseBlocks?.length && <p role="status" className="font-semibold text-[#991B1B]">
+                        Partida bloqueada por seguridad · {selectedTask.hseBlocks.join(', ')}
+                      </p>}
                     </div>
 
                     {/* Execution mode toggle: Por la casa vs Subcontratista */}
@@ -924,7 +972,7 @@ export function LookaheadPlanningPanel({ projects, user }: LookaheadPlanningPane
                         <button
                           type="button"
                           aria-pressed={selectedTask.executionMode === 'POR_LA_CASA'}
-                          disabled={busyKey !== null}
+                          disabled={busy}
                           onClick={() => void handleModeChange('POR_LA_CASA')}
                           className={`px-3 py-1 rounded-[5px] text-[12.5px] font-medium transition-colors ${
                             selectedTask.executionMode === 'POR_LA_CASA'
@@ -937,7 +985,7 @@ export function LookaheadPlanningPanel({ projects, user }: LookaheadPlanningPane
                         <button
                           type="button"
                           aria-pressed={selectedTask.executionMode === 'SUBCONTRATISTA'}
-                          disabled={busyKey !== null}
+                          disabled={busy}
                           onClick={() => void handleModeChange('SUBCONTRATISTA')}
                           className={`px-3 py-1 rounded-[5px] text-[12.5px] font-medium transition-colors ${
                             selectedTask.executionMode === 'SUBCONTRATISTA'
@@ -965,12 +1013,12 @@ export function LookaheadPlanningPanel({ projects, user }: LookaheadPlanningPane
                     <div className="flex flex-wrap items-center gap-2">
                       <button
                         type="button"
-                        disabled={busyKey !== null}
+                        disabled={busy}
                         onClick={() => void handleMoreAiSuggestions()}
                         className="h-8 px-3 rounded-[6px] border border-[#DDD6FE] bg-[#F5F3FF] hover:bg-[#EDE9FE] text-[#5B21B6] text-[12.5px] font-medium inline-flex items-center gap-1.5 disabled:opacity-50"
                       >
                         {busyKey === `suggest:${selectedTask.id}` ? (
-                          <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                          <LoadingDots />
                         ) : (
                           <Sparkles className="w-3.5 h-3.5" />
                         )}
@@ -1053,7 +1101,7 @@ export function LookaheadPlanningPanel({ projects, user }: LookaheadPlanningPane
                           </button>
                           <button
                             type="submit"
-                            disabled={busyKey !== null}
+                            disabled={busy}
                             className="h-8 px-3.5 rounded-[6px] bg-[#132347] text-white text-[12.5px] font-medium"
                           >
                             Guardar restricción
@@ -1110,7 +1158,7 @@ export function LookaheadPlanningPanel({ projects, user }: LookaheadPlanningPane
                               <div className="flex items-center gap-2 flex-wrap">
                                 <button
                                   type="button"
-                                  disabled={busyKey !== null}
+                                  disabled={busy}
                                   onClick={() => void handleReview(item.id, 'APPROVE')}
                                   className="min-h-11 px-3 rounded-[6px] bg-[#065F46] hover:bg-[#047857] text-white text-[12px] font-medium inline-flex items-center gap-1.5 disabled:opacity-50"
                                 >
@@ -1119,7 +1167,7 @@ export function LookaheadPlanningPanel({ projects, user }: LookaheadPlanningPane
                                 </button>
                                 <button
                                   type="button"
-                                  disabled={busyKey !== null}
+                                  disabled={busy}
                                   onClick={() => void handleReview(item.id, 'REJECT')}
                                   className="min-h-11 px-2.5 rounded-[6px] border border-[#D4D2C9] bg-white hover:bg-[#FEF2F2] hover:text-[#991B1B] text-[#4B525E] text-[12px] inline-flex items-center gap-1 disabled:opacity-50"
                                 >
@@ -1209,6 +1257,8 @@ export function LookaheadPlanningPanel({ projects, user }: LookaheadPlanningPane
                               Reportar urgencia HSE
                             </button>}
                           {/* Unblock Automation Actions */}
+                          {item.category === 'SEGURIDAD' && item.releaseStatus !== 'LIBERADA' && !canSignHse(user, projectId) &&
+                            <p className="text-[13px] text-[#92400E]">Requiere la firma de Prevención o Administración de la obra.</p>}
                           {item.releaseStatus !== 'LIBERADA' ? (
                             <div className="flex flex-wrap items-center gap-2 pt-1">
                               {actions.map((act) => {
@@ -1227,7 +1277,8 @@ export function LookaheadPlanningPanel({ projects, user }: LookaheadPlanningPane
                                   <button
                                     key={act}
                                     type="button"
-                                    disabled={busyKey !== null}
+                                    disabled={busy || (act === 'MARK_RELEASED' && (!!selectedTask.hseBlocks?.length ||
+                                      (item.category === 'SEGURIDAD' && !canSignHse(user, projectId))))}
                                     onClick={() => void handleUnblock(item.id, act)}
                                     className={`h-8 px-3 rounded-[6px] text-[12px] font-medium inline-flex items-center gap-1.5 disabled:opacity-50 transition-colors ${
                                       act === 'MARK_RELEASED'
@@ -1238,7 +1289,7 @@ export function LookaheadPlanningPanel({ projects, user }: LookaheadPlanningPane
                                     }`}
                                   >
                                     {isBusy ? (
-                                      <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                                      <LoadingDots />
                                     ) : (
                                       <Icon className="w-3.5 h-3.5" />
                                     )}

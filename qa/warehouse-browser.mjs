@@ -59,7 +59,23 @@ export default async function warehouseBrowser(page, origin) {
     await receive.click();
     assert.equal(await page.locator('option[value=""]').filter({hasText:'Nuevo material'}).count(), 0);
     await page.locator('select[name=resourceId]').selectOption(wc(original).resource.id);
+    const order = page.locator('select[name=purchaseOrderId]');
+    const guide = page.getByLabel(/Guía de despacho/);
+    await order.selectOption(original.purchaseOrders.find(o => o.poNumber === 'OC-412').id);
+    assert.equal(await guide.evaluate(input => input.required), true);
+    await guide.fill('G-180');
     await page.getByLabel(/Cantidad recibida/).fill('3');
+    // Inspect the order payload without consuming the shared demo order.
+    const attempt = page.waitForRequest(root + '/material-receipts');
+    await page.route(root + '/material-receipts', route => route.fulfill({status:409,json:{message:'Orden cambió en QA'}}), {times:1});
+    await button(page, 'Registrar entrada').click();
+    const input = (await attempt).postDataJSON();
+    assert.equal(input.purchaseOrderId, original.purchaseOrders.find(o => o.poNumber === 'OC-412').id);
+    assert.equal(input.guide,'G-180');
+    await page.getByText('Orden cambió en QA').waitFor();
+    await order.selectOption('');
+    await guide.fill('');
+    assert.equal(await guide.evaluate(input => input.required), false);
     await button(page, 'Registrar entrada').click();
     await stock(8);
     await page.getByText(/Conciliación ERP pendiente · 3 unidades/).waitFor();

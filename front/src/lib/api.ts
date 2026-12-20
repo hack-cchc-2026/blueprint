@@ -47,6 +47,8 @@ export interface DispatchRecipient {
 export type DispatchPreview = { recipient: DispatchRecipient; reason?: never } | { recipient?: never; reason: string };
 
 export type MaterialReceipt = {
+  guide?: string;
+  purchaseOrderId?: string;
   quantity: number;
   material: { kind: 'new'; sku: string; name: string; unit: string }
     | { kind: 'existing'; resourceId: string };
@@ -68,7 +70,14 @@ export interface InternalDispatch {
 
 type WarehouseMovement = { idempotencyKey: string; quantity: number; unit: string };
 
-type BuildingInput = { code: string; name: string; floors: number };
+type BuildingInput = {
+  code: string;
+  name: string;
+  floors: number;
+  location?: string | null;
+  latitude?: number | null;
+  longitude?: number | null;
+};
 
 export interface ErpPreview {
   source: string;
@@ -297,7 +306,9 @@ async function rotateTokens(session: Session, signal: AbortSignal) {
   return renewed.accessToken as string;
 }
 
-async function fetchAuthorized(path: string, options: RequestInit = {}, defaultHeaders: Record<string, string> = {}): Promise<{ res: Response; signal: AbortSignal }> {
+type AuthorizedOptions = RequestInit & { skipAuthRetry?: boolean };
+
+async function fetchAuthorized(path: string, {skipAuthRetry, ...options}: AuthorizedOptions = {}, defaultHeaders: Record<string, string> = {}): Promise<{ res: Response; signal: AbortSignal }> {
   const session = currentSession();
   const signal = options.signal ? AbortSignal.any([options.signal, lifetime.signal]) : lifetime.signal;
   const headers = { ...defaultHeaders, ...options.headers };
@@ -310,7 +321,7 @@ async function fetchAuthorized(path: string, options: RequestInit = {}, defaultH
     });
   };
   let res = await send(session?.accessToken);
-  if (res.status === 401 && session && (!path.startsWith('/auth/') || path === '/auth/me')) {
+  if (!skipAuthRetry && res.status === 401 && session && (!path.startsWith('/auth/') || path === '/auth/me')) {
     signal.throwIfAborted();
     const current = currentSession();
     let access = current?.accessToken;
@@ -372,7 +383,7 @@ export class ApiError extends Error {
   }
 }
 
-export async function request<T>(path: string, options: RequestInit = {}): Promise<T> {
+export async function request<T>(path: string, options: AuthorizedOptions = {}): Promise<T> {
   // The browser sets the multipart boundary when sending FormData.
   const headers = options.body instanceof FormData ? undefined : { 'Content-Type': 'application/json' };
   const { res, signal } = await fetchAuthorized(path, options, headers);
@@ -602,7 +613,9 @@ export const api = {
           detail?: string;
         }>;
       }>;
-    }>('/voice/status', { headers: trialKey ? { 'X-Voice-Trial-Key': trialKey } : {} }),
+    }>('/voice/status', trialKey ? {
+      headers: { 'X-Voice-Trial-Key': trialKey }, cache:'no-store', redirect:'error',
+    } : {}),
   voiceCall: (payload: {
     transportMode?: 'real' | 'sim';
     requestId?: string;
@@ -761,11 +774,27 @@ export const api = {
   executeWeeklyAlertAction: (
     alertId: string,
     action: 'call_warehouse' | 'whatsapp_manager' | 'call_manager' | 'approve' | 'dismiss',
+    expectedShortageQty?: number,
   ) =>
     request<AlertActionLog>(`/planning/weekly/alerts/${encodeURIComponent(alertId)}/action`, {
       method: 'POST',
-      body: JSON.stringify({ action }),
+      body: JSON.stringify({ action, expectedShortageQty }),
     }),
+  weeklyReview: (projectId: string, file: File) => {
+    const body = new FormData();
+    body.append('projectId', projectId);
+    body.append('file', file);
+    return request<Array<{wbs:string; material?:string; shortage:number|null; unit?:string}>>(
+      '/planning/weekly/review', { method: 'POST', body });
+  },
+  weeklyRecipients: (projectId: string) =>
+    request<{contacts: Array<{ name: string; channel: string; mode: string }>; rules: string[]}>('/planning/weekly/recipients?projectId=' + encodeURIComponent(projectId)),
+  followUp: (projectId: string, taskId: string, payload: {action: 'commit'|'complete'|'verify'; evidence: string; promisedDate?: string}) =>
+    request<{folio:string}>(`/planning/projects/${encodeURIComponent(projectId)}/tasks/${encodeURIComponent(taskId)}`,
+      { method: 'POST', body: JSON.stringify(payload) }),
+  estimateImpact: (projectId: string, id: string, payload: {wbsCode: string; slipDays: number; evidence: string; expectedUpdatedAt: string}) =>
+    request<RealPlanningConstraint>(`/planning/projects/${encodeURIComponent(projectId)}/constraints/${encodeURIComponent(id)}/estimate`,
+      { method: 'POST', body: JSON.stringify(payload) }),
   planningPortfolio: () => request<RealPlanningProject[]>('/planning/portfolio'),
   planningProject: (projectId: string) =>
     request<RealPlanningProject>(`/planning/projects/${encodeURIComponent(projectId)}`),
@@ -818,6 +847,17 @@ export const api = {
       method: 'DELETE',
     }),
   automationsCatalog: () => request<AutomationCatalogResponse>('/automations/catalog'),
+  supplyCases: (projectId: string) =>
+    request<SupplyCase[]>('/automations/supply?projectId=' + encodeURIComponent(projectId)),
+  supplyTrialCall: (missionId: string, trialKey: string) =>
+    request<{missionId:string; status:string}>('/automations/missions/' + encodeURIComponent(missionId) + '/trial-call', {
+      method:'POST', headers:{'X-Voice-Trial-Key':trialKey}, body:'{}',
+      skipAuthRetry:true, cache:'no-store', redirect:'error', signal:AbortSignal.timeout(45_000),
+    }),
+  supplyAction: (id: string, action: 'CANCEL' | 'RESUME' | 'VERIFY_RECEIPT', reason: string) =>
+    request('/automations/supply/' + encodeURIComponent(id) + '/action', {
+      method: 'POST', body: JSON.stringify({ action, reason }),
+    }),
   listAutomations: (projectId?: string) =>
     request<AutomationRuleItem[]>(
       `/automations${projectId ? `?projectId=${encodeURIComponent(projectId)}` : ''}`,
@@ -1249,6 +1289,8 @@ export interface StarterTemplateItem {
 }
 
 export interface AutomationCatalogResponse {
+  modes?: Partial<Record<'CALL' | 'WHATSAPP' | 'EMAIL', 'real' | 'sim'>>;
+  senders?: Partial<Record<'CALL' | 'WHATSAPP', string | null>>;
   triggers: CatalogBlockItem[];
   conditions: CatalogBlockItem[];
   actions: CatalogBlockItem[];
@@ -1265,6 +1307,7 @@ export interface AutomationRuleItem {
   name: string;
   description: string | null;
   enabled: boolean;
+  continuous?: boolean;
   isStarter: boolean;
   starterKey: string | null;
   respectWorkingHours: boolean;
@@ -1282,6 +1325,7 @@ export interface UpsertAutomationPayload {
   name: string;
   description?: string | null;
   enabled?: boolean;
+  continuous?: boolean;
   respectWorkingHours?: boolean;
   trigger: AutomationStepItem;
   conditions: AutomationStepItem[];
@@ -1306,7 +1350,39 @@ export interface StepExecutionTraceItem {
   simulatedPreviews?: string[];
 }
 
+export interface SupplyCase {
+  id: string;
+  simulated?: boolean;
+  trialReady?: boolean;
+  trialDestination?: string | null;
+  needsReceiptVerification?: boolean;
+  projectId: string;
+  ruleId: string;
+  missionId: string | null;
+  constraintIds: string[];
+  stage: 'CHECK_STOCK' | 'CONTACT_SUPPLIER' | 'VALIDATE_COMMITMENT' | 'TRACK_RECEIPT' |
+    'VERIFY' | 'CLOSED' | 'REVIEW' | 'CANCELLED';
+  title: string;
+  remaining: number;
+  unit: string;
+  owner: string;
+  priority?: number;
+  priorityReason?: string;
+  detail: string;
+  nextCheckAt: string | null;
+  proposal: { promisedDate: string; evidence: string; quantity: string; time: string; simulated?: boolean } | null;
+  folio: string | null;
+  steps: Array<{ stage: string; channel: string; status: string; detail: string; evidence?: string | null; createdAt: string }>;
+  updatedAt: string;
+}
+
 export interface AutomationRunResult {
+  supplyPreview?: Array<{
+    title: string; remaining: number; unit: string;
+    participants: Array<{
+      role: string; name: string; phone: string; channel: string; mode: string; reason: string | null;
+    }>;
+  }>;
   projectRuns?: Array<Pick<AutomationRunHistoryItem, 'projectId' | 'projectName' | 'itemsEvaluated' |
     'itemsMatched' | 'mode' | 'status' | 'missionsCreated' | 'summary'> & { runId: string }>;
   runId: string;
@@ -1407,6 +1483,12 @@ export interface RealSchedule {
 }
 
 export interface RealScenario {
+  constraintImpacts: Array<{
+    constraintId: string;
+    delayDays: number | null;
+    amountClp: string | null;
+    isCriticalPath: boolean | null;
+  }>;
   unmodeledConstraintIds: string[];
   baseline: RealSchedule;
   current: RealSchedule;
@@ -1429,6 +1511,11 @@ export interface RealScenario {
 }
 
 export interface RealPlanningConstraint {
+  supplyState?: string | null;
+  slipKnown?: boolean;
+  estimateEvidence?: string | null;
+  updatedAt: string;
+  isHardGate?: boolean;
   id: string;
   projectId: string;
   wbsCode: string;
@@ -1449,6 +1536,8 @@ export interface RealPlanningConstraint {
 }
 
 export interface RealPlanningProject {
+  hseBlocks?: string[];
+  hseBlockedWbs?: string[];
   revision: string;
   planError: string | null;
   canPublish: boolean;
@@ -1475,6 +1564,7 @@ export interface RealPlanningProject {
   constraints: RealPlanningConstraint[];
   decisions: Array<{
     id: string;
+    constraintId?: string;
     folio: string;
     wbsCode: string;
     title: string;
@@ -1486,6 +1576,16 @@ export interface RealPlanningProject {
     createdAt: string;
   }>;
   actionItems: Array<{
+    constraintId?: string | null;
+    receipts?: Array<{ folio: string | null; guide?: string; poNumber?: string; quantity: number; receivedAt: string }>;
+    commitment?: string | null;
+    promisedDate?: string | null;
+    completionEvidence?: string | null;
+    completedBy?: string | null;
+    completedAt?: string | null;
+    verificationEvidence?: string | null;
+    verifiedBy?: string | null;
+    verifiedAt?: string | null;
     id: string;
     title: string;
     ownerRole: string;
@@ -1519,6 +1619,12 @@ export interface AlertActionLog {
 }
 
 export interface PreventiveAlert {
+  isHardGate?: boolean;
+  constraintId?: string;
+  liveSupplyState?: string | null;
+  liveShortageQty?: number | null;
+  liveAvailableQty?: number | null;
+  ganttWbs?: string;
   notificationNote?: string;
   id: string;
   projectId: string;
@@ -1569,6 +1675,8 @@ export interface WeeklyValidationCheck {
 }
 
 export interface WeeklyUploadRecord {
+  unverifiedWbs?: string[];
+  checkedCount?: number;
   id: string;
   projectId: string;
   projectName: string;
@@ -1668,6 +1776,7 @@ export interface LookaheadConstraintItem {
 }
 
 export interface LookaheadTask {
+  hseBlocks?: string[];
   owner?: string;
   id: string;
   wbsCode: string;
@@ -1696,6 +1805,7 @@ export interface LookaheadErpProjectSummary {
 }
 
 export interface LookaheadPlanRecord {
+  hseBlocks?: string[];
   version?: number;
   updatedBy?: string;
   updatedAt?: string;
@@ -1743,6 +1853,7 @@ export const PROJECT_ROLE_TEXT: Record<string, string> = {
   HSE_OFFICER: 'Prevencionista de Riesgos',
   WAREHOUSE_KEEPER: 'Bodeguero',
   PROCUREMENT: 'Adquisiciones',
+  FIELD_WORKER: 'Obrero',
   OPERATOR: 'Operador de Máquina',
   AUDITOR_ITO: 'Auditor / ITO',
 };

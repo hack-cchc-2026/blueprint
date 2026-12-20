@@ -1,5 +1,6 @@
 import { matchesQuery } from '../industrial/FilterField';
 import { useInboxDetail } from '../industrial/useInboxDetail';
+import { ViewSkeleton } from '../industrial/ViewSkeleton';
 import { prefersReducedMotion } from '../industrial/motion';
 import { ArrowLeft, ChevronRight } from 'lucide-react';
 import { useLayoutEffect, useCallback, useDeferredValue, useEffect, useMemo, useRef, useState } from 'react';
@@ -88,7 +89,7 @@ function initials(name: string): string {
 }
 
 export function WhatsappWebPanel({ users, projects }: WhatsappWebPanelProps) {
-  const [messages, setMessages] = useState<WaMessageItem[]>([]);
+  const [messages, setMessages] = useState<WaMessageItem[]>();
   const [status, setStatus] = useState<WaStatusResponse | null>(null);
   const [statusError, setStatusError] = useState(false);
   const [showLink, setShowLink] = useState(false);
@@ -152,7 +153,10 @@ export function WhatsappWebPanel({ users, projects }: WhatsappWebPanelProps) {
     };
   }, [loadData]);
 
+  // Wait for the channel mode before showing messages or empty team threads.
+  const loading = (!status && !statusError) || (!messages && !messagesError);
   const threads = useMemo<ChatThread[]>(() => {
+    if (loading) return [];
     const map = new Map<string, ChatThread>();
 
     // Seed threads from constructora team members with phones
@@ -172,12 +176,12 @@ export function WhatsappWebPanel({ users, projects }: WhatsappWebPanelProps) {
         roleLabel,
         messages: [],
         lastTimestamp: '',
-        lastPreview: 'Sin mensajes todavía',
+        lastPreview: messages ? 'Sin mensajes todavía' : 'Mensajes no disponibles',
       });
     }
 
     // Add messages chronologically
-    const ordered = messages.toSorted(
+    const ordered = (messages ?? []).toSorted(
       (a, b) => new Date(a.capturedAt).getTime() - new Date(b.capturedAt).getTime(),
     );
 
@@ -229,7 +233,7 @@ export function WhatsappWebPanel({ users, projects }: WhatsappWebPanelProps) {
       if (!a.lastTimestamp && b.lastTimestamp) return 1;
       return b.lastTimestamp.localeCompare(a.lastTimestamp);
     });
-  }, [users, messages, mode, projects]);
+  }, [loading, users, messages, mode, projects]);
 
   const deferredSearch = useDeferredValue(search);
 
@@ -362,10 +366,11 @@ export function WhatsappWebPanel({ users, projects }: WhatsappWebPanelProps) {
 
         {messagesError && <p role="alert" className="px-3 py-2 text-xs text-red-800">No se pudo actualizar la bandeja.</p>}
         <div className="flex-1 overflow-y-auto divide-y divide-[#F0EFEA]">
-          {!search.trim() && !threads.length && status && !messagesError && (
+          {loading && <ViewSkeleton view="inbox-list" label="Cargando conversaciones…" />}
+          {!loading && !search.trim() && !threads.length && !messagesError && (
             <p className="p-4 text-center text-sm">Aún no hay conversaciones.</p>
           )}
-          {search.trim() && !filteredThreads.length && (
+          {!loading && search.trim() && !filteredThreads.length && (
             <div className="dx-no-chats">
               <p role="status">No encontramos conversaciones.</p>
               <button type="button" onClick={() => setSearch('')}>Ver todas</button>
@@ -418,7 +423,9 @@ export function WhatsappWebPanel({ users, projects }: WhatsappWebPanelProps) {
 
       {/* Right Chat Canvas */}
       <section ref={inbox.pane} className="flex-1 flex flex-col min-w-0 min-h-0 overflow-hidden bg-[#EEF4F7]">
-        {activeThread ? (
+        {loading ? (
+          <ViewSkeleton view="chat-detail" label="Cargando mensajes…" />
+        ) : activeThread ? (
           <>
             <header className="h-14 px-5 bg-white border-b border-[#D9DBD5] flex items-center justify-between shrink-0">
               <div className="flex items-center gap-3 min-w-0">
@@ -454,8 +461,8 @@ export function WhatsappWebPanel({ users, projects }: WhatsappWebPanelProps) {
               {activeThread.messages.length === 0 ? (
                 <div className="h-full flex items-center justify-center">
                   <div className="bg-white/90 px-4 py-2.5 rounded-[8px] text-[13px] text-[#54656F] shadow-xs">
-                    Aún no hay mensajes con {activeThread.name}.
-                    {status?.readyToSend && !activeThread.readOnly && ' Escribe abajo para iniciar una coordinación.'}
+                    {messages ? `Aún no hay mensajes con ${activeThread.name}.` : 'Mensajes no disponibles.'}
+                    {messages && status?.readyToSend && !activeThread.readOnly && ' Escribe abajo para iniciar una coordinación.'}
                   </div>
                 </div>
               ) : (

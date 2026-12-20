@@ -1,9 +1,7 @@
 const { test } = require('node:test');
 const assert = require('node:assert/strict');
 const { EventEmitter } = require('node:events');
-const path = require('node:path');
-const os = require('node:os');
-const fs = require('node:fs');
+const voicePrisma = require('./voice-prisma.cjs');
 const twilio = require('twilio');
 const { AuthService } = require('../api/dist/auth/auth.service');
 const { VoiceService } = require('../api/dist/voice/voice.service');
@@ -36,14 +34,8 @@ test('public registration cannot claim the configured inbound voice or WhatsApp 
   }
 });
 
-function voiceFixture(t) {
-  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'voice-qa-'));
-  t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
-  process.env.VOICE_LOG_PATH = path.join(dir, 'calls.json');
-  return new VoiceService({
-    tenant: { findFirst: async () => ({ id: 'one', name: 'QA' }) },
-    project: { findFirst: async ({ where }) => where.id === 'missing' ? null : { name: 'Private' } },
-  });
+function voiceFixture() {
+  return new VoiceService(voicePrisma());
 }
 
 function readyVoice(t, values = {}) {
@@ -69,27 +61,27 @@ function readyVoice(t, values = {}) {
 
 test('voice reports incomplete configuration to admins, records a rejected attempt and never dials', async t => {
   const { service, sent } = readyVoice(t, { TWILIO_AUTH_TOKEN: ' ', PUBLIC_BASE_URL: 'https://qa.example.test/api/v1' });
-  const status = service.getStatus(ctx);
+  const status = (await service.getStatus(ctx));
   assert.equal(status.configured, false);
   assert.deepEqual(status.missingFields.sort(), ['PUBLIC_BASE_URL', 'TWILIO_AUTH_TOKEN']);
   assert.match(status.blockedReason, /configura/i);
-  assert.equal(service.getStatus(member).missingFields, undefined);
+  assert.equal((await service.getStatus(member)).missingFields, undefined);
   await assert.rejects(service.createOutboundCall(ctx, { to }), { status: 503 });
-  const [attempt] = service.getStatus(ctx).recentCalls;
+  const [attempt] = (await service.getStatus(ctx)).recentCalls;
   assert.ok(attempt.id && attempt.createdAt && attempt.endedAt);
   assert.equal(attempt.status, 'rejected');
   assert.equal(attempt.callSid, undefined);
   assert.equal(sent.length, 0);
-  assert.equal(service.getStatus(other).recentCalls.length, 0);
+  assert.equal((await service.getStatus(other)).recentCalls.length, 0);
   service.setTransportMode(ctx.tenantId, 'sim');
-  assert.equal(service.getStatus(ctx).configured, true);
-  assert.equal(service.getStatus(ctx).blockedReason, null);
+  assert.equal((await service.getStatus(ctx)).configured, true);
+  assert.equal((await service.getStatus(ctx)).blockedReason, null);
 });
 
 test('voice validates callback origin, suppresses provider secrets and never redials a repeated request', async t => {
   const { service, sent } = readyVoice(t);
-  assert.equal(service.getStatus(ctx).configured, true);
-  assert.equal(service.getStatus(ctx).blockedReason, null);
+  assert.equal((await service.getStatus(ctx)).configured, true);
+  assert.equal((await service.getStatus(ctx)).blockedReason, null);
   const request = { to, requestId: 'b6b29a51-6d30-42ef-bdd6-b7803134f977' };
   const first = await service.createOutboundCall(ctx, request);
   assert.equal(sent[0].timeLimit, undefined);
@@ -97,39 +89,64 @@ test('voice validates callback origin, suppresses provider secrets and never red
   assert.equal(sent.length, 1);
   assert.equal(sent[0].url, process.env.PUBLIC_BASE_URL + '/api/v1/voice/incoming?contextId=' + first.id);
   assert.ok(sent[0].statusCallback.endsWith('/api/v1/voice/callback?contextId=' + first.id));
-  assert.throws(() => service.acceptStatus({ AccountSid: service.accountSid, CallSid: 'other', CallStatus: 'completed' }, first.id));
-  service.acceptStatus({ AccountSid: service.accountSid, CallSid: 'CA-fixture', CallStatus: 'no-answer' }, first.id);
-  assert.equal(first.status, 'no-answer');
-  assert.ok(first.endedAt);
+  await assert.rejects(service.acceptStatus({ AccountSid: service.accountSid, CallSid: 'other', CallStatus: 'completed' }, first.id));
+  await service.acceptStatus({ AccountSid: service.accountSid, CallSid: 'CA-fixture', CallStatus: 'no-answer' }, first.id);
+  const afterCallback = (await service.getStatus(ctx)).recentCalls[0];
+  assert.equal(afterCallback.status, 'no-answer');
+  assert.ok(afterCallback.endedAt);
   service.getTwilioClient = () => ({ calls: { create: async () => {
     throw Object.assign(Error('sensitive-provider-error secret'), { code: 21211, status: 400 });
   } } });
   await assert.rejects(service.createOutboundCall(ctx, { to }), e => e.status === 400 && !e.message.includes('secret'));
-  const history = service.getStatus(ctx).recentCalls;
+  const history = (await service.getStatus(ctx)).recentCalls;
   assert.equal(history[0].status, 'failed');
   assert.match(history[0].endedReason, /21211/);
   assert.doesNotMatch(JSON.stringify(history), /sensitive-provider-error|secret/);
   process.env.PUBLIC_BASE_URL = 'https://user:private@qa.example.test';
-  assert.equal(service.getStatus(ctx).configured, false);
-  assert.doesNotMatch(JSON.stringify(service.getStatus(ctx)), /private/);
+  assert.equal((await service.getStatus(ctx)).configured, false);
+  assert.doesNotMatch(JSON.stringify((await service.getStatus(ctx))), /private/);
+});
+
+test('a callback on a second replica cannot truncate a live transcript or reopen a terminal call', async t => {
+  const { service } = readyVoice(t);
+  const replica = new VoiceService(service.prisma);
+  const inbound = await service.createInboundContext({ id: 'one', name: 'QA' }, 'CA-fixture', to);
+  const stream = await service.bindStream(inbound.id, inbound.callSid, 'stream-1');
+  service.appendLiveTranscript(stream, 'user', 'Necesito ', 0, 100);
+  await service.onModuleDestroy();
+  const callback = await replica.getContext(inbound.id);
+  service.appendLiveTranscript(stream, 'user', 'acero', 100, 200);
+  await service.onModuleDestroy();
+  replica.markStatus(callback, 'completed');
+  await replica.history.save(callback);
+  const stored = await replica.getContext(inbound.id);
+  assert.equal(stored.transcript[0].text, 'Necesito acero');
+  service.appendLog(stream, 'twilio', 'ws.close');
+  await service.onModuleDestroy();
+  assert.equal((await replica.getContext(inbound.id)).status, 'completed');
+  await assert.rejects(replica.bindStream(inbound.id, inbound.callSid, 'stream-2'), { status: 404 });
 });
 
 test('public demo allows just one authorized real trial, even after an HTTP retry or restart', async t => {
   const trialKey = 'a'.repeat(40);
   const { service, sent } = readyVoice(t, { NODE_ENV: 'demo', AUTO_SEED_DEMO: 'true' });
+  assert.equal(service.trialRequired, true);
   assert.equal(service.isConfigured, false);
   process.env.VOICE_ALLOWED_DESTINATION = to;
   process.env.VOICE_TRIAL_KEY = trialKey;
-  assert.equal(service.isConfigured, true);
-  assert.equal(service.getStatus(ctx).requiresTrialKey, true);
-  assert.equal(service.getStatus(ctx, trialKey).canCall, true);
-  assert.equal(service.getStatus(member, trialKey).canCall, false);
   const claims = new Set();
-  service.prisma.auditLog = { create: async ({ data }) => {
-    assert.doesNotMatch(JSON.stringify(data), /a{40}/);
-    if (claims.has(data.id)) throw Object.assign(Error(), { code: 'P2002' });
-    claims.add(data.id);
-  } };
+  service.prisma.auditLog = {
+    findUnique: async ({ where }) => claims.has(where.id) ? { id: where.id } : null,
+    create: async ({ data }) => {
+      assert.doesNotMatch(JSON.stringify(data), /a{40}/);
+      if (claims.has(data.id)) throw Object.assign(Error(), { code: 'P2002' });
+      claims.add(data.id);
+    },
+  };
+  assert.equal(service.isConfigured, true);
+  assert.equal((await service.getStatus(ctx)).requiresTrialKey, true);
+  assert.equal((await service.getStatus(ctx, trialKey)).canCall, true);
+  assert.equal((await service.getStatus(member, trialKey)).canCall, false);
   const attempt = (key, phone = to) => service.createOutboundCall(ctx, { to: phone }, { trialKey: key });
   await assert.rejects(attempt(), { status: 403 });
   await assert.rejects(attempt('incorrect'), { status: 403 });
@@ -144,23 +161,44 @@ test('public demo allows just one authorized real trial, even after an HTTP retr
   assert.equal(sent.length, 1);
   const restarted = new VoiceService(service.prisma);
   restarted.getTwilioClient = service.getTwilioClient;
+  assert.equal((await restarted.getStatus(ctx, trialKey)).canCall, false);
+  await assert.rejects(restarted.assertTrial(ctx, trialKey, to), { status: 409 });
   await assert.rejects(restarted.createOutboundCall(ctx, { to }, { trialKey }), { status: 409 });
   assert.equal(sent.length, 1);
-  assert.equal(service.getStatus(ctx).canCall, false);
-  assert.equal(service.getStatus(ctx, trialKey).canCall, false);
-  assert.equal(service.getStatus(ctx, trialKey).recentCalls[0].callSid, 'CA-fixture');
-  assert.doesNotMatch(JSON.stringify(service.getStatus(ctx)), /56900000000|CA-fixture|a{40}/);
-  assert.doesNotMatch(fs.readFileSync(process.env.VOICE_LOG_PATH, 'utf8'), /a{40}/);
+  assert.equal((await service.getStatus(ctx)).canCall, false);
+  assert.equal((await service.getStatus(ctx, trialKey)).canCall, false);
+  assert.equal((await service.getStatus(ctx, trialKey)).recentCalls[0].callSid, 'CA-fixture');
+  assert.doesNotMatch(JSON.stringify((await service.getStatus(ctx))), /56900000000|CA-fixture|a{40}/);
+  assert.doesNotMatch(JSON.stringify(await service.getStatus(ctx, trialKey)), /a{40}/);
   service.setTransportMode(ctx.tenantId, 'sim');
   const simulated = await service.createOutboundCall(ctx, { to: '+56900000001' });
   assert.notEqual(simulated.from, process.env.TWILIO_PHONE_NUMBER);
-  assert.doesNotMatch(JSON.stringify(service.getStatus(ctx)), /56900000000|CA-fixture|a{40}/);
+  assert.doesNotMatch(JSON.stringify((await service.getStatus(ctx))), /56900000000|CA-fixture|a{40}/);
+});
+
+test('mission trial preflight validates actor, destination, key, mode and configuration without reserving', async t => {
+  const key = 'X'.repeat(40);
+  const { service, sent } = readyVoice(t, { VOICE_ALLOWED_DESTINATION: to, VOICE_TRIAL_KEY: key });
+  service.prisma.auditLog = { findUnique: async () => null };
+  await assert.rejects(service.assertTrial(member, key, to), { status: 403 });
+  await assert.rejects(service.assertTrial(ctx, key, '+56900000001'), { status: 403 });
+  await assert.rejects(service.assertTrial(ctx, 'invalid', to), { status: 403 });
+  await service.assertTrial(ctx, key, to);
+  await service.assertTrial(ctx, key, to);
+  assert.equal((await service.getStatus(ctx, key)).canCall, true);
+  service.setTransportMode(ctx.tenantId, 'sim');
+  await assert.rejects(service.assertTrial(ctx, key, to), { status: 409 });
+  service.setTransportMode(ctx.tenantId, 'real');
+  process.env.TWILIO_AUTH_TOKEN = '';
+  await assert.rejects(service.assertTrial(ctx, key, to), { status: 503 });
+  assert.equal(sent.length, 0);
+  assert.equal((await service.getStatus(ctx, key)).recentCalls.length, 0);
 });
 
 test('voice modes, history, read/write checks and invalid numbers', async t => {
   const service = voiceFixture(t);
   service.setTransportMode(ctx.tenantId, 'sim');
-  assert.equal(service.getStatus(other).transportMode, 'real');
+  assert.equal((await service.getStatus(other)).transportMode, 'real');
   assert.throws(() => service.setTransportMode(ctx.tenantId, 'typo'), { status: 400 });
   await assert.rejects(service.createOutboundCall(ctx, { to, transportMode: 'real' }), { status: 409 });
   await assert.rejects(service.createOutboundCall(ctx, { to: 'abcdef' }), { status: 400 });
@@ -171,12 +209,12 @@ test('voice modes, history, read/write checks and invalid numbers', async t => {
   assert.equal(call.to, to);
   assert.equal(call.status, 'completed');
   assert.ok(call.transcript.length >= 2 && call.endedAt);
-  assert.equal(service.getStatus(ctx).recentCalls.length, 1);
-  assert.equal(service.getStatus(member).recentCalls.length, 0);
+  assert.equal((await service.getStatus(ctx)).recentCalls.length, 1);
+  assert.equal((await service.getStatus(member)).recentCalls.length, 0);
   await assert.rejects(service.hangupByContextId(member, call.id), { status: 404 });
   service.setTransportMode(ctx.tenantId, 'real');
   await service.createOutboundCall(ctx, { to }, { forceSim: true });
-  assert.equal(service.getStatus(ctx).recentCalls.length, 0);
+  assert.equal((await service.getStatus(ctx)).recentCalls.length, 0);
   await assert.rejects(service.createOutboundCall(ctx, { to }), { status: 503 });
 });
 
@@ -185,11 +223,12 @@ test('failed or interrupted simulations leave terminal calls and cannot append l
   service.setTransportMode(ctx.tenantId, 'sim');
   service.roleSimulator = { simulateVoiceDialogue: async () => { throw Error('offline'); } };
   await assert.rejects(service.createOutboundCall(ctx, { to }), { status: 503 });
-  assert.equal(service.getStatus(ctx).recentCalls[0].status, 'failed');
+  assert.equal((await service.getStatus(ctx)).recentCalls[0].status, 'failed');
   let finish;
   service.roleSimulator = { simulateVoiceDialogue: () => new Promise(resolve => { finish = resolve; }) };
   const pending = service.createOutboundCall(ctx, { to });
-  await service.hangupByContextId(ctx, service.getStatus(ctx).recentCalls[0].id);
+  await new Promise(resolve => setImmediate(resolve));
+  await service.hangupByContextId(ctx, (await service.getStatus(ctx)).recentCalls[0].id);
   finish({ turns: [{ role: 'user', text: 'late' }] });
   const result = await pending;
   assert.equal(result.status, 'completed');
@@ -298,6 +337,12 @@ test('dispatch covers all eligible HSE recipients, audits failures and explains 
     { getTransportMode: () => 'real', sendMessage: async () => ({ jobId: '1' }), waitForSend: async () => receipt },
   );
   const input = { ctx, tenantId: 'one', projectId: 'A', eventType: 'HSE_CRITICAL' };
+  const preview = await dispatcher.preview(ctx, 'A', 'HSE_CRITICAL');
+  assert.deepEqual(preview.map(row => [row.name, row.channel, row.mode]), [
+    ...users.slice(0, 5).map(user => [user.fullName, 'CALL', 'sim']),
+    [users[0].fullName, 'WHATSAPP', 'real'],
+  ]);
+  assert.equal(audit.length, 0);
   const deliveries = await dispatcher.dispatch(input);
   assert.equal(deliveries.filter(d => d.channel === 'CALL' && d.status === 'ok').length, 5);
   assert.equal(deliveries.find(d => d.channel === 'WHATSAPP').status, 'error');
@@ -324,8 +369,8 @@ test('Twilio webhook and media stream require a signed public URL and tenant-bou
   assert.equal(service.verifyTwilioWebhook(req), true);
   const xml = await service.acceptWebhook(req);
   assert.match(xml, /wss:\/\/qa.example.test\/api\/v1\/voice\/media-stream/);
-  assert.equal(service.getStatus(ctx).recentCalls[0].from, body.From);
-  assert.equal(service.getStatus(other).recentCalls.length, 0);
+  assert.equal((await service.getStatus(ctx)).recentCalls[0].from, body.From);
+  assert.equal((await service.getStatus(other)).recentCalls.length, 0);
   const stream = { url: '/api/v1/voice/media-stream', headers: {} };
   assert.equal(service.verifyMediaUpgrade(stream), false);
   stream.headers['x-twilio-signature'] = twilio.getExpectedTwilioSignature('fixture', process.env.PUBLIC_BASE_URL + stream.url, {});
@@ -363,30 +408,33 @@ const { attachVoiceMediaStreamServer } = require('../api/dist/voice/voice-realti
 if (original) require.cache[wsPath] = original;
 else delete require.cache[wsPath];
 
-function bridge(t, sid = 'call') {
+async function bridge(t, sid = 'call') {
   const service = voiceFixture(t);
-  const ctx = service.createInboundContext({ id: 'one', name: 'QA' }, 'call', to);
+  let ctx = await service.createInboundContext({ id: 'one', name: 'QA' }, 'call', to);
+  const bind = service.bindStream.bind(service);
+  service.bindStream = async (...args) => ctx = await bind(...args);
   const phone = new MockSocket();
   phone.open();
   attachVoiceMediaStreamServer({ get: () => service, getHttpServer: () => new EventEmitter() });
   server.emit('connection', phone);
   assert.equal(MockSocket.created.at(-1), phone);
   phone.message({ event: 'start', start: { streamSid: 'stream', callSid: sid, customParameters: { contextId: ctx.id } } });
+  await new Promise(resolve => setImmediate(resolve));
   return { phone, model: MockSocket.created.at(-1), ctx, service };
 }
 
-test('mismatched provider call never opens a model connection', t => {
-  const { phone, model } = bridge(t, 'other-call');
+test('mismatched provider call never opens a model connection', async t => {
+  const { phone, model } = await bridge(t, 'other-call');
   assert.equal(model, phone);
   assert.equal(phone.readyState, 3);
 });
 
-test('disconnects during connection and after model loss close both sides', t => {
-  const connecting = bridge(t);
+test('disconnects during connection and after model loss close both sides', async t => {
+  const connecting = await bridge(t);
   connecting.phone.close();
   assert.equal(connecting.model.readyState, 3);
   assert.equal(connecting.ctx.status, 'completed');
-  const active = bridge(t);
+  const active = await bridge(t);
   active.model.open();
   active.model.close();
   assert.equal(active.phone.readyState, 3);
@@ -410,10 +458,10 @@ test('legacy and mistaken model settings cannot switch the Twilio session away f
   }
 });
 
-test('Live starts with the configured call, then streams PCMU in both directions', t => {
-  const { phone, model, ctx: call, service } = bridge(t);
+test('Live starts with the configured call, then streams PCMU in both directions', async t => {
+  const { phone, model, ctx: call, service } = await bridge(t);
   Object.assign(call, { voice: 'ash', projectName: 'Torre A', objective: 'Consultar avance' });
-  assert.equal(service.getStatus(ctx).realtimeModel, 'gpt-live-1.2');
+  assert.equal((await service.getStatus(ctx)).realtimeModel, 'gpt-live-1.2');
   assert.equal(model.url, 'wss://api.openai.com/v1/live/sessions');
   assert.equal(model.options.headers.Authorization, 'Bearer test-only');
   model.open();
@@ -447,8 +495,8 @@ test('Live starts with the configured call, then streams PCMU in both directions
   assert.equal(call.status, 'completed');
 });
 
-test('Live keeps both speakers and trailing transcript fragments during close', t => {
-  const { phone, model, ctx } = bridge(t);
+test('Live keeps both speakers and trailing transcript fragments during close', async t => {
+  const { phone, model, ctx } = await bridge(t);
   model.open();
   model.message({ type: 'session.started' });
   model.message({ type: 'session.output_transcript.delta', delta: 'Hola', start_ms: 0, end_ms: 250 });
@@ -461,6 +509,7 @@ test('Live keeps both speakers and trailing transcript fragments during close', 
   assert.deepEqual(ctx.transcript.map(t => [t.role, t.text]), [
     ['assistant', 'Hola, ¿cómo estás?'], ['user', 'Sí sí'], ['user', 'Todo bien.'],
   ]);
+  assert.ok(!ctx.logs.some(log => log.event === 'transcript.input_missing'));
 });
 
 test('an informational supplier trial asks only about availability and lead times through the closing prompt', async t => {
@@ -519,9 +568,9 @@ test('supplier trial asks for delivery evidence and flags missing caller speech 
   assert.deepEqual(ctx.transcript.map(turn => turn.role), ['assistant']);
 });
 
-test('a trial keeps listening after an audio check and a thank you, then accepts a clear goodbye', t => {
+test('a trial keeps listening after an audio check and a thank you, then accepts a clear goodbye', async t => {
   t.mock.timers.enable({ apis: ['setTimeout'] });
-  const { phone, model, ctx } = bridge(t);
+  const { phone, model, ctx } = await bridge(t);
   ctx.trial = true;
   model.open();
   const { session } = model.sent[0];
@@ -556,10 +605,10 @@ test('a trial keeps listening after an audio check and a thank you, then accepts
   model.message({ type: 'session.closed', reason: 'close_requested' });
 });
 
-test('Live startup rejection and timeout terminate the call without exposing provider details', t => {
+test('Live startup rejection and timeout terminate the call without exposing provider details', async t => {
   t.mock.timers.enable({ apis: ['setTimeout'] });
   for (const reject of [true, false]) {
-    const { phone, model, ctx } = bridge(t);
+    const { phone, model, ctx } = await bridge(t);
     model.open();
     if (reject) model.message({ type: 'error', error: { message: 'private details' } });
     else t.mock.timers.tick(11000);
@@ -570,9 +619,9 @@ test('Live startup rejection and timeout terminate the call without exposing pro
   }
 });
 
-test('Live releases the socket if final usage never arrives', t => {
+test('Live releases the socket if final usage never arrives', async t => {
   t.mock.timers.enable({ apis: ['setTimeout'] });
-  const { phone, model, ctx } = bridge(t);
+  const { phone, model, ctx } = await bridge(t);
   model.open();
   model.message({ type: 'session.started' });
   phone.close();
@@ -583,7 +632,7 @@ test('Live releases the socket if final usage never arrives', t => {
 
 test('delegated end_call waits for the farewell and Twilio playback acknowledgement', async t => {
   t.mock.timers.enable({ apis: ['setTimeout'] });
-  const { service, phone, model, ctx } = bridge(t);
+  const { service, phone, model, ctx } = await bridge(t);
   const ended = [];
   service.hangupCall = async sid => { ended.push(sid); service.markStatus(ctx, 'completed'); };
   model.open();
@@ -627,7 +676,7 @@ test('delegated end_call waits for the farewell and Twilio playback acknowledgem
 
 test('a missing farewell acknowledgement cannot leave a phone call running', async t => {
   t.mock.timers.enable({ apis: ['setTimeout'] });
-  const { service, phone, model } = bridge(t);
+  const { service, phone, model } = await bridge(t);
   let hangups = 0;
   service.hangupCall = async () => { hangups++; };
   model.open();

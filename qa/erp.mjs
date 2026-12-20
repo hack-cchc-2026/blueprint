@@ -231,12 +231,20 @@ try {
   assert.equal(revised.alerts[0].constraintId, saved.id);
   assert.equal((await constraint(saved.id)).shortageQty, 6);
   assert.equal(await db.planningConstraint.count({ where: { ...scope, sourceRef: 'SEM-01', status: 'OPEN' } }), 1);
+  // The same catalog entry can move from a name-only row to an explicit SKU.
+  const withSku = plan.map((row, i) => [...row, i === 0 ? 'SKU' : i === 1 ? 'SAN-WC-01' : ''].join(',')).join('\n');
+  const named = await upload(withSku);
+  assert.equal(named.alerts[0].constraintId, saved.id);
+  assert.equal(await db.planningConstraint.count({ where: { ...scope, sourceRef: 'SEM-01', status: 'OPEN' } }), 1);
   const unknown = await upload(csv.replace('WC Cerámico Completo', 'WC sin código'));
   assert.deepEqual(unknown.erp.unmatched, [{ wbsCode: 'SEM-01', materialName: 'WC sin código' }]);
   assert.equal(unknown.alertCount, 0);
   assert.equal((await constraint(saved.id)).status, 'OPEN');
   await supply(20);
-  const fulfilled = await upload(csv);
+  const otherFront = withSku.split('\n').map((line, i) => line + ',' + (i === 0 ? 'gantt_ref' : i === 1 ? 'OTRA' : '')).join('\n');
+  await upload(otherFront);
+  assert.equal((await constraint(saved.id)).status, 'OPEN', 'a different work front cannot close this shortage');
+  const fulfilled = await upload(withSku);
   assert.equal(fulfilled.alertCount, 0);
   const closed = await constraint(saved.id);
   assert.deepEqual([closed.shortageQty, closed.status, closed.slipDays], [0, 'RESOLVED', 0]);
