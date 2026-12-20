@@ -543,11 +543,7 @@ export function LiveDemo() {
                 <MessageSquare size={19} />
                 WhatsApp · ••{d.sender}
               </h2>
-              {d.connected ? (
-                <p>
-                  <CheckCircle2 size={16} /> Remitente verificado
-                </p>
-              ) : (
+              {!d.connected && (
                 <>
                   <p>En el WhatsApp del proveedor, abre Dispositivos vinculados y escanea el QR.</p>
                   {d.qr?.startsWith('data:image/png;base64,') ? (
