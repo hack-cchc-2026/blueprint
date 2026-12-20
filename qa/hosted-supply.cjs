@@ -22,13 +22,13 @@ const chief = direct || env.QA_CHIEF === 'true';
 if(chief)env.SUPPLY_CHIEF_FOLLOWUP='true';
 if (busy || chief) {
   env.SUPPLY_ISOLATE_RUN = 'true';
-  const schedule = global.setInterval;
-  global.setInterval = (fn, ms, ...args) => schedule(fn, ms===5000?750:ms===15000?2000:ms, ...args);
 }
 const late = env.QA_LATE_REPLY === 'true';
 let selected='1';
 const received = [];
 const dials = [];
+const replies = new Map();
+const latencies = [];
 require('node:child_process').spawn = (exe,args) => {
   assert.equal(args[0],'worker-wa/dist/main.js');
   const { getWaConfig, WA_QUEUES } = require('@destraba/shared');
@@ -43,7 +43,15 @@ require('node:child_process').spawn = (exe,args) => {
   const { Queue, Worker } = require('bullmq');
   const opts = {connection:{url:redisUrl},prefix};
   const queue = new Queue(WA_QUEUES.INBOUND,opts);
+  queue.on('waiting', job => {
+    if (chief && !job.data.body.includes('partido'))
+      replies.set(job.data.from.split('@')[0], Date.parse(job.data.timestampIso));
+  });
   const worker = new Worker(WA_QUEUES.OUTBOUND,async ({data}) => {
+    if (replies.has(data.to)) {
+      latencies.push(Date.now() - replies.get(data.to));
+      replies.delete(data.to);
+    }
     received.push(data.to);
     console.log('Simulated WhatsApp',data.to);
     assert.match(data.message,/👋 Hola/);
@@ -129,11 +137,6 @@ async function test(second=false) {
   assert.equal((await call('start','POST')).status,204);
   for(let i=0;i<(chief?75:36);i++){
     await delay(busy||chief ? 1500 : 5000);
-    if (busy||chief) {
-      const db = new (require('@prisma/client').PrismaClient)();
-      await db.supplyCase.updateMany({where:{leaseUntil:null,OR:[{stage:'REVIEW'},{mission:{status:'WAITING_REPLY'}}]},data:{nextCheckAt:new Date()}});
-      await db.$disconnect();
-    }
     const d=await (await call('status')).json();
     if(busy && !d.claimed && d.cases[0]?.steps.some(s=>s.stage==='WAREHOUSE_KEEPER' && s.status==='REPLIED')){
       const report=await (await call('report')).json();
@@ -173,7 +176,11 @@ async function test(second=false) {
   assert.equal((await call('retry-busy','POST')).status,409);
   assert.deepEqual(dials,Array(busy?2:1).fill('+56900000001'));
   if(chief){
-    assert.ok(final.finished && !final.qr);
+    console.log('Reply to next WhatsApp (ms)',latencies);
+    assert.equal(latencies.length,direct?4:5);
+    assert.ok(Math.max(...latencies)<5000,'Reply waited 5s or more');
+    latencies.length=0;
+    assert.ok(final.finished && !final.qr && !final.warning);
     const evidence=await (await call('report')).json();
     if(direct)assert.ok(evidence.some(s=>s.role==='CHIEF_DECISION' && s.text===selected));
     else assert.ok(evidence.some(s=>s.role==='CHIEF_CLARIFY' && s.text==='Ambas'));

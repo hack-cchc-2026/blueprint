@@ -30,7 +30,7 @@ import { VoiceService } from '../voice/voice.service';
 import { VoiceHistory } from '../voice/voice-history';
 import { WhatsappService } from '../whatsapp/whatsapp.service';
 import { supplyPriorities } from './supply-priority';
-import { assertPilotActive, inPilotScope, openSupplyQuestion, pilot } from './supply-pilot';
+import { assertPilotActive, hostedPilot, inPilotScope, openSupplyQuestion, pilot, PILOT_POLL_MS } from './supply-pilot';
 import { voiceResult } from './voice-result';
 import {
   assertManager,
@@ -1247,6 +1247,18 @@ export class SupplyMonitor {
       }
       try {
         await this.tick(c, ctx, now, key);
+        // Replies already wake the case. Only expedite provider checks and the
+        // next step after a queued report. Preserve concurrent wakes and pauses.
+        if (hostedPilot()) {
+          const report = c.missionId && stepOf(c, 'REPORT_' + c.stage)?.status === 'QUEUED';
+          await this.db.supplyCase.updateMany({
+            where: {
+              id, leaseUntil, nextCheckAt: plus(now),
+              ...(!report && { steps: { some: { status: 'PENDING' } } }),
+            },
+            data: { nextCheckAt: plus(now, PILOT_POLL_MS) },
+          });
+        }
       } catch (error) {
         const current = await this.db.supplyCase.findUniqueOrThrow({ where: { id }, include });
         if (current.stage === c.stage && c.stage !== 'REVIEW' && +current.leaseUntil! === +leaseUntil) {

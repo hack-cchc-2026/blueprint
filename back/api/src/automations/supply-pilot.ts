@@ -5,6 +5,9 @@ import type { PrismaService } from '../prisma/prisma.service';
 
 export const pilot = () => process.env.SUPPLY_PILOT === 'true';
 
+export const hostedPilot = () => pilot() && process.env.HOSTED_PILOT === 'true';
+export const PILOT_POLL_MS = 1_000;
+
 // The project and shortage alone can match both a weekly and a purchase-order rule.
 export function inPilotScope(projectId?: string | null, ruleId?: string) {
   return !!projectId && !!ruleId && projectId === process.env.SUPPLY_PROJECT_ID &&

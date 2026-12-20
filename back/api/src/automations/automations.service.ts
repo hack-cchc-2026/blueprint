@@ -1,5 +1,5 @@
 import { SupplyMonitor } from './supply-monitor';
-import { openWhatsappQuestion, pilot } from './supply-pilot';
+import { hostedPilot, openWhatsappQuestion, pilot, PILOT_POLL_MS } from './supply-pilot';
 import { assertManager, checkRule, masked } from './supply-policy';
 import { Assignees, definition, teamOptions, validateTeam } from './supply-source';
 import { randomUUID } from 'node:crypto';
@@ -2042,7 +2042,7 @@ export class AutomationsService implements OnModuleInit, OnModuleDestroy {
   onModuleInit() {
     this.retryTimer = setInterval(() => {
       void this.processDueWork().catch(() => this.logger.warn('No se pudo consultar la cola de gestiones.'));
-    }, RETRY_INTERVAL_MS);
+    }, hostedPilot() ? PILOT_POLL_MS : RETRY_INTERVAL_MS);
     this.retryTimer.unref();
   }
 

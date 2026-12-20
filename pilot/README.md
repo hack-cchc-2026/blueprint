@@ -27,6 +27,8 @@ La interfaz envía el identificador de `GET /status` en la cabecera `X-Demo-Run`
 
 ## Conversaciones de abastecimiento
 
+El piloto alojado revisa cada segundo si hay respuestas o pasos pendientes. Una respuesta pertinente deja el caso listo para la próxima revisión. La llamada espera a que se confirmen los agradecimientos de terreno y bodega y se libere el caso. Se mantienen los plazos para contestar y la espera de la transcripción final de voz. El tiempo de entrega al teléfono depende de WhatsApp y de la conexión.
+
 Terreno y bodega responden sin copiar un código. El piloto usa reglas en español para reconocer respuestas sobre la consulta pendiente. Ignora conversaciones ajenas y mantiene la pregunta abierta dentro de su plazo. Los avisos críticos de seguridad tienen prioridad.
 
 Cada persona puede recibir hasta dos preguntas de aclaración. Por ejemplo, si en terreno responden «34», el agente pregunta si faltan 34 unidades del material consultado. Solo interpreta un «sí» como confirmación cuando la pregunta anterior propuso una cantidad concreta.
@@ -55,3 +57,5 @@ Consultar el [flujo de decisión y las acciones permitidas](../docs/seguimiento-
 ### Ensayo reproducible
 
 `QA_DEMO_REPLIES=true sh qa/rehearse-hosted.sh` reproduce la [secuencia de cuatro participantes](../docs/seguimiento-de-obra.md#demo-en-vivo-con-cuatro-personas) en una red aislada. Ejecuta dos rondas consecutivas y comprueba el cambio de base, la recuperación del informe y el rechazo de solicitudes antiguas. La primera ronda elige la opción 1 y la segunda, la opción 4. Ambas terminan al agradecer la decisión, sin más preguntas, tareas ni borradores. El seguimiento queda desactivado y se puede volver a reiniciar. `qa/live-demo-browser.mjs` comprueba la interfaz en Chromium contra la web de QA con las solicitudes del ensayo interceptadas. Los simuladores quedan fuera de producción.
+
+Las pruebas con `QA_DEMO_REPLIES=true` o `QA_CHIEF=true` usan los intervalos de producción. Miden desde cada respuesta pertinente simulada hasta que el servicio de envío recibe el siguiente mensaje dirigido a esa persona. Fallan si una de esas esperas alcanza cinco segundos. La variante `QA_CHIEF=true` incluye una aclaración de jefatura.

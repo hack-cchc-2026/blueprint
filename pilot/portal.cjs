@@ -169,7 +169,13 @@ async function attach(app, stop, rounds, reload) {
     const cases = await monitor.list(ctx,plan.projectId);
     const action = nextAction(cases,plan);
     if (!action || !(await device()).connected) return;
-    if (action === 'availability') return monitor.requestAvailability(ctx,cases[0].id,key,{});
+    if (action === 'availability') {
+      // The last receipt can be visible before the scheduler releases this case.
+      const ready = await db.supplyCase.count({where:{id:cases[0].id,ruleId:plan.ruleId,
+        stage:'REVIEW',missionId:null,leaseUntil:null}});
+      if (!ready) return;
+      return monitor.requestAvailability(ctx,cases[0].id,key,{});
+    }
     // Never retry an uncertain provider submission, including across restarts.
     // Let the scheduler release its lease before consuming the one-shot claim.
     // Reserve the next few seconds for the operator trial in the same transaction.
@@ -221,7 +227,7 @@ async function attach(app, stop, rounds, reload) {
         warning = true;
         console.warn('Seguimiento pendiente',e.name,e.code);
       });
-    },5000);
+    },1000);
     timer.unref();
     cutoff = setTimeout(stop,Math.max(0,Date.parse(expires)-Date.now())).unref();
   }
