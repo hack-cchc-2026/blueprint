@@ -124,7 +124,12 @@ test('live demo blocks queued jobs for field before looking up the number', asyn
   await assert.rejects(session.send({ ...live, message: 'Otro mensaje' }));
   assert.deepEqual(lookups, []);
   await session.send(live);
-  await session.send({ ...live, to: chief, message: live.message.replace('Pancho','Claudio') });
+  const intro = '👋 Hola Claudio, soy el asistente de Dextraba.\n\n';
+  const alert = { ...live, to: chief, message: intro + '*⚠️ Alerta de abastecimiento · Edificio Alerce*\n\n• Plan · 42 unidades' };
+  await assert.rejects(session.send(alert));
+  await assert.rejects(session.send({ ...alert, supplyReference: ref }));
+  await session.send({ ...live, to: chief, supplyReference: ref,
+    message: intro + '*📋 Decisión de jefatura · Edificio Alerce*\n\n¿Qué decisión registramos?' });
   assert.deepEqual(sent.map(([to]) => to), [store + '@c.us', chief + '@c.us']);
 });
 

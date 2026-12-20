@@ -83,7 +83,9 @@ Aplica las migraciones del repositorio antes de iniciar la nueva API. La revisi�
 
 ## Decisión de jefatura después de la llamada
 
-El primer aviso a jefatura informa una discrepancia. La consulta posterior es una conversación distinta. Se inicia cuando la llamada informativa tiene respuesta verificable, ya se enviaron los agradecimientos a terreno y bodega y sigue abierto el mismo caso. La reserva de voz se conserva. El flujo continúa por WhatsApp sin volver a llamar al proveedor.
+En `/live-demo`, Claudio recibe como primer mensaje la consulta de decisión después de la respuesta de Miguel. La demo omite la alerta de abastecimiento. Si el conteo de Pancho cubre el plan, la ronda termina sin llamar ni escribir a Claudio.
+
+En el flujo con terreno y bodega, el primer aviso a jefatura informa una discrepancia. La consulta posterior es una conversación distinta. Se inicia cuando la llamada informativa tiene respuesta verificable, ya se enviaron los agradecimientos a terreno y bodega y sigue abierto el mismo caso. La reserva de voz se conserva. El flujo continúa por WhatsApp sin volver a llamar al proveedor.
 
 ### Ejemplo de Edificio Alerce
 

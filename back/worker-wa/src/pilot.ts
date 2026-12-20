@@ -8,11 +8,14 @@ const notice = 'Prueba de coordinación, sin pedido real.';
 
 function validLiveMessage(job: WaOutboundJob, chief: string) {
   if (!job.supplyStepId) return false;
-  if (!job.supplyFollowUp)
-    return /^👋 Hola [\p{L} .'-]{2,60}, soy el asistente de Dextraba\.\n\n\*/u.test(job.message);
-  // Only reserved questions and receipts may continue without the greeting.
-  if (job.supplyReference && job.to === chief)
-    return /^\*📋 Decisión de jefatura · [^*\n]+\*\n\n\S/u.test(job.message);
+  const greeting = /^👋 Hola [\p{L} .'-]{2,60}, soy el asistente de Dextraba\.\n\n(?=\*)/u;
+  if (!job.supplyFollowUp && !greeting.test(job.message)) return false;
+  // The only opener for the chief is the decision question after the call.
+  if (job.to === chief && (!job.supplyFollowUp || job.supplyReference)) {
+    const body = job.supplyFollowUp ? job.message : job.message.replace(greeting, '');
+    return !!job.supplyReference && /^\*📋 Decisión de jefatura · [^*\n]+\*\n\n\S/u.test(body);
+  }
+  if (!job.supplyFollowUp) return true;
   return job.supplyReference
     ? /^\*[^*\n]+\*\n💬 \S/u.test(job.message)
     : /^\*[^*\n]+\*\n✅ \S/u.test(job.message);

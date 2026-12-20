@@ -18,6 +18,7 @@ export default async function liveDemo(page, origin) {
     material: 'Cerámicos esmaltados',
     required: 42,
     stock: 8,
+    schedule: { wbs: 'REV-02', start: '2026-12-24', durationDays: 3 },
   };
   const record = [
     { role: 'WAREHOUSE_KEEPER', text: 'Si hay todo disponible' },
@@ -31,14 +32,9 @@ export default async function liveDemo(page, origin) {
     '• *Partida* · REV-02 · Revestimiento en segundo piso\n• *Material* · Cerámicos esmaltados\n' +
     '• *Plan* · 42 unidades\n• *En bodega* · 8 unidades\n• *Por cubrir* · 34 unidades\n\n';
   const messages = {
-    REPORT_REVIEW: sent(
-      hello('Claudio') +
-        '*⚠️ Alerta de abastecimiento · Edificio Alerce*\n' +
-        figures +
-        '👉 Bodega informa 5 unidades de Cerámicos esmaltados. El registro indica 8 unidades. Revisar la diferencia.',
-    ),
     CHIEF_DECISION: sent(
-      '*📋 Decisión de jefatura · Edificio Alerce*\n\n📞 *Miguel · Cerámicos esmaltados*\nDisponibilidad en tres días.\n\n📦 *Bodega* · Registro de 8 unidades. Pancho informó 5 unidades (3 unidades menos).\n📋 *Plan semanal* · 42 unidades. Por cubrir según el conteo físico · 37 unidades.\n\n💬 *¿Qué decisión dejamos registrada?*\n1. Revisar el stock de bodega.\n2. Revisar el faltante del plan semanal.\n3. Revisar ambos datos.\n4. Evaluar una propuesta interna.\n5. Dejar en pausa.',
+      hello('Claudio') +
+        '*📋 Decisión de jefatura · Edificio Alerce*\n\n📞 *Miguel · Cerámicos esmaltados*\nDisponibilidad en tres días.\n\n📦 *Bodega* · Registro de 8 unidades. Pancho informó 5 unidades (3 unidades menos).\n📋 *Plan semanal* · 42 unidades. Por cubrir según el conteo físico · 37 unidades.\n\n💬 *¿Qué decisión dejamos registrada?*\n1. Revisar el stock de bodega.\n2. Revisar el faltante del plan semanal.\n3. Revisar ambos datos.\n4. Evaluar una propuesta interna.\n5. Dejar en pausa.',
     ),
     CHIEF_PLAN_ACK: sent(
       '*Edificio Alerce*\n✅ Registramos tu decisión · Revisar el faltante del plan semanal. El ensayo terminó. ¡Gracias por tu ayuda! 🙌',
@@ -67,13 +63,6 @@ export default async function liveDemo(page, origin) {
     channel: 'WHATSAPP',
     status: 'SENT',
     message: messages.WAREHOUSE_KEEPER_ACK,
-    at,
-  });
-  steps.splice(3, 0, {
-    stage: 'REPORT_REVIEW',
-    channel: 'WHATSAPP',
-    status: 'SENT',
-    message: messages.REPORT_REVIEW,
     at,
   });
   steps.push(
@@ -164,6 +153,22 @@ export default async function liveDemo(page, origin) {
   assert.equal(await page.getByText(/Vista simulada|El agente verifica el stock/).count(), 0);
   assert.equal(await print.count(), 0);
   assert.ok(!(await page.evaluate((k) => JSON.stringify([localStorage, sessionStorage]).includes(k), key)));
+  const toggle = page.getByRole('switch', { name: 'Planificación de obra' });
+  const plan = page.getByRole('region', { name: 'Planificación de obra' });
+  assert.equal(await toggle.isChecked(), false);
+  assert.equal(await plan.isVisible(), false);
+  await toggle.click();
+  await plan.getByText(work.task).waitFor();
+  await plan.getByText('34 unidades por cubrir').waitFor();
+  assert.equal(await plan.locator('time').count(), 21);
+  assert.equal(await plan.locator('ol li').count(), 10);
+  const featured = plan.locator('[data-featured=true] [role=img]');
+  assert.equal(await featured.evaluate((el) => el.style.gridColumn), '11 / span 3');
+  assert.equal(await button(start).isVisible(), false);
+  assert.equal(await page.locator('.dx-demo-layout').isVisible(), false);
+  await toggle.click();
+  assert.equal(await plan.isVisible(), false);
+  await button(start).waitFor();
   await button(start).click();
   await page.getByText(/Pancho y Claudio recibirán mensajes reales/).waitFor();
   await button('Cancelar').click();
@@ -195,11 +200,19 @@ export default async function liveDemo(page, origin) {
   const animation = await flight.evaluateHandle((node) => node.getAnimations()[0]);
   if (motion) assert.ok(await animation.evaluate((a) => a?.animationName === 'dx-demo-travel'));
   else assert.equal(await flight.isVisible(), false);
+  await toggle.click();
+  assert.equal(await chat.isVisible(), false);
   Object.assign(state.cases[0], {
     stage: 'CONTACT_SUPPLIER',
-    steps: [...steps.slice(0, 4), { ...steps[4], status: 'PENDING', evidence: false }],
+    steps: [...steps.slice(0, 3), { ...steps[3], status: 'PENDING', evidence: false }],
   });
   state.calls = [{ status: 'in-progress', at }];
+  await plan.getByText('37 unidades por cubrir').waitFor();
+  await plan.getByText('Cobertura según conteo físico').waitFor();
+  if (process.env.QA_DEMO_SCREENSHOTS)
+    await page.screenshot({ path: process.env.QA_DEMO_SCREENSHOTS + '-gantt.png', fullPage: true });
+  await toggle.click();
+  assert.equal(await plan.isVisible(), false);
   await page.locator('.dx-demo-stock').getByText('37 unidades', { exact: true }).waitFor();
   await store.getByText(record[0].text).waitFor();
   await store.getByText(record[1].text, { exact: true }).waitFor();
@@ -209,7 +222,7 @@ export default async function liveDemo(page, origin) {
   await page.locator('.dx-demo-person[data-calling="true"]').getByText('Miguel', { exact: true }).waitFor();
   assert.equal(await page.locator('.dx-demo-flight[data-live="true"][data-kind="call"]').count(), 1);
   await page.getByText('1/3 respondieron').waitFor();
-  await chief.getByText(/Alerta de abastecimiento/).waitFor();
+  await chief.getByText('Sin mensajes todavía').waitFor();
   assert.equal(await store.getByText(/Hola Claudio/).count(), 0);
   assert.equal(await chief.getByText(/Hola Pancho/).count(), 0);
   assert.equal(await outbound.count(), 3);
@@ -234,7 +247,7 @@ export default async function liveDemo(page, origin) {
   assert.deepEqual(posts, ['start']);
   // The call ends first. Only the chief's decision should finish the demo.
   state.calls = [{ status: 'completed', at, ended: at, reply: true }];
-  state.cases[0] = { stage: 'REVIEW', steps: [...steps.slice(0, 5), { ...steps[5], status: 'SENT', evidence: false }] };
+  state.cases[0] = { stage: 'REVIEW', steps: [...steps.slice(0, 4), { ...steps[4], status: 'SENT', evidence: false }] };
   await chief.getByText(/¿Qué decisión dejamos registrada/).waitFor();
   await page.getByText('2/3 respondieron').waitFor();
   assert.equal(await print.count(), 0);
@@ -259,7 +272,8 @@ export default async function liveDemo(page, origin) {
     [chief, 'Claudio'],
   ]) {
     const texts = await phone.locator('.dx-demo-out p').allTextContents();
-    assert.equal(texts.length, 3);
+    assert.equal(texts.length, name === 'Pancho' ? 3 : 2);
+    assert.ok(texts.every((text) => !text.includes('Alerta de abastecimiento')));
     assert.ok(texts[0].startsWith(hello(name)));
     assert.ok(texts.slice(1).every((text) => !text.includes('soy el asistente de Dextraba')));
   }
@@ -297,6 +311,28 @@ export default async function liveDemo(page, origin) {
     assert.ok(width > 600 ? phone.x + phone.width < other.x : phone.y + phone.height < other.y);
     if (process.env.QA_DEMO_SCREENSHOTS)
       await page.screenshot({ path: process.env.QA_DEMO_SCREENSHOTS + '-' + width + '.png', fullPage: true });
+    await toggle.click();
+    assert.equal(await chat.isVisible(), false);
+    assert.equal(await page.locator('.dx-demo-map').isVisible(), false);
+    assert.ok(
+      await plan
+        .locator('ol [role=img]')
+        .evaluateAll((bars) =>
+          bars.every((bar) => bar.getBoundingClientRect().width > 0 && bar.getBoundingClientRect().right <= innerWidth),
+        ),
+    );
+    assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), String(width));
+    assert.ok(
+      await featured.evaluate((el) => {
+        const bar = el.getBoundingClientRect();
+        const label = el.closest('li').firstElementChild.getBoundingClientRect();
+        return bar.left >= label.right && bar.right <= innerWidth;
+      }),
+    );
+    if (process.env.QA_DEMO_SCREENSHOTS)
+      await page.screenshot({ path: process.env.QA_DEMO_SCREENSHOTS + '-gantt-' + width + '.png', fullPage: true });
+    await toggle.click();
+    await chief.getByText(/Registramos tu decisión/).waitFor();
   }
   // Old event text remains intact in storage but omits the former notice on screen.
   const initialMessage = steps[0].message;

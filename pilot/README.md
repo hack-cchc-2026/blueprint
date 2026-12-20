@@ -26,6 +26,8 @@ En el servicio aislado, el UUID inicial identifica la base que guarda la ronda a
 
 La interfaz envía el identificador de `GET /status` en la cabecera `X-Demo-Run` de cada operación POST. `POST /reset` no recibe teléfonos, fechas ni parámetros de la obra. `GET /previous` recupera el último informe archivado sin códigos QR. Una solicitud repetida o procedente de una ronda anterior se rechaza con 409.
 
+En `/live-demo`, **Planificación de obra** alterna entre los chats y una carta Gantt de tres semanas. La partida destacada usa el plan de la demo. Las demás partidas y sus estados son ficticios y solo se muestran en la web. Antes de preparar la obra se muestra el plan configurado. Una vez creada la ronda, se usan las fechas de su Gantt. La cobertura inicial usa el registro de bodega y se actualiza cuando Pancho informa un conteo comparable. El interruptor solo cambia la vista.
+
 ## Conversaciones de abastecimiento
 
 En `/live-demo`, los celulares de Pancho y Claudio muestran por separado el texto completo que el trabajador de WhatsApp confirmó como enviado a cada uno. El servicio `piloto-obra` vincula el registro de salida con el paso de la ronda y verifica la obra y el destinatario. Para envíos anteriores usa el identificador del trabajo si la coincidencia es única. Cuando falta el registro se muestra el estado del paso. Dextraba saluda una vez por destinatario y por ronda. El trabajador comprueba el identificador del paso, el destinatario permitido y el formato del saludo inicial o del mensaje de seguimiento. En rondas anteriores, la vista omite los saludos repetidos y el antiguo aviso de prueba sin alterar el historial guardado. La interfaz de llamada conserva el proveedor y el estado sin mostrar el identificador del modelo.
@@ -34,7 +36,7 @@ Para publicar esta vista, actualiza `piloto-obra` y después `web`. El primero i
 
 El piloto revisa cada segundo si hay respuestas o pasos pendientes. Solo acepta mensajes directos de Pancho o Claudio vinculados a una pregunta abierta para ese contacto. Puede pedir hasta dos aclaraciones. Las alertas de seguridad y las solicitudes de baja detienen el seguimiento automático.
 
-Si el conteo es comparable y queda material por cubrir, el agente espera la confirmación del envío del agradecimiento antes de llamar al proveedor. Ante una discrepancia, avisa primero a Claudio. Un conteo suficiente o una duda sin resolver cierran la ronda sin llamar. Tras la consulta de voz con respuesta, el agente muestra a Claudio el plazo estimado y el faltante calculado según el plan semanal y el conteo físico. Registra su decisión y confirma el cierre por WhatsApp. No se modifica el stock ni se emiten pedidos.
+Si el conteo es comparable y queda material por cubrir, el agente espera la confirmación del envío del agradecimiento antes de llamar al proveedor. La demo omite la alerta de abastecimiento a Claudio, incluso si el conteo difiere del registro. Un conteo suficiente o una duda sin resolver cierran la ronda sin llamar. Tras la consulta de voz con respuesta, el agente muestra a Claudio el plazo estimado y el faltante calculado según el plan semanal y el conteo físico. Registra su decisión y confirma el cierre por WhatsApp. No se modifica el stock ni se emiten pedidos.
 
 ## Pruebas sin proveedores externos
 

@@ -42,7 +42,14 @@ export type DemoStatus = {
   expires: string;
   warning: boolean;
   voiceReady: boolean;
-  work: { name: string; material: string; task: string; required: number; stock: number };
+  work: {
+    name: string;
+    material: string;
+    task: string;
+    required: number;
+    stock: number;
+    schedule?: { wbs: string; start: string; durationDays: number };
+  };
   skipField: boolean;
   followup: boolean;
   people: Record<'store' | 'chief' | 'supplier', string>;

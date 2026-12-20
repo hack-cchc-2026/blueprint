@@ -184,7 +184,7 @@ export async function assertPilotReservation(db: PrismaService, ctx: AuthUserCon
   const step = await db.supplyStep.findFirst({
     where: {
       ...(skipField() && channel === 'WHATSAPP' && (destination === process.env.SUPPLY_SITE_CHIEF_PHONE
-        ? { OR: [{ stage: 'REPORT_REVIEW' }, { stage: { startsWith: 'CHIEF_' } }] }
+        ? { stage: { startsWith: 'CHIEF_' } }
         : { stage: { startsWith: 'WAREHOUSE_' } })),
       id: stepId, tenantId: ctx.tenantId, projectId, channel, destination, status: 'SENDING', providerJobId: null,
       coordination: {

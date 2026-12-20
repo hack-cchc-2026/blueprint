@@ -20,7 +20,7 @@ function nextAction(cases, plan, skipField = false) {
   if (!crew.every(role =>
     c.steps.some(s => s.stage === role && s.status === 'REPLIED' && s.evidence) &&
     c.steps.some(s=>s.stage===role+'_ACK' && ['SENT','DELIVERED'].includes(s.status)))) return;
-  if (c.stage === 'REVIEW' && !c.missionId &&
+  if (!skipField && c.stage === 'REVIEW' && !c.missionId &&
       c.steps.some(s => s.stage === 'REPORT_REVIEW' && ['SENT','DELIVERED'].includes(s.status)) &&
       !c.steps.some(s => s.stage === 'AVAILABILITY_REQUEST')) return 'availability';
   if (c.stage === 'CONTACT_SUPPLIER' && c.trialReady && c.missionId) return 'call';
@@ -223,9 +223,7 @@ async function attach(app, pauseTraffic, rounds, reload) {
       const ready = await db.supplyCase.count({where:{id:cases[0].id,ruleId:plan.ruleId,
         stage:'REVIEW',missionId:null,leaseUntil:null}});
       if (!ready) return;
-      const outcome = await monitor.requestAvailability(ctx,cases[0].id,key,{});
-      if (outcome.status === 'NO_CONFIRMED_SHORTAGE') await pause(run);
-      return;
+      return monitor.requestAvailability(ctx,cases[0].id,key,{});
     }
     // Never retry an uncertain provider submission, including across restarts.
     // Let the scheduler release its lease before consuming the one-shot claim.
@@ -298,6 +296,29 @@ async function attach(app, pauseTraffic, rounds, reload) {
     return replies.map(s=>({role:s.stage,text:s.evidence.slice(0,2000),
       quantity:/^(FIELD|WAREHOUSE)_/.test(s.stage) ? readQuantity(s.evidence,cases[0].unit) : undefined}));
   }
+  // The isolated round has a single baseline task. Keep its original dates
+  // across restarts, even when today's preview would start on another day.
+  let savedWork;
+  async function workPlan(plan) {
+    if (!plan) return {name:site.name,material:config.material,task:config.task,unit:'unidad',
+      required:site.required ?? config.required,stock:site.stock ?? config.stock,
+      schedule:{wbs:config.wbs,start:config.date,durationDays:config.durationDays}};
+    if (savedWork) return savedWork;
+    const scope = {tenantId:plan.tenantId,projectId:plan.projectId};
+    const row = await db.planningConstraint.findFirstOrThrow({
+      where:{...scope,id:plan.constraintId},
+      select:{wbsCode:true,taskName:true,materialName:true,unit:true,project:{select:{name:true}}},
+    });
+    const task = await db.ganttTask.findFirst({
+      where:{...scope,wbsCode:row.wbsCode,planVersion:{versionNumber:1,kind:'BASE'}},
+      select:{durationDays:true,plannedStart:true,planVersion:{select:{startDate:true}}},
+    });
+    const start = task?.plannedStart ?? task?.planVersion.startDate;
+    savedWork = {name:row.project.name,material:row.materialName,task:row.taskName,unit:row.unit,
+      required:plan.required,stock:plan.stock,
+      ...(start && {schedule:{wbs:row.wbsCode,start,durationDays:task.durationDays}})};
+    return savedWork;
+  }
   async function status() {
     const run = await read();
     const closed = expired() || !!run?.stopped;
@@ -307,8 +328,7 @@ async function attach(app, pauseTraffic, rounds, reload) {
     const state = await device();
     if (closed || finished) state.qr = null;
     const calls = run ? (await voice.getStatus(run.ctx,key)).recentCalls : [];
-    const work = {name:site.name,material:config.material,task:config.task,unit:'unidad',
-      required:run?.plan.required ?? site.required ?? config.required,stock:run?.plan.stock ?? site.stock ?? config.stock};
+    const work = await workPlan(run?.plan);
     const snapshot = {...state,runId,work,people,skipField,followup,finished,sender:env.SUPPLY_WHATSAPP_SENDER.slice(-4),expires,closed,voiceReady,model:voice.liveModel,warning,created:run?.created,
       enabled:!!run?.enabled && !closed,claimed:!!run?.claimed,
       cases:cases.map(c => ({stage:c.stage,owner:c.owner,steps:c.steps.filter(visibleStep).map(s=>({stage:s.stage.split('/')[0],

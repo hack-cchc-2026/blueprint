@@ -58,7 +58,9 @@ async function run() {
     try {
       await events.waitUntilReady();
       const job = await queue.add('test',{projectId:id,sessionId,to,supplyStepId:randomUUID(),
-        message:'👋 Hola '+(to.endsWith('4')?'Claudio':'Pancho')+', soy el asistente de Dextraba.\n\n*Obra*\nMensaje de prueba.'});
+        ...(to.endsWith('4') ? {supplyReference:'#D12345678',
+          message:'👋 Hola Claudio, soy el asistente de Dextraba.\n\n*📋 Decisión de jefatura · Obra*\n\n¿Qué decisión registramos?'}
+          : {message:'👋 Hola Pancho, soy el asistente de Dextraba.\n\n*Obra*\nMensaje de prueba.'})});
       return await job.waitUntilFinished(events,5000);
     } finally {
       await Promise.all([queue.close(),events.close()]);

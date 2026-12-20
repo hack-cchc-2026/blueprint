@@ -22,13 +22,14 @@ test('one matching real shortage with both replies can advance to a call',()=>{
   }
   assert.equal(nextAction([{...c,steps:steps.map(s=>s.stage==='FIELD_WORKER_ACK'?{...s,stage:'FIELD_WORKER_UNRESOLVED'}:s)}],plan),undefined);
 });
-test('demo needs only the warehouse reply for stock, and the chief alert for discrepancies',()=>{
+test('demo can check availability after the warehouse receipt without a chief alert',()=>{
   const store = steps.filter(s=>s.stage.startsWith('WAREHOUSE_'));
   assert.equal(nextAction([{...c,steps:store}],plan,true),'call');
   assert.equal(nextAction([{...c,steps:store}],plan),undefined);
   for(const partial of [store.slice(1),store.slice(0,1),[...store,{status:'OPT_OUT'}],[...store,{status:'SAFETY'}]])
     assert.equal(nextAction([{...c,steps:partial}],plan,true),undefined);
-  assert.equal(nextAction([{...c,stage:'REVIEW',missionId:null,steps:[...store,{stage:'REPORT_REVIEW',status:'SENT'}]}],plan,true),'availability');
+  assert.equal(nextAction([{...c,stage:'REVIEW',missionId:null,steps:store}],plan,true),undefined);
+  assert.equal(nextAction([{...c,stage:'REVIEW',missionId:null,steps:[...store,{stage:'REPORT_REVIEW',status:'SENT'}]}],plan,true),undefined);
 });
 
 test('a discrepancy requires notification of the chief and a separate availability step',()=>{

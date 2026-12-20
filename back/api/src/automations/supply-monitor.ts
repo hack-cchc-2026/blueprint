@@ -696,10 +696,10 @@ export class SupplyMonitor {
           data: { status: 'REVIEWED' },
         });
       await tx.supplyStep.updateMany({
-        where: { caseId: c.id, status: 'QUEUED', stage: { not: 'REPORT_' + stage } },
+        where: { caseId: c.id, status: 'QUEUED', ...(!skipField() && { stage: { not: 'REPORT_' + stage } }) },
         data: { status: 'CANCELLED' },
       });
-      if (!resume && params(c).notifyChief && ['VALIDATE_COMMITMENT', 'REVIEW'].includes(stage)) {
+      if (!skipField() && !resume && params(c).notifyChief && ['VALIDATE_COMMITMENT', 'REVIEW'].includes(stage)) {
         await tx.supplyStep.createMany({
           skipDuplicates: true,
           data: [
@@ -1021,8 +1021,11 @@ export class SupplyMonitor {
     if (skipField()) {
       const done = await this.crewTurn(c, 'WAREHOUSE_KEEPER', store, now);
       if (c.stage === 'REVIEW') return;
-      if (store.kind === 'review') return this.move(c, ctx, 'REVIEW', store.detail, now);
-      if (!done || store.kind !== 'confirmed') return;
+      // A clarified count may differ from the ledger. Only a comparable shortage
+      // and a confirmed receipt allow the demo's informational call.
+      if (store.kind === 'review' && (store.warehouseCount == null || store.warehouseCount >= c.available + c.remaining))
+        return this.move(c, ctx, 'REVIEW', store.detail, now);
+      if (!done || (store.kind !== 'confirmed' && store.kind !== 'review')) return;
       return this.move(c, ctx, 'CONTACT_SUPPLIER', 'Bodega confirma un faltante. Consultar disponibilidad y plazos.', now);
     }
     const field = fieldAgent(c, codes, c.steps, now);
@@ -1044,7 +1047,7 @@ export class SupplyMonitor {
   // A discrepancy can justify an informational inquiry, never a dispatch.
   // Record the administrator's choice separately from the one-use dial action.
   async requestAvailability(ctx: AuthUserContext, id: string, key: string, body: unknown) {
-    if (!pilot() || ctx.tenantRole !== 'TENANT_ADMIN' || !key) throw new ForbiddenException();
+    if (!pilot() || skipField() || ctx.tenantRole !== 'TENANT_ADMIN' || !key) throw new ForbiddenException();
     if (body == null || typeof body !== 'object' || Array.isArray(body) || Object.keys(body).length)
       throw new BadRequestException('La consulta no admite destinatario, cantidad ni instrucciones externas.');
     const c = await this.db.supplyCase.findFirst({
@@ -1061,12 +1064,6 @@ export class SupplyMonitor {
         c.steps.some(s => s.channel === 'CALL' || s.stage === 'AVAILABILITY_REQUEST' ||
           ['SAFETY', 'CORRECTION', 'UNKNOWN', 'FAILED', 'OPT_OUT'].includes(s.status)))
       throw new ConflictException('Se necesita una revisión vigente con las respuestas y el aviso a jefatura.');
-    if (skipField()) {
-      // Never infer a shortage from an ambiguous, damaged or sufficient count.
-      const store = warehouseAgent(c, c.steps, now);
-      if (store.kind !== 'review' || store.warehouseCount == null || store.warehouseCount >= c.available + c.remaining)
-        return { status: 'NO_CONFIRMED_SHORTAGE' };
-    }
     await this.voice.assertTrial(ctx, key, people(c).SUPPLIER.phone);
     await this.verifyRecipient(c, 'SUPPLIER');
     await this.move(c, ctx, 'CONTACT_SUPPLIER',
@@ -1454,7 +1451,13 @@ export class SupplyMonitor {
     }
     if (!working) return;
     const pending = c.steps.find((s) => s.status === 'QUEUED' && s.stage === 'REPORT_' + c.stage);
-    if (pending && params(c).notifyChief && !people(c).SITE_CHIEF.reason) {
+    if (pending && skipField()) {
+      // Discard unsent reports left by a previous demo version, preserving delivered history.
+      await this.db.supplyStep.updateMany({
+        where: { id: pending.id, caseId: c.id, status: 'QUEUED' },
+        data: { status: 'CANCELLED' },
+      });
+    } else if (pending && params(c).notifyChief && !people(c).SITE_CHIEF.reason) {
       const risk = bestPriority(c.constraintIds, await supplyPriorities(this.db, scope, now));
       await this.message(
         c,
@@ -1476,7 +1479,8 @@ export class SupplyMonitor {
       if (chiefEnabled() && c.missionId && !c.proposal && !changed && !optOut && !safety && !uncertain &&
           !c.steps.some(s=>s.status==='CORRECTION') && params(c).notifyChief &&
           c.steps.some(s=>s.channel==='CALL' && s.status==='REPLIED') &&
-          [...stockRespondents().map(role=>role+'_ACK'),'REPORT_REVIEW'].every(stage=>accepted.includes(stepOf(c,stage)?.status??''))) {
+          stockRespondents().every(role => accepted.includes(stepOf(c, role + '_ACK')?.status ?? '')) &&
+          (skipField() || accepted.includes(stepOf(c, 'REPORT_REVIEW')?.status ?? ''))) {
         await this.chiefFollowup(c,ctx,now,rows[0]?.requiredQty??null);
         return;
       }

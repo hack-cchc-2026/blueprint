@@ -1,6 +1,7 @@
 import { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import {
   Building2,
+  CalendarDays,
   Check,
   CheckCheck,
   MessageCircle,
@@ -104,8 +105,9 @@ function WhatsAppPhone({
   replies,
   people,
   closed,
+  visible,
   who,
-}: DemoFeed & { closed: boolean; who: (typeof chats)[number] }) {
+}: DemoFeed & { closed: boolean; visible: boolean; who: (typeof chats)[number] }) {
   const [name, role] = people[who].split(' · ');
   const Icon = icons[who];
   const thread = useRef<HTMLOListElement>(null);
@@ -131,8 +133,8 @@ function WhatsAppPhone({
   );
   useLayoutEffect(() => {
     const list = thread.current;
-    if (list && followLatest.current) list.scrollTop = list.scrollHeight;
-  }, [bubbleCount]);
+    if (visible && list && followLatest.current) list.scrollTop = list.scrollHeight;
+  }, [bubbleCount, visible]);
 
   return (
     <section className="dx-demo-chat" aria-label={people[who]} data-role={who}>
@@ -352,7 +354,132 @@ function AgentMap({ steps, replies, people, calls }: DemoFeed & { calls: DemoSta
   );
 }
 
+const ganttStates = {
+  done: 'Terminada',
+  active: 'En curso',
+  planned: 'Programada',
+  shortage: 'Falta material',
+};
+
+function WorkPlan({ work, count }: { work: DemoStatus['work']; count: number | null }) {
+  const plan = work.schedule;
+  if (!plan) return null;
+  const start = Date.parse(plan.start);
+  const offset = 7 + ((new Date(start).getUTCDay() + 6) % 7);
+  const day = (i: number) => new Date(start + (i - offset) * 86400000);
+  const range = new Intl.DateTimeFormat('es-CL', { day: 'numeric', month: 'short', timeZone: 'UTC' });
+  const available = count ?? work.stock;
+  const missing = Math.max(0, work.required - available);
+  const after = offset + plan.durationDays;
+  // Only the featured task and its material balance come from the round.
+  // The surrounding activities are illustrative and never enter the project.
+  const rows: [string, string, number, number, keyof typeof ganttStates][] = [
+    ['OBR-01', 'Tabiquería interior', 0, 4, 'done'],
+    ['INS-01', 'Redes sanitarias', 1, 4, 'done'],
+    ['INS-02', 'Canalización eléctrica', 2, 4, 'done'],
+    ['TER-01', 'Nivelación de pisos', 4, offset - 5, 'active'],
+    ['REV-01', 'Impermeabilización de baños', offset - 3, 3, 'active'],
+    [plan.wbs, work.task, offset, plan.durationDays, missing ? 'shortage' : 'planned'],
+    ['REV-03', 'Fraguado y sellos', after, 2, 'planned'],
+    ['SAN-01', 'Instalación de artefactos', after + 2, 2, 'planned'],
+    ['TER-02', 'Pintura y terminaciones', after, 4, 'planned'],
+    ['ENT-01', 'Inspección final', after + 4, 1, 'planned'],
+  ];
+  return (
+    <section className="dx-work-plan" aria-label="Planificación de obra">
+      <header>
+        <div>
+          <h2>Carta Gantt</h2>
+          <p>Plan de ejemplo · {range.formatRange(day(0), day(20))}</p>
+        </div>
+        <ul aria-label="Estados de las partidas">
+          {Object.entries(ganttStates).map(([key, text]) => (
+            <li key={key} data-state={key}>
+              {text}
+            </li>
+          ))}
+        </ul>
+      </header>
+      <div role="region" aria-label="Cronograma de tres semanas">
+        <div className="dx-gantt">
+          <div className="dx-gantt-head">
+            <b>Partidas</b>
+            {[0, 7, 14].map((first) => (
+              <div key={first}>
+                <strong>
+                  {range.format(day(first))} – {range.format(day(first + 6))}
+                </strong>
+                <small>
+                  Sem. {1 + first / 7}
+                  <b>{range.format(day(first))}</b>
+                </small>
+                {Array.from({ length: 7 }, (_, i) => {
+                  const date = day(first + i);
+                  return (
+                    <time key={i} dateTime={date.toISOString().slice(0, 10)}>
+                      {'LMXJVSD'[i]}
+                      <b>{date.getUTCDate()}</b>
+                    </time>
+                  );
+                })}
+              </div>
+            ))}
+          </div>
+          <ol>
+            {rows.map(([code, name, first, days, state]) => {
+              const dates = range.formatRange(day(first), day(first + days - 1));
+              const duration = days + (days === 1 ? ' día' : ' días');
+              return (
+                <li key={code} data-state={state} data-featured={code === plan.wbs}>
+                  <div>
+                    <small>
+                      {code}
+                      <em> · {duration}</em>
+                    </small>
+                    <b>{name}</b>
+                  </div>
+                  <div>
+                    <span
+                      style={{ gridColumn: first + 1 + ' / span ' + days }}
+                      title={name + ' · ' + dates + ' · ' + ganttStates[state]}
+                      aria-label={dates + ' · ' + duration + ' · ' + ganttStates[state]}
+                      role="img"
+                    >
+                      {days > 1 ? duration : '1 d'}
+                    </span>
+                  </div>
+                </li>
+              );
+            })}
+          </ol>
+        </div>
+      </div>
+      <footer>
+        <div>
+          <small>
+            {plan.wbs} · {range.formatRange(day(offset), day(after - 1))}
+          </small>
+          <h3>{work.material}</h3>
+        </div>
+        <div className="dx-work-coverage">
+          <div>
+            <small>Cobertura según {count === null ? 'registro' : 'conteo físico'}</small>
+            <b>
+              {Math.min(available, work.required)} de {work.required} unidades
+            </b>
+          </div>
+          <progress value={Math.min(available, work.required)} max={work.required} aria-label="Cobertura de material" />
+        </div>
+        <b data-missing={!!missing}>
+          {missing ? missing + (missing === 1 ? ' unidad' : ' unidades') + ' por cubrir' : 'Material suficiente'}
+        </b>
+      </footer>
+    </section>
+  );
+}
+
 export function LiveDemo() {
+  const [showPlan, setShowPlan] = useState(false);
   const [key, setKey] = useState(demoOperator);
   const [snapshot, setSnapshot] = useState<{ data: DemoStatus; replies: DemoReply[]; updated: string }>();
   const [error, setError] = useState('');
@@ -476,6 +603,7 @@ export function LiveDemo() {
     );
   const { data: d, updated } = snapshot;
   const { work } = d;
+  const planning = showPlan && !!work.schedule;
   const ready = d.skipField && d.followup && !!d.people.chief;
   const people = { ...d.people, chief: d.people.chief || 'Jefatura' };
   const inDemo = (stage: string) => /^(WAREHOUSE_|CHIEF_|REPORT_REVIEW|SUPPLIER_CALL)/.test(stage);
@@ -507,6 +635,20 @@ export function LiveDemo() {
           {work.name}
         </h2>
         <div className="dx-demo-actions">
+          {work.schedule && (
+            <button
+              type="button"
+              className={secondary + ' dx-plan-switch'}
+              role="switch"
+              aria-checked={showPlan}
+              aria-controls="demo-planning"
+              onClick={() => setShowPlan((open) => !open)}
+            >
+              <CalendarDays size={16} />
+              Planificación de obra
+              <i aria-hidden="true" />
+            </button>
+          )}
           {active && (
             <span role="status" data-live={d.enabled}>
               {phase}
@@ -527,7 +669,7 @@ export function LiveDemo() {
         </div>
       </div>
       {warning}
-      {d.hasPrevious && active && !d.enabled && (
+      {!planning && d.hasPrevious && active && !d.enabled && (
         <p className="dx-demo-ready" role="status">
           Obra preparada. Los mensajes y la llamada solo se habilitan al activar el seguimiento.
         </p>
@@ -536,7 +678,10 @@ export function LiveDemo() {
       {d.warning && (
         <p role="alert">Hay una operación pendiente de revisión. Consulta el historial antes de continuar.</p>
       )}
-      <div className="dx-demo-layout">
+      <div id="demo-planning" hidden={!planning}>
+        {planning && <WorkPlan work={work} count={stock?.comparable ? stock.value : null} />}
+      </div>
+      <div className="dx-demo-layout" data-planning={planning}>
         <div>
           <div className="dx-demo-stock">
             <div>
@@ -574,6 +719,7 @@ export function LiveDemo() {
                   replies={replies}
                   people={people}
                   closed={!active}
+                  visible={!planning}
                 />
               ))}
             </div>

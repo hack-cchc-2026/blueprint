@@ -93,7 +93,7 @@ function bindQueues() {
         const name = data.to === '56900000004' ? 'Claudio' : 'Pancho';
         assert.ok(data.message.startsWith('👋 Hola '+name+', soy el asistente de Dextraba.\n\n*'));
       }
-      assert.doesNotMatch(data.message,/Cristopher|Prueba de coordinación|sin pedido real/i);
+      assert.doesNotMatch(data.message,/Cristopher|Prueba de coordinación|sin pedido real|Alerta de abastecimiento/i);
       if (data.to === '56900000004') {
         if (data.supplyReference) {
           assert.ok(dials.length);
@@ -103,7 +103,7 @@ function bindQueues() {
           setTimeout(()=>queue.add('reply',{projectCode:'OBRA-01',externalId:crypto.randomUUID(),
             from:data.to+'@c.us',chatName:'QA',isGroup:false,body:'2',timestampIso:new Date().toISOString()}),650);
         } else if (data.message.includes('Registramos tu decisión')) assert.match(data.message,/Registramos tu decisión.*faltante del plan semanal.*El ensayo terminó/s);
-        else assert.match(data.message,/Alerta de abastecimiento/);
+        else assert.fail('Unexpected message to chief');
         return {delivered:true};
       }
       assert.equal(data.to,'56900000003');
@@ -211,7 +211,7 @@ async function test(second=false) {
     if (skipField && d.closed && d.finished) break;
     if (skipField && !second && !d.cases[0]?.steps.some(s=>s.stage==='CHIEF_PLAN_ACK')) assert.ok(!d.finished);
     if (skipField && d.calls.length && !d.calls[0].ended) assert.ok(!d.finished && !d.closed);
-    if(busy && d.calls.length===1 && d.calls[0].ended && d.cases[0].stage==='REVIEW' && received.includes('56900000004')){
+    if(busy && d.calls.length===1 && d.calls[0].ended && d.cases[0].stage==='REVIEW' && (skipField || received.includes('56900000004'))){
       const retries=await Promise.all([call('retry-busy','POST'),call('retry-busy','POST')]);
       assert.deepEqual(retries.map(x=>x.status).sort(),[204,409]);
       continue;
@@ -242,9 +242,12 @@ async function test(second=false) {
   sentBodies.length=0;
   assert.equal(final.work.required,42);
   assert.equal(final.work.stock,8);
+  assert.equal(final.work.schedule.wbs,'REV-02');
+  assert.equal(final.work.schedule.durationDays,3);
+  assert.match(final.work.schedule.start,/^\d{4}-\d{2}-\d{2}$/);
   if (skipField) {
-    assert.deepEqual(received, [...Array(3).fill('56900000003'),...Array(second ? 1 : 3).fill('56900000004')]);
-    assert.ok(!final.cases[0].steps.some(s=>s.stage.startsWith('FIELD_')));
+    assert.deepEqual(received, [...Array(3).fill('56900000003'),...Array(second ? 0 : 2).fill('56900000004')]);
+    assert.ok(!final.cases[0].steps.some(s=>s.stage.startsWith('FIELD_') || s.stage==='REPORT_REVIEW'));
   }
   if (skipField && second) {
     assert.ok(final.closed && final.finished && !final.enabled && !final.claimed && final.canReset);

@@ -90,6 +90,7 @@ function fixtureOptions(env, now = new Date()) {
     'Cada cuenta necesita su propia clave.');
   return {
     databaseName, people, workingHours, required, stock, shortage: required - stock,
+    durationDays: 3,
     date: new Date(Date.parse(local.localDate) + 4 * 86400000).toISOString().slice(0, 10),
     tenantSlug: z.string().regex(/^[a-z0-9-]{2,40}$/).parse(env.WA_DEFAULT_TENANT_SLUG || 'piloto-obra'),
     projectCode, projects, passwords, password,
@@ -193,7 +194,7 @@ async function prepareSite(tx, cfg, tenant, admin, site) {
     calendarJson: { calendar: 'CALENDAR_DAYS', workingHours },
   } });
   await tx.ganttTask.create({ data: {
-    ...scope, planVersionId: baseline.id, wbsCode: cfg.wbs, name: cfg.task, durationDays: 3, predecessorsJson: [],
+    ...scope, planVersionId: baseline.id, wbsCode: cfg.wbs, name: cfg.task, durationDays: cfg.durationDays, predecessorsJson: [],
   } });
   // Keep the weekly import and its audit inside this same transaction. No ERP,
   // notification dispatcher, automation worker, voice or messaging client.
