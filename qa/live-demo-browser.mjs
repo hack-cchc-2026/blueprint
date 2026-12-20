@@ -38,12 +38,10 @@ export default async function liveDemo(page, origin) {
         '👉 Bodega informa 5 unidades de Cerámicos esmaltados. El registro indica 8 unidades. Revisar la diferencia.',
     ),
     CHIEF_DECISION: sent(
-      hello('Claudio') +
-        '*📋 Decisión de jefatura · Edificio Alerce*\n\n📞 *Miguel · Cerámicos esmaltados*\nDisponibilidad en tres días.\n\n📦 *Bodega* · Registro de 8 unidades. Pancho informó 5 unidades (3 unidades menos).\n📋 *Plan semanal* · 42 unidades. Por cubrir según el conteo físico · 37 unidades.\n\n💬 *¿Qué decisión dejamos registrada?*\n1. Revisar el stock de bodega.\n2. Revisar el faltante del plan semanal.\n3. Revisar ambos datos.\n4. Evaluar una propuesta interna.\n5. Dejar en pausa.',
+      '*📋 Decisión de jefatura · Edificio Alerce*\n\n📞 *Miguel · Cerámicos esmaltados*\nDisponibilidad en tres días.\n\n📦 *Bodega* · Registro de 8 unidades. Pancho informó 5 unidades (3 unidades menos).\n📋 *Plan semanal* · 42 unidades. Por cubrir según el conteo físico · 37 unidades.\n\n💬 *¿Qué decisión dejamos registrada?*\n1. Revisar el stock de bodega.\n2. Revisar el faltante del plan semanal.\n3. Revisar ambos datos.\n4. Evaluar una propuesta interna.\n5. Dejar en pausa.',
     ),
     CHIEF_PLAN_ACK: sent(
-      hello('Claudio') +
-        '*Edificio Alerce*\n✅ Registramos tu decisión · Revisar el faltante del plan semanal. El ensayo terminó. ¡Gracias por tu ayuda! 🙌',
+      '*Edificio Alerce*\n✅ Registramos tu decisión · Revisar el faltante del plan semanal. El ensayo terminó. ¡Gracias por tu ayuda! 🙌',
     ),
     WAREHOUSE_KEEPER: sent(
       hello('Pancho') +
@@ -51,10 +49,9 @@ export default async function liveDemo(page, origin) {
         figures +
         '💬 ¿Cuánto material hay disponible físicamente? Avísame si queda alguna guía por ingresar.',
     ),
-    WAREHOUSE_CLARIFY: sent(hello('Pancho') + '*Edificio Alerce*\n💬 ¿Qué cantidad hay físicamente en bodega?'),
+    WAREHOUSE_CLARIFY: sent('*Edificio Alerce*\n💬 ¿Qué cantidad hay físicamente en bodega?'),
     WAREHOUSE_KEEPER_ACK: sent(
-      hello('Pancho') +
-        '*Edificio Alerce*\n✅ Recibimos tu respuesta sobre Cerámicos esmaltados.\nRegistramos 5 unidades en bodega.\n¡Gracias por tu ayuda! 🙌',
+      '*Edificio Alerce*\n✅ Recibimos tu respuesta sobre Cerámicos esmaltados.\nRegistramos 5 unidades en bodega.\n¡Gracias por tu ayuda! 🙌',
     ),
   };
   const steps = record.map((s) => ({
@@ -164,6 +161,7 @@ export default async function liveDemo(page, origin) {
       assert.equal(await heading.getByText(text).count(), 0, text);
   };
   await checkHeader();
+  assert.equal(await page.getByText(/Vista simulada|El agente verifica el stock/).count(), 0);
   assert.equal(await print.count(), 0);
   assert.ok(!(await page.evaluate((k) => JSON.stringify([localStorage, sessionStorage]).includes(k), key)));
   await button(start).click();
@@ -256,6 +254,15 @@ export default async function liveDemo(page, origin) {
   await page.getByText('3/3 respondieron').waitFor();
   await chief.getByText('2', { exact: true }).waitFor();
   await chief.getByText(/Registramos tu decisión/).waitFor();
+  for (const [phone, name] of [
+    [store, 'Pancho'],
+    [chief, 'Claudio'],
+  ]) {
+    const texts = await phone.locator('.dx-demo-out p').allTextContents();
+    assert.equal(texts.length, 3);
+    assert.ok(texts[0].startsWith(hello(name)));
+    assert.ok(texts.slice(1).every((text) => !text.includes('soy el asistente de Dextraba')));
+  }
   assert.equal(await page.locator('.dx-demo-person[data-calling="true"]').count(), 0);
   assert.equal(await page.locator('.dx-demo-flight[data-live="true"]').count(), 0);
   assert.equal(await chat.getByText(record[2].text).count(), 0);
@@ -294,11 +301,16 @@ export default async function liveDemo(page, origin) {
   // Old event text remains intact in storage but omits the former notice on screen.
   const initialMessage = steps[0].message;
   const originalText = initialMessage.text;
+  const oldAck = messages.CHIEF_PLAN_ACK.text;
+  messages.CHIEF_PLAN_ACK.text = hello('Claudio') + oldAck + ' Histórico';
   initialMessage.text =
     originalText.replace('Dextraba.', 'Dextraba. Prueba de coordinación, sin pedido real.') + '\nHistórico';
   await page.getByRole('button', { name: /Actualizado a las/ }).click();
   await store.getByText(/Histórico/).waitFor();
   assert.equal(await store.getByText(/Prueba de coordinación|sin pedido real/).count(), 0);
+  await chief.getByText(/Histórico/).waitFor();
+  assert.equal(await chief.getByText(/Hola Claudio/).count(), 1);
+  messages.CHIEF_PLAN_ACK.text = oldAck;
   initialMessage.text = originalText;
   // A long brief must scroll within its phone and be fully visible in the printed report.
   const brief = steps.find((step) => step.stage === 'WAREHOUSE_KEEPER_ACK');

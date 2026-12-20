@@ -854,7 +854,11 @@ export class SupplyMonitor {
       select: { taskName:true, wbsCode:true, requiredQty:true, erpSummary:true },
       orderBy: { wbsCode:'asc' },
     });
-    const text = supplyMessage(c, rows, c.project.name, target.name, role, stage, body, skipField() ? 'live-demo' : pilot());
+    // A new case starts a fresh chat for each recipient, even after a restart.
+    const followUp = skipField() && c.steps.some(s =>
+      s.channel === 'WHATSAPP' && s.destination === target.phone && accepted.includes(s.status));
+    const text = supplyMessage(c, rows, c.project.name, target.name, role, stage, body,
+      skipField() ? 'live-demo' : pilot(), followUp);
     const old = stepOf(c, stage);
     const step = old
       ? (
@@ -887,6 +891,7 @@ export class SupplyMonitor {
           supply: true,
           supplyStepId: step.id,
           supplyReference: ref,
+          supplyFollowUp: followUp,
           expectedSender: (c.rule.armedModes as Modes).sender,
         },
       );

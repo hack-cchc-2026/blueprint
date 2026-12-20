@@ -81,13 +81,20 @@ function bindQueues() {
     received.push(data.to);
     sentBodies.push(data.message);
     console.log('Simulated WhatsApp',data.to);
-    assert.match(data.message,/👋 Hola/);
+    if (!skipField) assert.match(data.message,/👋 Hola/);
     if (skipField) {
       assert.ok(data.supplyStepId);
-      assert.match(data.message,/^👋 Hola (Pancho|Claudio), soy el asistente de Dextraba\.\n\n\*/);
+      const followUp = received.filter(to=>to===data.to).length > 1;
+      assert.equal(!!data.supplyFollowUp, followUp);
+      if (followUp) {
+        assert.doesNotMatch(data.message,/👋 Hola|soy el asistente de Dextraba/);
+        assert.match(data.message,/^\*/);
+      } else {
+        const name = data.to === '56900000004' ? 'Claudio' : 'Pancho';
+        assert.ok(data.message.startsWith('👋 Hola '+name+', soy el asistente de Dextraba.\n\n*'));
+      }
       assert.doesNotMatch(data.message,/Cristopher|Prueba de coordinación|sin pedido real/i);
       if (data.to === '56900000004') {
-        assert.match(data.message,/Hola Claudio/);
         if (data.supplyReference) {
           assert.ok(dials.length);
           assert.match(data.message,busy ? /Miguel.*Pancho.*8 unidades.*42 unidades.*34 unidades/s
@@ -100,7 +107,6 @@ function bindQueues() {
         return {delivered:true};
       }
       assert.equal(data.to,'56900000003');
-      assert.match(data.message,/Hola Pancho/);
       assert.equal(dials.length,0);
       if (data.supplyReference) {
         assert.ok(received.length<=2);

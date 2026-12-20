@@ -34,7 +34,7 @@ export function weeklyAlertMessage(a: PreventiveAlert) {
 type Row = Pick<PlanningConstraint,'taskName'|'wbsCode'|'requiredQty'|'erpSummary'>;
 type Need = Pick<SupplyCase,'material'|'unit'|'available'|'remaining'>;
 export function supplyMessage(c: Need, rows: Row[], project: string, name: string, role: Role,
-  stage: string, body: string, trial: boolean | 'live-demo') {
+  stage: string, body: string, trial: boolean | 'live-demo', followUp = false) {
   const heading = stage === 'FIELD_CLOSED' ? '✅ Recepción verificada'
     : role === 'FIELD_WORKER' ? '🏗️ Consulta a terreno'
     : role === 'WAREHOUSE_KEEPER' ? '📦 Revisión de bodega'
@@ -42,14 +42,13 @@ export function supplyMessage(c: Need, rows: Row[], project: string, name: strin
     : stage === 'REPORT_REVIEW' ? '⚠️ Alerta de abastecimiento' : '📋 Seguimiento de entrega';
   const greeting = '👋 Hola ' + line(name) + ', soy el asistente de Dextraba.' +
     (trial === true ? ' Prueba de coordinación, sin pedido real.' : '');
+  const intro = trial === 'live-demo' && followUp ? '' : greeting + '\n\n';
   if (stage.startsWith('CHIEF_') && !stage.endsWith('_ACK'))
-    return greeting + '\n\n*📋 Decisión de jefatura · ' + line(project) + '*\n\n' + body;
-  // Both pilots identify the assistant on every turn, including short receipts.
+    return intro + '*📋 Decisión de jefatura · ' + line(project) + '*\n\n' + body;
   if (stage.endsWith('_ACK') || stage.endsWith('_UNRESOLVED') || stage.includes('_CLARIFY')) {
-    const intro = trial ? greeting + '\n\n' : '';
-    return intro + '*' + line(project) + '*\n' + (stage.includes('_CLARIFY') ? '💬 ' : '') + body;
+    return (trial ? intro : '') + '*' + line(project) + '*\n' + (stage.includes('_CLARIFY') ? '💬 ' : '') + body;
   }
-  const header = greeting + '\n\n*' + heading + ' · ' + line(project) + '*';
+  const header = intro + '*' + heading + ' · ' + line(project) + '*';
   if (role === 'SUPPLIER' || stage === 'FIELD_CLOSED' || stage === 'WAREHOUSE_GUIDE' ||
       !['FIELD_WORKER','WAREHOUSE_KEEPER','REPORT_REVIEW'].includes(stage)) return header + '\n\n' + body;
   const parts = rows.slice(0,3).map(r=>'• *Partida* · ' + line(r.wbsCode) + ' · ' + line(r.taskName));

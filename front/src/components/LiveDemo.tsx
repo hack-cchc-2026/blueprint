@@ -121,6 +121,8 @@ function WhatsAppPhone({
     else messages.push({ stage: reply.role, reply });
   }
 
+  // Older rounds stored the greeting on every outbound message.
+  const firstSent = messages.find((m) => m.step?.message)?.stage;
   // Follow new bubbles in this phone only, unless the reader scrolled back.
   const bubbleCount = messages.reduce((count, m) => count + Number(!!m.step?.message) + Number(!!m.reply), 0);
   const [initial] = useState(
@@ -163,8 +165,8 @@ function WhatsAppPhone({
                   <p>
                     {step.message.text
                       .replace(
-                        /^(👋 Hola [^\n]+, soy el asistente de Dextraba\.) Prueba de coordinación, sin pedido real\.(?=\n)/,
-                        '$1',
+                        /^(👋 Hola [^\n]+, soy el asistente de Dextraba\.)(?: Prueba de coordinación, sin pedido real\.)?\n\n/,
+                        stage === firstSent ? '$1\n\n' : '',
                       )
                       .split(/(\*[^*\n]+\*)/)
                       .map((part, i) => (i % 2 ? <strong key={i}>{part.slice(1, -1)}</strong> : part))}
@@ -560,12 +562,9 @@ export function LiveDemo() {
             </div>
           </div>
           <section aria-label="Conversaciones de WhatsApp">
-            <div className="dx-demo-phones-heading">
-              <h2>
-                <MessageCircle size={20} /> WhatsApp
-              </h2>
-              <span>Vista simulada</span>
-            </div>
+            <h2 className="dx-demo-phones-heading">
+              <MessageCircle size={20} /> WhatsApp
+            </h2>
             <div className="dx-demo-phones">
               {chats.map((who) => (
                 <WhatsAppPhone
@@ -672,11 +671,6 @@ export function LiveDemo() {
               </div>
             ))}
           </details>
-          <p>
-            El agente verifica el stock con {people.store.split(' · ')[0]} por WhatsApp. Si falta material, llama al
-            proveedor para consultar disponibilidad y plazos. Después registra la decisión de{' '}
-            {people.chief.split(' · ')[0]} sin hacer pedidos ni modificar el stock.
-          </p>
         </aside>
       </div>
       <div className="dx-demo-footer">

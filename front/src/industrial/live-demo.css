@@ -171,15 +171,8 @@ p.dx-demo-channel,
   border-radius: 7px;
   white-space: pre-wrap;
 }
-.dx-demo-phones-heading {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  color: var(--dx-muted);
-  font-size: 13px;
+.dx-demo .dx-demo-phones-heading {
   margin-bottom: 12px;
-}
-.dx-demo-phones-heading h2 {
   color: var(--dx-ink);
 }
 .dx-demo-phones-heading svg {

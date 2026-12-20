@@ -128,6 +128,24 @@ test('live demo blocks queued jobs for field before looking up the number', asyn
   assert.deepEqual(sent.map(([to]) => to), [store + '@c.us', chief + '@c.us']);
 });
 
+test('live demo accepts reserved follow-ups without repeating the greeting', async t => {
+  configure(t, { HOSTED_PILOT: 'true', SUPPLY_SKIP_FIELD: 'true', SUPPLY_CHIEF_FOLLOWUP: 'true' });
+  const { session, job, sent } = await setup(t);
+  const clarify = { ...job, supplyStepId: 'clarify', supplyFollowUp: true, to: store, supplyReference: stockRef,
+    message: '*Obra*\n💬 ¿Cuánto hay en bodega?' };
+  await assert.rejects(session.send({ ...clarify, supplyFollowUp: false }));
+  await assert.rejects(session.send({ ...clarify, supplyStepId: undefined }));
+  await assert.rejects(session.send({ ...clarify, to: chief }));
+  await assert.rejects(session.send({ ...clarify, message: '*Obra*\nOtro mensaje' }));
+  await session.send(clarify);
+  await session.send({ ...clarify, to: chief, supplyStepId: 'decision', supplyReference: ref,
+    message: '*📋 Decisión de jefatura · Obra*\n\n¿Qué decisión registramos?' });
+  for (const to of [store, chief])
+    await session.send({ ...clarify, to, supplyStepId: 'ack-'+to, supplyReference: undefined,
+      message: '*Obra*\n✅ Recibimos tu respuesta.' });
+  assert.equal(sent.length, 4);
+});
+
 test('pilot checks the resolved number and rechecks the account after lookup', async t => {
   configure(t);
   const { session, client, job, sent } = await setup(t);

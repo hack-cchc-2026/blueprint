@@ -6,6 +6,18 @@ type ReferenceStore = Pick<Redis, 'get' | 'set'>;
 const denied = () => new Error('Operación fuera del piloto de WhatsApp autorizado.');
 const notice = 'Prueba de coordinación, sin pedido real.';
 
+function validLiveMessage(job: WaOutboundJob, chief: string) {
+  if (!job.supplyStepId) return false;
+  if (!job.supplyFollowUp)
+    return /^👋 Hola [\p{L} .'-]{2,60}, soy el asistente de Dextraba\.\n\n\*/u.test(job.message);
+  // Only reserved questions and receipts may continue without the greeting.
+  if (job.supplyReference && job.to === chief)
+    return /^\*📋 Decisión de jefatura · [^*\n]+\*\n\n\S/u.test(job.message);
+  return job.supplyReference
+    ? /^\*[^*\n]+\*\n💬 \S/u.test(job.message)
+    : /^\*[^*\n]+\*\n✅ \S/u.test(job.message);
+}
+
 function phone(value?: string) {
   if (!value || !/^\+[1-9]\d{7,14}$/.test(value)) throw denied();
   return value.slice(1);
@@ -55,7 +67,7 @@ export function supplyPilot(store?: ReferenceStore) {
       if (!active(client) || job.projectId !== projectId || job.chatId != null || job.media != null ||
           !allowed.has(job.to) || typeof job.message !== 'string' ||
           (skipField
-            ? !job.supplyStepId || !/^👋 Hola [\p{L} .'-]{2,60}, soy el asistente de Dextraba\.\n\n\*/u.test(job.message)
+            ? !validLiveMessage(job, chief)
             : !job.message.split('\n', 1)[0].includes('soy el asistente de Dextraba. ' + notice))) {
         throw denied();
       }

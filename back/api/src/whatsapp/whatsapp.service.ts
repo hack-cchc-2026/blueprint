@@ -724,7 +724,7 @@ export class WhatsappService implements OnModuleInit, OnModuleDestroy {
   async sendMessage(
     ctx: AuthUserContext,
     input: unknown,
-    opts?: { supply?:boolean; supplyStepId?: string; supplyReference?: string; expectedSender?:string; skipOperationalSignals?: boolean; forceSim?: boolean; simulationId?: string; dispatchJobId?: string; dispatchSessionId?: string },
+    opts?: { supply?:boolean; supplyStepId?: string; supplyReference?: string; supplyFollowUp?: boolean; expectedSender?:string; skipOperationalSignals?: boolean; forceSim?: boolean; simulationId?: string; dispatchJobId?: string; dispatchSessionId?: string },
   ) {
     const transportMode = this.modes.forRequest(ctx.tenantId, input, opts?.forceSim);
     // Only a server-side simulation can run in a tenant without a WhatsApp session.
@@ -829,6 +829,7 @@ export class WhatsappService implements OnModuleInit, OnModuleDestroy {
       ...(opts?.supply && opts.supplyReference && { supplyReference: opts.supplyReference }),
       // The reply may arrive before the monitor saves the provider job ID.
       ...(pilot() && opts?.supplyStepId && { supplyStepId: opts.supplyStepId }),
+      ...(opts?.supply && opts.supplyFollowUp && { supplyFollowUp: true }),
       tenantId: ctx.tenantId,
       sessionId: state.sessionId,
       requestedByUserId: ctx.userId,
