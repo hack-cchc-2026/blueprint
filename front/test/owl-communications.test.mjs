@@ -196,6 +196,62 @@ test('real missions never accept fabricated replies', async t => {
   assert.ok(records.every(r => r.method === 'GET'));
 });
 
+test('continuous supply rules cannot initiate a second live run from the assistant', async t => {
+  const records = mock(t, ({path}) => {
+    if (path.endsWith('/preview')) return { summary:'Simulación',traces:[] };
+    if (path.endsWith('/catalog')) return catalog;
+    return [{...rule,continuous:true}];
+  });
+  await assert.rejects(prepare('run_automation',admin,{rule:rule.name,mode:'live'}),/continuo/);
+  await assert.rejects(prepare('update_automation',admin,{rule:rule.name,enabled:true}),/Automatizaciones/);
+  assert.ok(records.every(r => r.method === 'GET'));
+  const preview = await prepare('run_automation',admin,{rule:rule.name,mode:'dryRun'});
+  assert.match(preview.text,/Simulación/);
+});
+
+test('pending voice is a call in progress, not an invitation to retry', async t => {
+  const records = mock(t, () => [{id:'voice',projectId:site.id,targetName:'Ana',status:'WAITING_REPLY',
+    currentChannel:'CALL',currentStepIndex:0,channelLadder:['CALL','WHATSAPP'],
+    attempts:[{channel:'CALL',status:'PENDING',channelLabel:'Llamada'}]}]);
+  await assert.rejects(prepare('advance_mission',admin,{mission:'Ana',action:'NO_ANSWER_NEXT_CHANNEL'}),/llamada/);
+  assert.match((await prepare('list_missions',admin,{mission:'Ana'})).text,/fin de la llamada/);
+  assert.ok(records.every(r => r.method === 'GET'));
+});
+
+test('supply cases stay scoped and changed cases require fresh approval', async t => {
+  const item = {id:'z', title:'Acero', projectId:site.id, stage:'REVIEW', updatedAt:'1', detail:'Falta guía',
+    owner:'Bodega', remaining:15, unit:'kg'};
+  const records = mock(t, ({method}) => method === 'POST' ? {} : [item, {...item,id:'x',projectId:'p2',title:'Privado'}]);
+  assert.equal(local('Muestra abastecimiento en la obra Río Norte').name,'list_supply');
+  const summary = await prepare('list_supply',auditor,{});
+  assert.match(summary.text,/15 kg/);
+  assert.doesNotMatch(summary.text,/Privado/);
+  const args = { supply:'Acero', action:'RESUME', reason:'Comprobé la guía' };
+  await assert.rejects(prepare('review_supply',auditor,args),/permiso/);
+  await assert.rejects(prepare('review_supply',admin,{...args,reason:' '}),/reason/);
+  const stale = await prepare('review_supply',admin,args);
+  item.updatedAt = '2';
+  await assert.rejects(stale.execute(),/cambió/);
+  const decision = await prepare('review_supply',member,args);
+  assert.match(decision.text,/Comprobé la guía/);
+  assert.ok(records.every(r => r.method === 'GET' && r.path === '/automations/supply?projectId=p1'));
+  await decision.execute();
+  assert.equal(records.at(-1).path,'/automations/supply/z/action');
+  assert.deepEqual(records.at(-1).body,{action:args.action,reason:args.reason});
+  item.stage = 'CLOSED';
+  await assert.rejects(prepare('review_supply',admin,{...args,action:'CANCEL'}),/cerrada/);
+});
+
+test('pausing a continuous rule never replaces the coordinated preset', async t => {
+  const live = {...rule, projectId:site.id, continuous:true, enabled:true};
+  const records = mock(t, ({method}) => method === 'PATCH' ? {...live,enabled:false} : [live]);
+  await assert.rejects(prepare('update_automation',context('MEMBER','FIELD_WORKER'),{rule:rule.name,enabled:false}),/permiso/);
+  const decision = await prepare('update_automation',member,{rule:rule.name,enabled:false});
+  assert.ok(records.every(r => r.method === 'GET'));
+  await decision.execute();
+  assert.deepEqual(records.at(-1).body,{enabled:false});
+});
+
 test('changing WhatsApp recipient between preview and confirmation cannot redirect an outbound message', async t => {
   const incoming = { projectId:site.id, channel:'WHATSAPP_DM', senderName:'Camila', senderRef:'56922222222@c.us' };
   const requests = mock(t, ({path}) => {

@@ -63,11 +63,12 @@ function localRule(message: string) {
   let action;
   if (verb === 'avisa') {
     const role = what.match(
-      /^(?:por whatsapp )?al? (jefe de obra|jefe de terreno|adquisiciones|bodega|prevencionista)(?: por whatsapp)?$/,
+      /^(?:por whatsapp )?al? (jefe de obra|jefe de terreno|obrero|adquisiciones|bodega|prevencionista)(?: por whatsapp)?$/,
     )?.[1];
     const roles: Record<string, string> = {
       'jefe de obra': 'SITE_CHIEF',
       'jefe de terreno': 'FIELD_CHIEF',
+      obrero: 'FIELD_WORKER',
       adquisiciones: 'PROCUREMENT',
       bodega: 'WAREHOUSE_KEEPER',
       prevencionista: 'HSE_OFFICER',

@@ -27,6 +27,10 @@ test('the assistant uses every signed-in screen API, including multiline calls',
   // LoginPage runs before the assistant mounts. Logout is delegated to App
   // and exercised through the assistant's confirmation in the browser suite.
   for (const name of ['health', 'login', 'registerTenant', 'logout']) screen.delete('api.' + name);
+  // One-time supplier calls require an administrator in the tracking panel.
+  assert.ok(screen.has('api.supplyTrialCall'));
+  assert.ok(!assistant.has('api.supplyTrialCall'));
+  screen.delete('api.supplyTrialCall');
   assert.ok(screen.has('api.aiStatus') && screen.has('api.planningSimulate'));
   assert.deepEqual([...screen].filter((name) => !assistant.has(name)).sort(), []);
 });

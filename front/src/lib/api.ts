@@ -306,7 +306,9 @@ async function rotateTokens(session: Session, signal: AbortSignal) {
   return renewed.accessToken as string;
 }
 
-async function fetchAuthorized(path: string, options: RequestInit = {}, defaultHeaders: Record<string, string> = {}): Promise<{ res: Response; signal: AbortSignal }> {
+type AuthorizedOptions = RequestInit & { skipAuthRetry?: boolean };
+
+async function fetchAuthorized(path: string, {skipAuthRetry, ...options}: AuthorizedOptions = {}, defaultHeaders: Record<string, string> = {}): Promise<{ res: Response; signal: AbortSignal }> {
   const session = currentSession();
   const signal = options.signal ? AbortSignal.any([options.signal, lifetime.signal]) : lifetime.signal;
   const headers = { ...defaultHeaders, ...options.headers };
@@ -319,7 +321,7 @@ async function fetchAuthorized(path: string, options: RequestInit = {}, defaultH
     });
   };
   let res = await send(session?.accessToken);
-  if (res.status === 401 && session && (!path.startsWith('/auth/') || path === '/auth/me')) {
+  if (!skipAuthRetry && res.status === 401 && session && (!path.startsWith('/auth/') || path === '/auth/me')) {
     signal.throwIfAborted();
     const current = currentSession();
     let access = current?.accessToken;
@@ -381,7 +383,7 @@ export class ApiError extends Error {
   }
 }
 
-export async function request<T>(path: string, options: RequestInit = {}): Promise<T> {
+export async function request<T>(path: string, options: AuthorizedOptions = {}): Promise<T> {
   // The browser sets the multipart boundary when sending FormData.
   const headers = options.body instanceof FormData ? undefined : { 'Content-Type': 'application/json' };
   const { res, signal } = await fetchAuthorized(path, options, headers);
@@ -605,7 +607,9 @@ export const api = {
           detail?: string;
         }>;
       }>;
-    }>('/voice/status', { headers: trialKey ? { 'X-Voice-Trial-Key': trialKey } : {} }),
+    }>('/voice/status', trialKey ? {
+      headers: { 'X-Voice-Trial-Key': trialKey }, cache:'no-store', redirect:'error',
+    } : {}),
   voiceCall: (payload: {
     transportMode?: 'real' | 'sim';
     requestId?: string;
@@ -837,6 +841,17 @@ export const api = {
       method: 'DELETE',
     }),
   automationsCatalog: () => request<AutomationCatalogResponse>('/automations/catalog'),
+  supplyCases: (projectId: string) =>
+    request<SupplyCase[]>('/automations/supply?projectId=' + encodeURIComponent(projectId)),
+  supplyTrialCall: (missionId: string, trialKey: string) =>
+    request<{missionId:string; status:string}>('/automations/missions/' + encodeURIComponent(missionId) + '/trial-call', {
+      method:'POST', headers:{'X-Voice-Trial-Key':trialKey}, body:'{}',
+      skipAuthRetry:true, cache:'no-store', redirect:'error', signal:AbortSignal.timeout(45_000),
+    }),
+  supplyAction: (id: string, action: 'CANCEL' | 'RESUME' | 'VERIFY_RECEIPT', reason: string) =>
+    request('/automations/supply/' + encodeURIComponent(id) + '/action', {
+      method: 'POST', body: JSON.stringify({ action, reason }),
+    }),
   listAutomations: (projectId?: string) =>
     request<AutomationRuleItem[]>(
       `/automations${projectId ? `?projectId=${encodeURIComponent(projectId)}` : ''}`,
@@ -1017,6 +1032,8 @@ export interface StarterTemplateItem {
 }
 
 export interface AutomationCatalogResponse {
+  modes?: Partial<Record<'CALL' | 'WHATSAPP' | 'EMAIL', 'real' | 'sim'>>;
+  senders?: Partial<Record<'CALL' | 'WHATSAPP', string | null>>;
   triggers: CatalogBlockItem[];
   conditions: CatalogBlockItem[];
   actions: CatalogBlockItem[];
@@ -1033,6 +1050,7 @@ export interface AutomationRuleItem {
   name: string;
   description: string | null;
   enabled: boolean;
+  continuous?: boolean;
   isStarter: boolean;
   starterKey: string | null;
   respectWorkingHours: boolean;
@@ -1050,6 +1068,7 @@ export interface UpsertAutomationPayload {
   name: string;
   description?: string | null;
   enabled?: boolean;
+  continuous?: boolean;
   respectWorkingHours?: boolean;
   trigger: AutomationStepItem;
   conditions: AutomationStepItem[];
@@ -1074,7 +1093,39 @@ export interface StepExecutionTraceItem {
   simulatedPreviews?: string[];
 }
 
+export interface SupplyCase {
+  id: string;
+  simulated?: boolean;
+  trialReady?: boolean;
+  trialDestination?: string | null;
+  needsReceiptVerification?: boolean;
+  projectId: string;
+  ruleId: string;
+  missionId: string | null;
+  constraintIds: string[];
+  stage: 'CHECK_STOCK' | 'CONTACT_SUPPLIER' | 'VALIDATE_COMMITMENT' | 'TRACK_RECEIPT' |
+    'VERIFY' | 'CLOSED' | 'REVIEW' | 'CANCELLED';
+  title: string;
+  remaining: number;
+  unit: string;
+  owner: string;
+  priority?: number;
+  priorityReason?: string;
+  detail: string;
+  nextCheckAt: string | null;
+  proposal: { promisedDate: string; evidence: string; quantity: string; time: string; simulated?: boolean } | null;
+  folio: string | null;
+  steps: Array<{ stage: string; channel: string; status: string; detail: string; evidence?: string | null; createdAt: string }>;
+  updatedAt: string;
+}
+
 export interface AutomationRunResult {
+  supplyPreview?: Array<{
+    title: string; remaining: number; unit: string;
+    participants: Array<{
+      role: string; name: string; phone: string; channel: string; mode: string; reason: string | null;
+    }>;
+  }>;
   projectRuns?: Array<Pick<AutomationRunHistoryItem, 'projectId' | 'projectName' | 'itemsEvaluated' |
     'itemsMatched' | 'mode' | 'status' | 'missionsCreated' | 'summary'> & { runId: string }>;
   runId: string;
@@ -1545,6 +1596,7 @@ export const PROJECT_ROLE_TEXT: Record<string, string> = {
   HSE_OFFICER: 'Prevencionista de Riesgos',
   WAREHOUSE_KEEPER: 'Bodeguero',
   PROCUREMENT: 'Adquisiciones',
+  FIELD_WORKER: 'Obrero',
   OPERATOR: 'Operador de Máquina',
   AUDITOR_ITO: 'Auditor / ITO',
 };

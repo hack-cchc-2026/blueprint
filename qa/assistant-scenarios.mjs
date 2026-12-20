@@ -325,6 +325,12 @@ export const scenarios = {
     ],
     ['list_runs', '¿Qué ejecuciones de automatizaciones se han registrado en CORD-01?', 'answer'],
     ['list_missions', '¿Qué gestiones de contacto están esperando respuesta en CORD-01?', 'answer'],
+    ['list_supply', 'Muestra el seguimiento de abastecimiento en la obra CORD-01', 'answer', /Cordillera/i],
+    [
+      'review_supply',
+      'Cancela el seguimiento de abastecimiento QA-SALDO-813 en CORD-01 por el motivo «La entrega está duplicada».',
+      'missing',
+    ],
     ['advance_mission', 'Cancela la gestión de contacto con identificador QA-MISION-813 en CORD-01', 'missing'],
     ['channel_status', '¿Está conectado y operativo el canal de WhatsApp?', 'answer', /WhatsApp/],
     ['channel_status.calls', '¿El canal de llamadas está habilitado para llamar?', 'answer', /Llamadas/i],

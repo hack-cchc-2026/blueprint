@@ -93,3 +93,16 @@ test('dismissing the prompt invalidates a late response', async (t) => {
   });
   await assert.rejects(plan('Aviso de presupuesto', controller), /abort/i);
 });
+
+test('a weekly notice for an obrero targets the field worker, never the machine operator', async t => {
+  t.mock.method(globalThis, 'fetch', () => assert.fail('Unexpected network request'));
+  const rule = await planAutomation('Si faltan materiales, avisa al obrero por WhatsApp.', 'local-a',
+    projects, false, {
+      triggers:[{type:'WEEKLY_PLAN_SHORTAGE',tokens:[],defaultParams:{minShortageQty:1}}],
+      actions:[{type:'NOTIFY_INTERNAL_ROLE',tokens:[],defaultParams:{projectRole:'OPERATOR',channel:'CALL',messageTemplate:''}}],
+      templates:[],conditions:[],
+    }, [], new AbortController().signal);
+  assert.equal(rule.actions[0].params.projectRole,'FIELD_WORKER');
+  assert.equal(rule.actions[0].params.channel,'WHATSAPP');
+  assert.equal(rule.enabled,false);
+});

@@ -281,9 +281,9 @@ export function App() {
       await loadWorkspaceData(true, true);
     }
     // Detail panels own their query state. Only reload the affected panel.
-    if ((['planning','decisions'].includes(activeTab) && /^(planning|weekly|lookahead)_/.test(action)) ||
+    if ((['planning','decisions'].includes(activeTab) && /^(planning|weekly|lookahead)_|^review_supply$/.test(action)) ||
         (activeTab === 'contacts' && action.includes('contact')) ||
-        (activeTab === 'automations' && /automation|mission/.test(action)) ||
+        (activeTab === 'automations' && /automation|mission|review_supply/.test(action)) ||
         (isFullBleed && /call|whatsapp|channel/.test(action))) {
       refreshView(value => value + 1);
     }
