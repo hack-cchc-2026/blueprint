@@ -6,6 +6,9 @@ const {
   computeIsoWeekNumber,
 } = require('../api/dist/planning/lookahead.service');
 
+const { AutomationsService } = require('../api/dist/automations/automations.service');
+const { ContactsService } = require('../api/dist/contacts/contacts.service');
+
 function createMockDependencies() {
   const plansTable = [];
   const templatesTable = [];
@@ -14,7 +17,7 @@ function createMockDependencies() {
   const auditEntries = [];
 
   const project = {
-    id: 'proj_cord',
+    id: 'proj_cord', status: 'ACTIVE',
     tenantId: 'ten_andes',
     code: 'CORD-01',
     name: 'Conjunto Cordillera',
@@ -25,10 +28,40 @@ function createMockDependencies() {
     ],
   };
 
+  // The current projection, building revisions and mission reservations share
+  // the same transaction. Keep returned values detached like the real client.
+  let state = null;
   const prisma = {
+    $transaction: async fn => fn(prisma),
+    auditCounter: { upsert: async () => ({}) },
+    hseAlert: { findMany: async () => [] },
+    notificationRule: { findFirst: async () => null },
+    userProjectRole: { findFirst: async ({ where }) => {
+      const user = (await prisma.user.findMany()).find(u => u.id === where.userId);
+      return user ? { user } : null;
+    } },
+    lookaheadLibrary: { findUnique: async () => null },
+    lookaheadState: {
+      create: async ({ data }) => { assert.equal(state, null); state = structuredClone(data); },
+      update: async ({ data }) => Object.assign(state, structuredClone(data)),
+      updateMany: async ({ where, data }) => {
+        if (!state || state.version !== where.version) return { count: 0 };
+        Object.assign(state, structuredClone(data));
+        return { count: 1 };
+      },
+      findFirst: async ({ where }) => state && state.tenantId === where.tenantId &&
+        (!where.planId || where.planId === state.planId) ? structuredClone(state) : null,
+      findMany: async () => state ? [structuredClone(state)] : [],
+    },
+    missionAttempt: { create: async ({ data }) => {
+      const m = missionsTable.find(m => m.id === data.missionId);
+      const attempt = { ...data, id: 'a-' + m.id, createdAt: new Date() };
+      m.attempts.push(attempt);
+      return attempt;
+    } },
     project: {
       findFirst: async ({ where }) =>
-        where.id === project.id && where.tenantId === project.tenantId ? project : null,
+        where.id === project.id && where.tenantId === project.tenantId ? { ...project, lookaheadState: state } : null,
     },
     projectBuilding: {
       findFirst: async ({ where }) =>
@@ -141,6 +174,16 @@ function createMockDependencies() {
       },
     },
     lookaheadPlan: {
+      upsert: async ({where, create, update}) => plansTable.some(p => p.id === create.id)
+        ? prisma.lookaheadPlan.update({ where, data: update })
+        : prisma.lookaheadPlan.create({ data: create }),
+      updateMany: async ({ where, data }) => {
+        const plan = plansTable.find(p => p.id === where.id && p.tenantId === where.tenantId &&
+          p.projectId === where.projectId && +p.updatedAt === +where.updatedAt);
+        if (!plan) return { count: 0 };
+        Object.assign(plan, structuredClone(data), { updatedAt: new Date(+plan.updatedAt + 1) });
+        return { count: 1 };
+      },
       create: async ({ data }) => {
         const row = { ...data, createdAt: new Date(), updatedAt: new Date(), project: { name: project.name, code: project.code } };
         plansTable.unshift(row);
@@ -155,7 +198,7 @@ function createMockDependencies() {
         return plansTable[idx];
       },
       findFirst: async ({ where }) =>
-        plansTable.find((p) => p.id === where.id && p.tenantId === where.tenantId) || null,
+        structuredClone(plansTable.find((p) => p.id === where.id && p.tenantId === where.tenantId) || null),
       findMany: async ({ where }) =>
         plansTable.filter((p) => {
           if (p.tenantId !== where.tenantId) return false;
@@ -170,8 +213,19 @@ function createMockDependencies() {
         }),
     },
     agentMission: {
+      findFirst: async ({ where }) => {
+        const m = missionsTable.find(m => Object.entries(where).every(([key, value]) => m[key] === value));
+        return m ? { ...structuredClone(m), project, rule: null } : null;
+      },
+      updateMany: async ({ where, data }) => {
+        const m = missionsTable.find(m => m.id === where.id && m.status === where.status && m.actorUserId === where.actorUserId);
+        if (!m) return { count: 0 };
+        Object.assign(m, data);
+        return { count: 1 };
+      },
       create: async ({ data }) => {
         const m = {
+          currentStepIndex: 0, slaMinutes: 30,
           id: `mis_${missionsTable.length + 1}`,
           ...data,
           createdAt: new Date(),
@@ -219,7 +273,7 @@ function createMockDependencies() {
   const whatsappService = {
     sendMessage: async (_ctx, payload) => {
       sentWhatsapp.push(payload);
-      return { jobId: `wa_${sentWhatsapp.length}` };
+      return { queued: true, jobId: `wa_${sentWhatsapp.length}` };
     },
   };
 
@@ -230,8 +284,8 @@ function createMockDependencies() {
     voiceService,
     whatsappService,
     undefined,
-    undefined,
-    undefined,
+    new AutomationsService(prisma, new ContactsService(prisma), governance, { emit() {} },
+      {}, {}, voiceService, whatsappService),
   );
 
   const ctx = {
@@ -339,12 +393,22 @@ test('Lookahead preserves building history, supports N dynamic weeks, editable t
   );
 
   // 4. Activate plan -> launches real AgentMissions independent of global AutomationRules (ruleId === null)
+  const member = { ...ctx, tenantRole: 'MEMBER', projectRoles: [{ projectId: 'proj_cord', role: 'FIELD_CHIEF' }] };
+  await assert.rejects(service.activatePlan(member, plan1.id), { status: 403 });
+  assert.equal(missionsTable.length, 0);
   const activation = await service.activatePlan(ctx, plan1.id);
   assert.equal(activation.plan.status, 'ACTIVE');
   assert.ok(activation.launchedCount >= 3);
   assert.equal(missionsTable.length, activation.launchedCount);
   assert.ok(missionsTable.every((m) => m.ruleId === null && m.lookaheadPlanId === plan1.id));
   assert.ok(sentWhatsapp.length >= 2);
+  assert.ok(sentWhatsapp.every(s => s.transportMode === 'sim'));
+  assert.equal((await service.activatePlan(ctx, plan1.id)).launchedCount, 0);
+  assert.equal(missionsTable.length, activation.launchedCount);
+  assert.notEqual((await service.listPlans(ctx, 'proj_cord'))[0].id, plan1.id);
+  await assert.rejects(service.getControlSummary(ctx, {
+    projectId: 'proj_cord', buildingId: 'bld_sur', planId: plan1.id,
+  }), { status: 404 });
 
   // 5. Control Summary separates Agent-Managed vs Chief-Reminder, quantifies CLP risk, and tracks weekly chart + HITL reprogramming
   let control = await service.getControlSummary(ctx, {
@@ -368,6 +432,7 @@ test('Lookahead preserves building history, supports N dynamic weeks, editable t
   });
   const checkin = await service.triggerWeeklyCheckin(ctx, plan1.id, 1);
   assert.ok(checkin.messageSent.includes('Check-in Cierre Semanal'));
+  assert.equal((await service.triggerWeeklyCheckin(ctx, plan1.id, 1)).launchedCount, 0);
 
   control = await service.getControlSummary(ctx, {
     projectId: 'proj_cord',

@@ -75,8 +75,21 @@ La API usa Vercel AI SDK (`ai` y `@ai-sdk/openai`). Para habilitar la interpreta
 - `GET /api/v1/planning/portfolio` consulta las obras visibles para el usuario.
 - `GET /api/v1/planning/projects/:id` devuelve la primera y la última publicación, las cuentas y el permiso de publicación.
 - `POST /api/v1/planning/projects/:id/plans` recibe [Publication](../back/packages/shared/src/planning/publication.ts) y `expectedVersion` (0 al crear la base). Los pesos son cadenas de enteros y la tasa usa punto decimal. Los datos inválidos reciben una respuesta 422. La publicación incluye calendario, horario de referencia, costo diario, corte, tasa y partidas. Se registra la autoría en la misma transacción. Si otro usuario ya publicó, la API responde 409. Guarda tus cambios pendientes aparte y vuelve a cargar la obra antes de intentarlo de nuevo.
-- `POST /api/v1/planning/lookahead/upload` carga el plan de tres semanas. `POST /api/v1/planning/weekly/upload` carga el plan semanal. Para revisar sin publicar usa `POST /api/v1/planning/weekly/review`. Solo quien administra la obra puede iniciar avisos con `autoDispatch=true`. Consulta [permisos, recepciones y seguimiento](seguimiento-de-obra.md).
+- `POST /api/v1/planning/lookahead/upload` carga un plan Lookahead en CSV o XLSX. `POST /api/v1/planning/weekly/upload` carga el plan semanal. Para revisar sin publicar usa `POST /api/v1/planning/weekly/review`. Solo quien administra la obra puede iniciar avisos con `autoDispatch=true`. Consulta [permisos, recepciones y seguimiento](seguimiento-de-obra.md).
 - `POST /api/v1/planning/projects/:id/simulate` calcula escenarios. `POST /api/v1/planning/projects/:id/decisions` registra decisiones.
+
+### Seguimiento de Lookahead
+
+La carga admite `buildingId` y `startDate` opcionales. Usa números de semana del 1 al 53. Un archivo con las semanas 21, 22 y 24 incluye la semana 23 vacía. Con `GET /api/v1/planning/lookahead/plans?projectId=…` se obtiene la revisión vigente. Añade `buildingId` para ver el historial de ese edificio. Editar una revisión anterior conserva la vigente.
+
+Bajo `/api/v1/planning/lookahead/plans/:planId` se puede operar sobre una revisión concreta.
+
+- Usa `POST tasks/:taskId/automations` y `PATCH tasks/:taskId/automations/:id` para preparar las gestiones antes de activar el plan.
+- Con `POST activate` se inicia una misión por gestión habilitada. `POST checkin` recibe `week` como posición dentro del plan. El valor 1 corresponde a la primera semana, por ejemplo la 21. Repetir la activación o el cierre de una misma semana evita un segundo envío.
+- Ambas operaciones requieren administración de obra, operaciones o administración de empresa. Por defecto se simulan. Para enviar en vivo hay que indicar `transportMode: "real"` con el canal habilitado dentro del horario de la obra. La activación se registra una vez por revisión, por lo que para pasar de una simulación a un envío real se debe cargar una revisión nueva.
+- Usa `PATCH tasks/:taskId/completion` con `completionStatus: "DELAYED"`, `delayReason` y `moveToNextWeek: true` para reprogramar una partida.
+
+Consulta `GET /api/v1/planning/lookahead/control?projectId=…&planId=…` para revisar avance por semana, restricciones, gestiones y cierres. La estimación del atraso aplica el costo fijo diario de la obra una vez por día de desplazamiento, aunque se solapen varias partidas.
 
 ## Publicar un plan de obra
 

@@ -41,7 +41,7 @@ export async function currentLookahead(projectId: string) {
 
 export async function lookaheadTask(projectId: string, name: string) {
   const plan = await currentLookahead(projectId);
-  if (!plan) throw new Error('La obra no tiene un plan de tres semanas. Puedes subir uno en CSV o XLSX.');
+  if (!plan) throw new Error('La obra no tiene un plan Lookahead. Puedes subir uno en CSV o XLSX.');
   const task = findOne(plan.tasks, name, t => [t.wbsCode, t.name, t.id], 'partida');
   return { plan, task };
 }

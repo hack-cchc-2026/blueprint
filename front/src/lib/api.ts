@@ -657,17 +657,19 @@ export const api = {
     ),
   listLookaheadTemplates: () =>
     request<LookaheadChecklistTemplate[]>('/planning/lookahead/templates'),
-  listLookaheadPlans: (projectId?: string) =>
+  listLookaheadPlans: (projectId?: string, buildingId?: string) =>
     request<LookaheadPlanRecord[]>(
-      `/planning/lookahead/plans${projectId ? `?projectId=${encodeURIComponent(projectId)}` : ''}`,
+      `/planning/lookahead/plans${projectId ? `?projectId=${encodeURIComponent(projectId)}` : ''}` +
+      (projectId && buildingId ? `&buildingId=${encodeURIComponent(buildingId)}` : ''),
     ),
-  createBathroomDemoPlan: (projectId: string) =>
+  createBathroomDemoPlan: (projectId: string, buildingId?: string) =>
     request<LookaheadPlanRecord>('/planning/lookahead/demo-bathroom', {
       method: 'POST',
-      body: JSON.stringify({ projectId }),
+      body: JSON.stringify({ projectId, buildingId }),
     }),
-  uploadLookaheadPlan: async (projectId: string, file: File) => {
+  uploadLookaheadPlan: async (projectId: string, file: File, buildingId?: string) => {
     const form = new FormData();
+    if (buildingId) form.append('buildingId', buildingId);
     form.append('projectId', projectId);
     form.append('file', file);
     const { res, signal } = await fetchAuthorized('/planning/lookahead/upload', {
@@ -1780,7 +1782,7 @@ export interface LookaheadTask {
   owner?: string;
   id: string;
   wbsCode: string;
-  weekNumber: 1 | 2 | 3;
+  weekNumber: number;
   name: string;
   zone: string;
   plannedStart: string;
@@ -1805,6 +1807,9 @@ export interface LookaheadErpProjectSummary {
 }
 
 export interface LookaheadPlanRecord {
+  startWeekNumber?: number;
+  buildingId?: string;
+  buildingName?: string;
   hseBlocks?: string[];
   version?: number;
   updatedBy?: string;

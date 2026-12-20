@@ -88,7 +88,11 @@ async function missionQuestions(db: PrismaService, input: ReplyScope): Promise<Q
   const open = await db.agentMission.findMany({
     where: {
       tenantId, projectId: projectId ?? { not: null }, project: { status: 'ACTIVE' },
-      rule: { enabled: true, continuous: false }, simulated: false, currentChannel: 'WHATSAPP',
+      OR: [
+        { rule: { enabled: true, continuous: false } },
+        { ruleId: null, entityType: { in: ['LOOKAHEAD_TASK', 'LOOKAHEAD_CHECKIN'] }, lookaheadPlan: { tenantId, status: 'ACTIVE' } },
+      ],
+      simulated: false, currentChannel: 'WHATSAPP',
       status: 'WAITING_REPLY', targetPhone: { not: null }, nextRetryAt: { gte: capturedAt },
     },
     select: {

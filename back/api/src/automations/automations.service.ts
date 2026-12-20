@@ -1617,6 +1617,26 @@ export class AutomationsService implements OnModuleInit, OnModuleDestroy {
     return { summary, failed: status === 'FAILED' };
   }
 
+  private async missionSourceActive(m: AgentMission & { rule?: { enabled: boolean; projectId: string | null } | null }) {
+    if (m.rule) return m.rule.enabled && (!m.rule.projectId || m.rule.projectId === m.projectId);
+    if (!m.projectId || m.ruleId || !m.lookaheadPlanId ||
+        !['LOOKAHEAD_TASK', 'LOOKAHEAD_CHECKIN'].includes(m.entityType)) return false;
+    return Boolean(await this.prisma.lookaheadPlan.findFirst({
+      where: { tenantId: m.tenantId, projectId: m.projectId, id: m.lookaheadPlanId, status: 'ACTIVE' },
+      select: { id: true },
+    }));
+  }
+
+  async startLookaheadMission(ctx: AuthUserContext, missionId: string) {
+    const claimed = await this.prisma.agentMission.updateMany({
+      where: { id: missionId, tenantId: ctx.tenantId, actorUserId: ctx.userId, status: 'LOOKAHEAD_READY',
+        ruleId: null, lookaheadPlanId: { not: null } },
+      data: { status: 'IN_PROGRESS', nextRetryAt: null },
+    });
+    if (!claimed.count) return;
+    return this.executeMissionCurrentStep({ ctx, missionId, autoSimulateReply: false });
+  }
+
   private async executeMissionCurrentStep(params: {
     ctx: AuthUserContext;
     missionId: string;
@@ -1627,8 +1647,7 @@ export class AutomationsService implements OnModuleInit, OnModuleDestroy {
       where: { id: missionId, tenantId: ctx.tenantId },
       include: { project: true, rule: true },
     });
-    if (!m?.projectId || !m.project || m.project.status !== 'ACTIVE' || !m.rule?.enabled ||
-        (m.rule.projectId && m.rule.projectId !== m.projectId)) {
+    if (!m?.projectId || !m.project || m.project.status !== 'ACTIVE' || !await this.missionSourceActive(m)) {
       return this.stopMission(missionId, 'La obra o la regla ya no está activa.', 'CANCELLED');
     }
     authorizeProjectAccess(ctx, m.projectId, 'write');
@@ -1639,6 +1658,12 @@ export class AutomationsService implements OnModuleInit, OnModuleDestroy {
     const { tenantId, projectId } = m;
     for (let index = m.currentStepIndex; index < ladder.length; index++) {
       const channel = ladder[index];
+      if (m.lookaheadPlanId && !m.simulated && channel !== 'ESCALATE_INTERNAL') {
+        const mode = channel === 'WHATSAPP' ? this.whatsappService?.getTransportMode(tenantId)
+          : channel === 'CALL' ? this.voiceService?.getTransportMode(tenantId) : this.emailChannel.getStatus().transportMode;
+        if (mode !== 'real' || !evaluateWorkingHoursWindow(new Date(), m.project.workingHoursJson as WorkingHoursPolicy).withinWindow)
+          return this.stopMission(m.id, 'Revisa horario y canal antes de contactar desde Lookahead.');
+      }
       const position = { currentStepIndex: index, currentChannel: channel };
       if (channel === 'ESCALATE_INTERNAL') {
         return this.finishMission(ctx, m, index, 'ESCALATED',
@@ -1656,7 +1681,7 @@ export class AutomationsService implements OnModuleInit, OnModuleDestroy {
         recipient: recipient || 'Sin dirección registrada', outboundPayload: message,
       };
       if (m.targetUserId && await this.optedOut(tenantId, m.targetUserId,
-        (m.rule.triggerJson as unknown as AutomationTriggerConfig).type, channel)) {
+        m.rule ? (m.rule.triggerJson as unknown as AutomationTriggerConfig).type : 'OPEN_SCHEDULE_CONSTRAINT', channel)) {
         await this.prisma.missionAttempt.create({ data: {
           ...attempt, status: 'SKIPPED', responseSummary: 'El responsable desactivó el aviso por este canal.',
         } });
@@ -1840,6 +1865,7 @@ export class AutomationsService implements OnModuleInit, OnModuleDestroy {
     if (!m) throw new NotFoundException('Gestión no encontrada.');
     if (!m.projectId) throw new ForbiddenException();
     authorizeProjectAccess(ctx, m.projectId, 'write');
+    if (m.lookaheadPlanId) assertManager(ctx, m.projectId);
     const { action } = input;
     if (m.rule?.continuous) throw new ConflictException('Gestiona este caso desde Seguimiento de obra.');
     if (m.status !== 'WAITING_REPLY') throw new BadRequestException('La gestión no espera una respuesta.');
@@ -1861,7 +1887,7 @@ export class AutomationsService implements OnModuleInit, OnModuleDestroy {
     if (action === 'SIMULATE_CONTACT_REPLY' && !inbound && !m.simulated) {
       throw new BadRequestException('No puedes simular una respuesta en un canal real.');
     }
-    if (action !== 'CANCEL' && action !== 'SIMULATE_CONTACT_REPLY' && m.rule?.respectWorkingHours &&
+    if (action !== 'CANCEL' && action !== 'SIMULATE_CONTACT_REPLY' && (m.rule?.respectWorkingHours || (m.lookaheadPlanId && !m.simulated)) &&
         !evaluateWorkingHoursWindow(new Date(), m.project?.workingHoursJson as WorkingHoursPolicy).withinWindow) {
       throw new BadRequestException('La obra está fuera de horario.');
     }
@@ -1878,8 +1904,7 @@ export class AutomationsService implements OnModuleInit, OnModuleDestroy {
     if (!claim.count) throw new ConflictException('La gestión cambió. Actualiza e inténtalo otra vez.');
     try {
       if (action === 'CANCEL') return await this.stopMission(m.id, 'Cancelada manualmente.', 'CANCELLED');
-      if (!await this.recipientStillActive(m) || m.project?.status !== 'ACTIVE' || !m.rule?.enabled ||
-          (m.rule.projectId && m.rule.projectId !== m.projectId)) {
+      if (!await this.recipientStillActive(m) || m.project?.status !== 'ACTIVE' || !await this.missionSourceActive(m)) {
         return await this.stopMission(m.id, 'Cambió el destinatario, la obra o la regla.', 'CANCELLED');
       }
       const latest = m.attempts[0];
@@ -2172,6 +2197,23 @@ export class AutomationsService implements OnModuleInit, OnModuleDestroy {
           });
         }
       }
+      // Recover a committed activation that was interrupted before its first queue claim.
+      const ready = await this.prisma.agentMission.findMany({
+        where: { status: 'LOOKAHEAD_READY', nextRetryAt: { lte: now } }, take: 25, orderBy: { nextRetryAt: 'asc' },
+      });
+      for (const mission of ready) {
+        if (mission.status !== 'LOOKAHEAD_READY') continue;
+        try {
+          const actor = mission.actorUserId && await this.resolveSystemContext(mission.tenantId, mission.actorUserId);
+          if (!actor || !mission.projectId) throw new ForbiddenException();
+          authorizeProjectAccess(actor, mission.projectId, 'write');
+          assertManager(actor, mission.projectId);
+          await this.startLookaheadMission(actor, mission.id);
+        } catch {
+          await this.prisma.agentMission.updateMany({ where: { id: mission.id, status: 'LOOKAHEAD_READY' },
+            data: { status: 'CANCELLED', nextRetryAt: null, resolvedAt: now, outcomeSummary: 'Revisa la activación de Lookahead.' } });
+        }
+      }
       const pending = await this.prisma.agentMission.findMany({
         where: { status: 'WAITING_REPLY', nextRetryAt: { lte: now } },
         orderBy: { nextRetryAt: 'asc' }, take: 25,
@@ -2184,13 +2226,13 @@ export class AutomationsService implements OnModuleInit, OnModuleDestroy {
         if (m.rule?.continuous) continue;
         const where = { id: m.id, status: 'WAITING_REPLY', updatedAt: m.updatedAt };
         try {
-          if (!m.actorUserId || !m.projectId || !m.rule?.enabled || m.project?.status !== 'ACTIVE' ||
-              (m.rule.projectId && m.rule.projectId !== m.projectId)) {
+          if (!m.actorUserId || !m.projectId || m.project?.status !== 'ACTIVE' || !await this.missionSourceActive(m)) {
             throw new ForbiddenException();
           }
           const ctx = await this.resolveSystemContext(m.tenantId, m.actorUserId);
           if (!ctx) throw new ForbiddenException();
           authorizeProjectAccess(ctx, m.projectId, 'write');
+          if (m.lookaheadPlanId) assertManager(ctx, m.projectId);
           if (!m.simulated && m.currentChannel === 'CALL') {
             const latest = m.attempts[0];
             if (!latest || latest.channel !== 'CALL' || latest.stepIndex !== m.currentStepIndex) {
@@ -2205,7 +2247,7 @@ export class AutomationsService implements OnModuleInit, OnModuleDestroy {
             await this.reconcileWhatsapp(ctx, m, m.attempts[0], now);
             continue;
           }
-          if (m.rule.respectWorkingHours &&
+          if ((m.rule?.respectWorkingHours || (m.lookaheadPlanId && !m.simulated)) &&
               !evaluateWorkingHoursWindow(now, m.project.workingHoursJson as WorkingHoursPolicy).withinWindow) {
             await this.prisma.agentMission.updateMany({ where, data: { nextRetryAt: retryAt } });
             continue;

@@ -37,8 +37,10 @@ function fixture() {
       assert.equal(where.currentChannel, 'WHATSAPP');
       assert.equal(where.simulated, false);
       assert.equal(where.project.status, 'ACTIVE');
-      assert.equal(where.rule.enabled, true);
-      assert.equal(where.rule.continuous, false);
+      assert.equal(where.OR[0].rule.enabled, true);
+      assert.equal(where.OR[0].rule.continuous, false);
+      assert.equal(where.OR[1].lookaheadPlan.tenantId, tenantId);
+      assert.equal(where.OR[1].lookaheadPlan.status, 'ACTIVE');
       assert.equal(select.attempts.take, 1);
       assert.equal(select.attempts.orderBy[0].createdAt, 'desc');
       return standard.filter(m => typeof where.projectId !== 'string' || m.projectId === where.projectId);

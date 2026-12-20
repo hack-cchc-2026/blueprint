@@ -22,7 +22,7 @@ function state(t: LookaheadTask) {
 async function unchanged(id: string, preview?: LookaheadPlanRecord) {
   const now = await currentLookahead(id);
   if (preview?.id !== now?.id || preview?.version !== now?.version) {
-    throw new Error('Cambió el plan de tres semanas. Revisa la versión actual antes de continuar.');
+    throw new Error('Cambió el plan Lookahead. Revisa la versión actual antes de continuar.');
   }
 }
 
@@ -36,7 +36,7 @@ async function importPlan(ctx: Context, name: string | undefined, demo: boolean)
     : 'Plan bloqueado por seguridad · ') + blocks.join(', '));
   return {
     text: 'Cargar ' + (file ? '«' + file.name + '»' : 'la demostración de terminación de baño') +
-      ' como plan de tres semanas de ' + p.name + '.' +
+      ' como plan Lookahead de ' + p.name + '.' +
       (current ? ' Reemplazará el plan actual «' + current.title + '» y sus restricciones.' : ''),
     animation: 'blueprint',
     execute: async () => {
@@ -70,13 +70,13 @@ const target = { ...scope, restriction: ref.describe('Título de la restricción
 const lookahead = /\b(?:lookahead|(?:3|tres) semanas)\b/;
 
 export const lookaheadTools: Tool[] = [
-  tool('lookahead_list', 'Plan de tres semanas. Filtra por partida, estado, semana y responsable. Especifica task para ver su checklist y sugerencias.', z.object({
-    project, task: task.optional(), week: z.number().int().min(1).max(3).optional(),
+  tool('lookahead_list', 'Plan Lookahead. Filtra por partida, estado, semana y responsable. Especifica task para ver su checklist y sugerencias.', z.object({
+    project, task: task.optional(), week: z.number().int().min(1).max(53).optional(),
     owner: ref.optional(), status: z.enum(['lista', 'pendiente', 'bloqueada']).optional(),
   }), async (ctx, a) => {
     const p = ctx.project(a.project);
     const plan = await currentLookahead(p.id);
-    if (!plan) return { text: p.name + ' no tiene un plan de tres semanas.', path: link(p.id) };
+    if (!plan) return { text: p.name + ' no tiene un plan Lookahead.', path: link(p.id) };
     const selected = a.task && findOne(plan.tasks, a.task, t => [t.wbsCode, t.name, t.id], 'partida');
     const tasks = plan.tasks.filter(t => (!selected || t.id === selected.id) &&
       (!a.week || t.weekNumber === a.week) && (!a.status || state(t) === a.status) &&
@@ -98,7 +98,7 @@ export const lookaheadTools: Tool[] = [
   }, (_, n) => {
     if ((lookahead.test(n) || /checklist/.test(n)) && !/\b(?:carga|sube|crea|agrega|actualiza|aprueba|rechaza|libera|genera|sugiere|cambia|importa|plantillas?|demo|verifica)\b/.test(n)) {
       return {
-        task: wbs(n), week: Number(/semana (\d)/.exec(n)?.[1]) || undefined,
+        task: wbs(n), week: Number(/semana (\d{1,2})\b/.exec(n)?.[1]) || undefined,
         status: /bloquead[ao]s/.test(n) ? 'bloqueada' : /pendientes/.test(n) ? 'pendiente' : /listas/.test(n) ? 'lista' : undefined
       };
     }
@@ -113,15 +113,15 @@ export const lookaheadTools: Tool[] = [
     };
   }, (_, n) => /plantillas? (?:de |del )?(?:checklist|restricciones|lookahead)/.test(n) ? {} : undefined),
 
-  tool('lookahead_demo', 'Cargar la demostración de baño como plan de tres semanas. Sustituye el plan actual.', z.object({ project }),
+  tool('lookahead_demo', 'Cargar la demostración de baño como plan Lookahead. Sustituye el plan actual.', z.object({ project }),
     (ctx, a) => importPlan(ctx, a.project, true), (_, n) =>
     /^(?:carga|crea|instala)\b/.test(n) && /(?:demo|ejemplo).*bano|bano.*(?:demo|ejemplo)/.test(n) ? {} : undefined),
 
-  tool('lookahead_upload', 'Reemplazar el plan de tres semanas con el adjunto CSV o XLSX.', z.object({ project }),
+  tool('lookahead_upload', 'Reemplazar el plan Lookahead con el adjunto CSV o XLSX.', z.object({ project }),
     (ctx, a) => importPlan(ctx, a.project, false), (_, n) =>
     /^(?:sube|carga|importa)\b/.test(n) && lookahead.test(n) ? {} : undefined),
 
-  tool('lookahead_mode', 'Cambiar modalidad de una partida del plan de tres semanas.', z.object({
+  tool('lookahead_mode', 'Cambiar modalidad de una partida del plan Lookahead.', z.object({
     ...scope, mode: z.enum(['POR_LA_CASA', 'SUBCONTRATISTA']),
   }), async (ctx, a) => {
     const e = await edit(ctx, a);
@@ -138,7 +138,7 @@ export const lookaheadTools: Tool[] = [
     if (/^(?:cambia|pasa)\b/.test(n) && mode && wbs(n)) return { task: wbs(n), mode };
   }),
 
-  tool('lookahead_suggest', 'Generar y guardar sugerencias de restricciones para revisión en una partida del plan de tres semanas.', z.object(scope), async (ctx, a) => {
+  tool('lookahead_suggest', 'Generar y guardar sugerencias de restricciones para revisión en una partida del plan Lookahead.', z.object(scope), async (ctx, a) => {
     const e = await edit(ctx, a);
     return {
       text: e.title + '\nGenerar sugerencias y guardarlas como pendientes de revisión.', animation: 'idea', execute: async () => {
