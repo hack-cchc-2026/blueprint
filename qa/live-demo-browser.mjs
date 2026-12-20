@@ -77,7 +77,7 @@ export default async function liveDemo(page, origin) {
         canReset: true,
         created: at,
         finished: true,
-        connected: false,
+        connected: true,
         cases: [{ stage: 'REVIEW', owner: 'Jefatura', steps }],
         calls: [{ status: 'completed', at, summary: 'Disponibilidad en tres días, entre las 09:00 y las 12:00.' }],
       });
@@ -104,6 +104,7 @@ export default async function liveDemo(page, origin) {
   assert.equal(await button('Finalizar seguimiento').count(), 0);
   assert.equal(await page.getByText('Borrador de jefatura').count(), 0);
   await page.getByText('Ensayo cerrado', { exact: true }).waitFor();
+  await page.getByText('WhatsApp siguió vinculado al cerrar el ensayo.').waitFor();
   assert.deepEqual(posts, ['start']);
   assert.equal(await page.locator('.dx-demo img').count(), 0);
   assert.ok(
@@ -120,6 +121,7 @@ export default async function liveDemo(page, origin) {
   }
   const reset = 'Reiniciar ensayo';
   await button(reset).click();
+  await page.getByText(/WhatsApp conservará su sesión/).waitFor();
   await button('Cancelar').click();
   assert.deepEqual(posts, ['start']);
   await button(reset).click();

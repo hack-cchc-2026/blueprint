@@ -108,6 +108,7 @@ export function LiveDemo() {
     let timer: number;
     const began = Date.now();
     async function read() {
+      let delay = 4000;
       try {
         if (archive) {
           const prior = await demoRequest(key, 'previous', signal);
@@ -127,6 +128,7 @@ export function LiveDemo() {
         setSnapshot({ data, replies, updated: new Date().toISOString() });
         setError('');
         if (data.closed) return;
+        if (data.enabled && !document.hidden) delay = 1500;
       } catch (e) {
         if (signal.aborted) return;
         if (restarting && Date.now() - began < 15000) {
@@ -143,7 +145,7 @@ export function LiveDemo() {
           return;
         }
       }
-      if (!signal.aborted) timer = window.setTimeout(read, 4000);
+      if (!signal.aborted) timer = window.setTimeout(read, delay);
     }
     void read();
     return () => {
@@ -419,6 +421,11 @@ export function LiveDemo() {
           )}
         </div>
         <aside>
+          {!archive && d.closed && d.connected && (
+            <p className="dx-demo-channel">
+              <CheckCircle2 size={16} /> WhatsApp siguió vinculado al cerrar el ensayo.
+            </p>
+          )}
           {active && (
             <div className="dx-demo-channel">
               <h2>
@@ -522,7 +529,7 @@ export function LiveDemo() {
             <h2>{buttonText(action)}</h2>
             <p>
               {action === 'reset'
-                ? 'Se guardará el informe anterior y se preparará una nueva ronda de una hora para los mismos cuatro participantes. El seguimiento quedará desactivado. Si WhatsApp perdió la conexión, podrás vincularlo aquí.'
+                ? 'Se guardará el informe y se preparará otra hora de ensayo con los mismos cuatro participantes. WhatsApp conservará su sesión. El agente esperará a que actives el seguimiento.'
                 : action === 'pause'
                   ? 'El cierre es definitivo para este ensayo. Podrás consultar las respuestas y el informe.'
                   : action === 'start'
