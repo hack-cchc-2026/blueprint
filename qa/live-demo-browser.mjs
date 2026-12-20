@@ -120,7 +120,17 @@ export default async function liveDemo(page, origin) {
   await page.getByRole('dialog').getByRole('button', { name: start }).click();
   await page.locator('.dx-demo-stock').getByText('2 cajas', { exact: true }).waitFor();
   const chat = page.getByRole('region', { name: 'Respuestas del equipo' });
-  await chat.getByText('2 cajas', { exact: true }).waitFor();
+  const phones = chat.getByRole('region');
+  assert.equal(await phones.count(), 3);
+  const [field, store, chief] = [contact.field, contact.store, contact.chief].map((name) =>
+    chat.getByRole('region', { name, exact: true }),
+  );
+  await field.getByText('2 cajas', { exact: true }).waitFor();
+  await store.getByText(record[1].text).waitFor();
+  await store.getByText(record[2].text, { exact: true }).waitFor();
+  await chief.getByText('Sin mensajes todavía').waitFor();
+  assert.equal(await field.getByText(record[1].text).count(), 0);
+  assert.equal(await store.getByText('2 cajas', { exact: true }).count(), 0);
   await chat.getByText('Resumen para Tomás').waitFor();
   await chat.getByText('¿Cuánto falta en terreno?').waitFor();
   await page.getByText('2/4 respondieron').waitFor();
@@ -147,7 +157,9 @@ export default async function liveDemo(page, origin) {
     cases: [{ stage: 'REVIEW', owner: 'Jefatura', steps }],
     calls: [{ status: 'completed', at, summary: 'Disponibilidad en tres días, entre las 09:00 y las 12:00.' }],
   });
-  await chat.getByText('¿Qué quieres revisar?').waitFor();
+  await chief.getByText('¿Qué quieres revisar?').waitFor();
+  await chief.getByText('3', { exact: true }).waitFor();
+  assert.equal(await chat.getByText('¿Qué quieres revisar?').count(), 1);
   assert.equal(await chat.getByText(record[3].text).count(), 0);
   await page.locator('.dx-demo-call').getByText(record[3].text).waitFor();
   await page.getByText('4/4 respondieron').waitFor();
@@ -173,11 +185,26 @@ export default async function liveDemo(page, origin) {
   for (const width of [1360, 390]) {
     await page.setViewportSize({ width, height: 900 });
     assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), String(width));
+    const boxes = await Promise.all([field, store, chief].map((phone) => phone.boundingBox()));
+    const axis = width === 1360 ? 'x' : 'y';
+    assert.ok(boxes[0][axis] < boxes[1][axis] && boxes[1][axis] < boxes[2][axis]);
     const panel = await page.locator('.dx-demo').boundingBox();
     assert.ok(panel.width > width * 0.9, 'The demo should fill the page at ' + width);
     if (process.env.QA_DEMO_SCREENSHOTS)
       await page.screenshot({ path: process.env.QA_DEMO_SCREENSHOTS + '-' + width + '.png', fullPage: true });
   }
+  // A long brief must scroll within its phone and be fully visible in the printed report.
+  const brief = steps.find((step) => step.stage === 'CHIEF_DECISION');
+  const original = brief.detail;
+  brief.detail = 'Informe de jefatura\n' + 'Revisar el faltante de terreno.\n'.repeat(35);
+  await page.getByRole('button', { name: /Actualizado a las/ }).click();
+  await chief.getByText(/Informe de jefatura/).waitFor();
+  const isScrollable = (node) => node.scrollHeight > node.clientHeight;
+  assert.ok(await chief.getByRole('list').evaluate(isScrollable));
+  await page.emulateMedia({ media: 'print' });
+  assert.equal(await chief.getByRole('list').evaluate(isScrollable), false);
+  await page.emulateMedia({ media: 'screen' });
+  brief.detail = original;
   const reset = 'Reiniciar ensayo';
   await button(reset).click();
   await page.getByText(/WhatsApp conservará su sesión/).waitFor();
@@ -188,6 +215,7 @@ export default async function liveDemo(page, origin) {
   await button('Activar seguimiento').waitFor();
   assert.deepEqual(posts, ['start', 'reset']);
   assert.equal(await page.getByText('2 cajas', { exact: true }).count(), 0);
+  assert.equal(await chat.getByText('Sin mensajes todavía').count(), 3);
   assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth));
   if (process.env.QA_DEMO_SCREENSHOTS)
     await page.screenshot({ path: process.env.QA_DEMO_SCREENSHOTS + '-reset.png', fullPage: true });

@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import {
   Building2,
   CheckCheck,
@@ -110,35 +110,64 @@ const messageSummaries: Record<string, string> = {
   WAREHOUSE_KEEPER_ACK: 'Confirmación del reporte de bodega',
 };
 
-function WhatsAppChat({ steps, replies, people, closed }: DemoFeed & { closed: boolean }) {
+const chatRoles = ['field', 'store', 'chief'] as const;
+
+function WhatsAppPhone({
+  steps,
+  replies,
+  people,
+  closed,
+  who,
+}: DemoFeed & {
+  closed: boolean;
+  who: (typeof chatRoles)[number];
+}) {
+  const Icon = icons[who];
+  const [name, role] = people[who].split(' · ');
+  const thread = useRef<HTMLOListElement>(null);
+  const followLatest = useRef(true);
   // The report can be a step ahead of the status snapshot. Keep those replies visible too.
   const messages: { stage: string; step?: DemoStep; reply?: DemoReply }[] = steps
-    .filter((s) => s.channel === 'WHATSAPP')
+    .filter((s) => s.channel === 'WHATSAPP' && participant(s.stage) === who)
     .map((step) => ({ stage: step.stage, step }));
   for (const reply of replies) {
-    if (participant(reply.role) === 'supplier') continue;
+    if (participant(reply.role) !== who) continue;
     const message = messages.find((m) => m.stage === reply.role);
     if (message) message.reply = reply;
     else messages.push({ stage: reply.role, reply });
   }
 
+  // Follow new bubbles in this phone only, unless the reader scrolled back.
+  const bubbleCount = messages.length + messages.filter((m) => m.reply).length;
+  useLayoutEffect(() => {
+    const list = thread.current;
+    if (list && followLatest.current) list.scrollTop = list.scrollHeight;
+  }, [bubbleCount]);
+
   return (
-    <section className="dx-demo-chat" aria-label="Respuestas del equipo">
+    <section className="dx-demo-chat" aria-label={people[who]}>
       <header>
-        <MessageCircle size={23} />
-        <h2>WhatsApp</h2>
-        <span>Vista simulada</span>
+        <Icon size={36} />
+        <div>
+          <h3>{name}</h3>
+          <span>{role}</span>
+        </div>
       </header>
       {!messages.length && (
         <p className="dx-demo-empty">
-          <MessagesSquare size={30} />
-          {closed ? 'El ensayo terminó sin respuestas.' : 'Las respuestas aparecerán aquí cuando el equipo conteste.'}
+          <MessagesSquare size={28} />
+          {closed ? 'Sin mensajes en este ensayo' : 'Sin mensajes todavía'}
         </p>
       )}
-      <ol>
+      <ol
+        ref={thread}
+        aria-label={`Mensajes de ${name}`}
+        onScroll={(event) => {
+          const list = event.currentTarget;
+          followLatest.current = list.scrollHeight - list.clientHeight - list.scrollTop < 24;
+        }}
+      >
         {messages.map(({ stage, step, reply }) => {
-          const who = participant(stage);
-          const name = people[who].split(' · ')[0];
           const decision = stage.startsWith('CHIEF_RESULT') ? 'CHIEF_NEXT' : 'CHIEF_PLAN';
           const isFinalReply = !replies.some(
             (other) =>
@@ -189,7 +218,7 @@ function WhatsAppChat({ steps, replies, people, closed }: DemoFeed & { closed: b
 }
 
 function AgentMap({ steps, replies, people, calls }: DemoFeed & { calls: DemoStatus['calls'] }) {
-  const roles = ['field', 'store', 'chief', 'supplier'] as const;
+  const roles = [...chatRoles, 'supplier'] as const;
   const answered = new Set(replies.map((r) => participant(r.role)));
   if (calls.some((call) => call.reply)) answered.add('supplier');
   return (
@@ -391,7 +420,11 @@ export function LiveDemo() {
           {work.name}
         </h2>
         <div className="dx-demo-actions">
-          {active && <span role="status" data-live={d.enabled}>{phase}</span>}
+          {active && (
+            <span role="status" data-live={d.enabled}>
+              {phase}
+            </span>
+          )}
           {d.canReset && (
             <button type="button" className={primary} disabled={pending || !!error} onClick={() => setAction('reset')}>
               <RotateCcw size={16} />
@@ -461,7 +494,19 @@ export function LiveDemo() {
               {label(decision.status)}. Seguimiento finalizado.
             </p>
           )}
-          <WhatsAppChat steps={steps} replies={replies} people={people} closed={!active} />
+          <section aria-label="Respuestas del equipo">
+            <div className="dx-demo-phones-heading">
+              <h2>
+                <MessageCircle size={20} /> WhatsApp
+              </h2>
+              <span>Vista simulada</span>
+            </div>
+            <div className="dx-demo-phones">
+              {chatRoles.map((who) => (
+                <WhatsAppPhone key={who} who={who} steps={steps} replies={replies} people={people} closed={!active} />
+              ))}
+            </div>
+          </section>
           {draft && (
             <details open className="dx-demo-draft">
               <summary>Borrador de jefatura</summary>
@@ -566,8 +611,8 @@ export function LiveDemo() {
       </div>
       <div className="dx-demo-footer">
         <span>
-          {!active ? 'Seguimiento finalizado' : 'Cierre previsto el ' + date(d.expires) + ' a las ' + time(d.expires)}{' '}
-          · Hora de Chile
+          {!active ? 'Seguimiento finalizado' : 'Cierre previsto el ' + date(d.expires) + ' a las ' + time(d.expires)} ·
+          Hora de Chile
         </span>
         <button type="button" disabled={pending} onClick={() => refresh((r) => r + 1)}>
           <RefreshCw size={14} /> Actualizado a las {time(updated)}

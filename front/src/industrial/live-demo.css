@@ -109,7 +109,7 @@ p.dx-demo-channel,
 }
 .dx-demo-layout {
   display: grid;
-  grid-template-columns: 57% 43%;
+  grid-template-columns: minmax(0, 1fr) max(346px, 29%);
 }
 .dx-demo-layout > * {
   padding: var(--inset);
@@ -171,38 +171,89 @@ p.dx-demo-channel,
   border-radius: 7px;
   white-space: pre-wrap;
 }
-.dx-demo-chat {
-  background: #e5eeef;
+.dx-demo-phones-heading {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  color: var(--dx-muted);
+  font-size: 13px;
+  margin-bottom: 12px;
+}
+.dx-demo-phones-heading h2 {
   color: var(--dx-ink);
-  border: 1px solid var(--dx-line);
+}
+.dx-demo-phones-heading svg {
+  color: #187156;
+}
+.dx-demo-phones {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: clamp(10px, 1.2cqw, 20px);
+}
+.dx-demo-chat {
+  display: flex;
+  flex-direction: column;
+  height: clamp(460px, 60cqw, 590px);
+  background: #e5eeef radial-gradient(#47697717 1px, transparent 1px) 0 0 / 15px 15px;
+  color: var(--dx-ink);
+  border: 6px solid var(--dx-ink);
+  border-radius: 30px;
+  box-shadow: 0 4px 10px #162e3e1a;
+}
+.dx-demo-chat::before,
+.dx-demo-chat::after {
+  content: '';
+  flex: none;
+  height: 15px;
+  background: var(--dx-ink);
+}
+.dx-demo-chat::before {
+  background: linear-gradient(#597180 0 0) center / 42px 3px no-repeat var(--dx-ink);
+}
+.dx-demo-chat::after {
+  background: linear-gradient(var(--dx-ink) 0 0) center / 32% 4px no-repeat #e5eeef;
 }
 .dx-demo-chat header {
-  padding: 13px 17px;
+  flex: none;
+  padding: 5px 13px 12px;
   background: var(--dx-ink);
   color: white;
 }
 .dx-demo-chat header svg {
-  color: #8ae3c7;
+  color: var(--dx-ink);
+  padding: 8px;
+  background: #ffbb83;
+  border-radius: 50%;
+}
+.dx-demo-chat:nth-child(2) header svg {
+  background: #8ae3c7;
+}
+.dx-demo-chat:nth-child(3) header svg {
+  background: #b4d8f3;
+}
+.dx-demo-chat h3 {
+  font-size: 16px;
+  font-weight: 700;
 }
 .dx-demo-chat header span {
-  margin-left: auto;
   font-size: 13px;
   color: #d8e6eb;
 }
 .dx-demo-empty {
-  min-height: 225px;
+  flex: 1;
   display: grid;
   justify-items: center;
   align-content: center;
   gap: 12px;
   color: var(--dx-muted);
   text-align: center;
-  padding: 24px;
+  padding: 20px;
 }
 .dx-demo-chat ol:not(:empty) {
-  padding: 18px;
-  background-image: radial-gradient(#47697717 1px, transparent 1px);
-  background-size: 15px 15px;
+  flex: 1;
+  overflow-y: auto;
+  scrollbar-width: thin;
+  padding: 14px;
 }
 .dx-demo-chat li {
   display: grid;
@@ -214,8 +265,8 @@ p.dx-demo-channel,
 }
 .dx-demo-bubble {
   position: relative;
-  max-width: 86%;
-  padding: 8px 12px;
+  max-width: 95%;
+  padding: 8px 10px;
   background: white;
   border-radius: 0 10px 10px;
   box-shadow: 0 1px 2px #162e3e26;
@@ -261,6 +312,7 @@ p.dx-demo-channel,
 }
 .dx-demo-out small {
   justify-content: flex-end;
+  flex-wrap: wrap;
 }
 .dx-demo-out small svg {
   color: #1675ae;
@@ -388,12 +440,12 @@ p.dx-demo-channel,
   padding: 12px var(--inset);
   background: #fff4e8;
 }
-@container (max-width: 980px) {
+@container (max-width: 650px) {
   .dx-demo-stock {
     grid-template-columns: 1fr 1fr;
   }
 }
-@container (max-width: 810px) {
+@container (max-width: 1140px) {
   .dx-demo-layout {
     grid-template-columns: minmax(0, 1fr);
   }
@@ -409,6 +461,13 @@ p.dx-demo-channel,
     font-size: 13px;
   }
 }
+@container (max-width: 765px) {
+  .dx-demo-phones {
+    grid-template-columns: minmax(0, 380px);
+    justify-content: center;
+    gap: 20px;
+  }
+}
 @container (max-width: 410px) {
   .dx-demo-map {
     padding: 10px;
@@ -422,9 +481,6 @@ p.dx-demo-channel,
   .dx-demo-person b svg {
     display: none;
   }
-  .dx-demo-bubble {
-    max-width: 95%;
-  }
 }
 @media print {
   body:has(.dx-demo) #root :not(:has(.dx-demo), .dx-demo, .dx-demo *) {
@@ -434,8 +490,24 @@ p.dx-demo-channel,
   .dx-demo-channel {
     display: none !important;
   }
-  .dx-demo-layout {
+  .dx-demo-layout,
+  .dx-demo-phones,
+  .dx-demo-chat {
     display: block;
+  }
+  .dx-demo-chat,
+  .dx-demo-chat ol:not(:empty) {
+    overflow: visible;
+    height: auto;
+  }
+  .dx-demo-chat {
+    border: 0;
+    margin-bottom: 12px;
+    box-shadow: none;
+  }
+  .dx-demo-chat::before,
+  .dx-demo-chat::after {
+    display: none;
   }
   .dx-demo aside {
     border: 0;
