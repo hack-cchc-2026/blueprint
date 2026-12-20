@@ -1,4 +1,3 @@
-import { randomUUID } from 'node:crypto';
 import { sessionAllowed } from '../auth/demo-session';
 import { snapshot } from '@destraba/database';
 import { toPlan } from '../planning/projection';
@@ -50,7 +49,7 @@ import { PrismaService } from '../prisma/prisma.service';
 import { ContactsService } from '../contacts/contacts.service';
 import { HseAlertsService } from '../governance/hse-alerts.service';
 import { GovernanceService } from '../governance/governance.service';
-import { RealtimeEventsService } from '../governance/realtime-events.service';
+import { detectHseCritical, RealtimeEventsService } from '../governance/realtime-events.service';
 import { EmailChannelService } from '../omnichannel/email-channel.service';
 import { RoleSimulatorService } from '../omnichannel/role-simulator.service';
 import { VoiceService } from '../voice/voice.service';
@@ -1511,6 +1510,7 @@ export class AutomationsService implements OnModuleInit, OnModuleDestroy {
     message: string,
     channel: 'CALL' | 'WHATSAPP',
     forceSim: boolean,
+    deferWhatsappReceipt = false,
   ): Promise<ChannelResult> {
     if (channel === 'CALL') {
       const voice = this.voiceService;
@@ -1540,6 +1540,12 @@ export class AutomationsService implements OnModuleInit, OnModuleDestroy {
       return { summary: 'WhatsApp simulado.', simulated: true, reply: sent.simulatedReply?.text };
     }
     const providerJobId = String(sent.jobId);
+    // Publish the attempt before polling. An immediate reply can then be tied
+    // to this exact queue job, without consulting unrelated inbox messages.
+    if (deferWhatsappReceipt) return {
+      simulated: false, pending: true, providerJobId,
+      summary: 'Envío en cola, pendiente de acuse de WhatsApp.',
+    };
     // Once enqueued, a temporary polling failure cannot prove delivery failed.
     const { status } = await wa.waitForSend(ctx, providerJobId).catch(() => ({ status: 'PENDING' }));
     if (status === 'FAILED') throw new Error('Envío fallido.');
@@ -1606,9 +1612,8 @@ export class AutomationsService implements OnModuleInit, OnModuleDestroy {
       }
 
       const recipient = channel === 'EMAIL' ? m.targetEmail : m.targetPhone;
-      const ref = '#D' + randomUUID().slice(0, 8).toUpperCase();
       const message = channel === 'WHATSAPP'
-        ? `Hola ${m.targetName}. ${m.project.name} · ${m.entityTitle}\n${m.objectivePrompt}\nIncluye ${ref} al responder a esta solicitud.`
+        ? `Hola ${m.targetName}. ${m.project.name} · ${m.entityTitle}\n${m.objectivePrompt}`
         : channel === 'EMAIL'
           ? `Estimado/a ${m.targetName}:\n${m.project.name} · ${m.entityTitle}\n${m.objectivePrompt}`
           : m.objectivePrompt + ' No comprometas pagos adicionales ni apruebes sobrecostos.';
@@ -1637,7 +1642,7 @@ export class AutomationsService implements OnModuleInit, OnModuleDestroy {
             summary: mail.transport === 'sim' ? 'Correo simulado.' : 'Correo aceptado por el proveedor.',
           };
         } else {
-          result = await this.sendPhone(ctx, projectId, recipient, message, channel, m.simulated);
+          result = await this.sendPhone(ctx, projectId, recipient, message, channel, m.simulated, true);
         }
       } catch (error) {
         if (error instanceof QueueAcceptanceUnknown) {
@@ -1658,7 +1663,7 @@ export class AutomationsService implements OnModuleInit, OnModuleDestroy {
       const evaluation = reply ? await this.evaluateReply(m, channel, reply) : undefined;
       const summary = evaluation?.summary ?? result.summary;
       const timestamp = new Date().toISOString();
-      await this.prisma.missionAttempt.create({
+      const recorded = await this.prisma.missionAttempt.create({
         data: {
           ...attempt, providerJobId: result.providerJobId,
           status: result.pending ? 'PENDING' : evaluation
@@ -1674,7 +1679,7 @@ export class AutomationsService implements OnModuleInit, OnModuleDestroy {
       if (evaluation?.achieved) {
         return this.finishMission(ctx, { ...m, simulated }, index, 'ACHIEVED', summary, evaluation.extractedData);
       }
-      await this.prisma.agentMission.update({
+      const waiting = await this.prisma.agentMission.update({
         where: { id: missionId },
         data: {
           ...position, status: 'WAITING_REPLY', simulated,
@@ -1686,6 +1691,14 @@ export class AutomationsService implements OnModuleInit, OnModuleDestroy {
         tenantId, projectId, projectName: m.project.name, type: 'mission_updated',
         title: `${m.targetName} · ${m.entityTitle}`, detail: summary,
       });
+      if (channel === 'WHATSAPP' && !simulated && result.providerJobId && this.whatsappService) {
+        const receipt = await this.whatsappService.waitForSend(ctx, result.providerJobId).catch(() => null);
+        if (receipt?.status === 'SENT' || receipt?.status === 'FAILED') {
+          const confirmed = await this.reconcileWhatsapp(ctx, waiting, recorded, new Date(), receipt.status);
+          if (confirmed && receipt.status === 'FAILED') continue;
+          if (confirmed) return { summary: confirmed };
+        }
+      }
       return { summary };
     }
     return this.stopMission(missionId, 'No quedan canales disponibles para obtener una respuesta.');
@@ -1757,7 +1770,7 @@ export class AutomationsService implements OnModuleInit, OnModuleDestroy {
     missionId: string,
     input: z.infer<typeof AdvanceMissionSchema>,
     expectedVersion?: Date,
-    inbound = false,
+    inbound?: { attemptId: string; capturedAt: Date; externalId?: string },
   ) {
     const m = await this.prisma.agentMission.findFirst({
       where: { id: missionId, tenantId: ctx.tenantId },
@@ -1771,6 +1784,18 @@ export class AutomationsService implements OnModuleInit, OnModuleDestroy {
     authorizeProjectAccess(ctx, m.projectId, 'write');
     const { action } = input;
     if (m.status !== 'WAITING_REPLY') throw new BadRequestException('La gestión no espera una respuesta.');
+    if (inbound) {
+      const latest = m.attempts[0];
+      if (m.simulated || m.currentChannel !== 'WHATSAPP' || latest?.id !== inbound.attemptId)
+        throw new ConflictException('Cambió la consulta de WhatsApp.');
+      // The inbox has retained this reply. Only a positive receipt can release it.
+      if (latest.status === 'PENDING') return;
+      if (!['WAITING_REPLY', 'REPLIED_INCOMPLETE'].includes(latest.status))
+        throw new ConflictException('La consulta de WhatsApp ya no admite respuestas.');
+      if (inbound.externalId && Array.isArray(latest.transcriptJson) &&
+          latest.transcriptJson.some(entry => entry && typeof entry === 'object' && !Array.isArray(entry) &&
+            entry.externalId === inbound.externalId)) return;
+    }
     if (m.attempts[0]?.status === 'PENDING' && action !== 'CANCEL' && !inbound) {
       throw new ConflictException('Espera el acuse del proveedor antes de avanzar.');
     }
@@ -1826,7 +1851,10 @@ export class AutomationsService implements OnModuleInit, OnModuleDestroy {
           data: {
             status: outcome.achieved ? 'REPLIED_ACHIEVED' : 'REPLIED_INCOMPLETE',
             responseSummary: outcome.summary,
-            transcriptJson: [...transcript, { role: 'user', text: reply, timestamp: new Date().toISOString() }],
+            transcriptJson: [...transcript, {
+              role: 'user', text: reply, timestamp: (inbound?.capturedAt ?? new Date()).toISOString(),
+              ...(inbound?.externalId && { externalId: inbound.externalId }),
+            }],
           },
         });
         if (outcome.achieved) {
@@ -1863,9 +1891,53 @@ export class AutomationsService implements OnModuleInit, OnModuleDestroy {
     }
   }
 
+  // Match only the latest real attempt inside its reply window. A shared inbox
+  // must check every active project before attributing a direct message.
+  async openWhatsappQuestion(input: {
+    tenantId: string; projectId?: string; fromPhone: string; capturedAt: Date; reference?: string;
+  }) {
+    const { tenantId, projectId, fromPhone, capturedAt, reference } = input;
+    if (!Number.isFinite(+capturedAt) || !fromPhone || +capturedAt > Date.now() + 1000) return;
+    const endOfSecond = new Date(Math.floor(+capturedAt / 1000) * 1000 + 999);
+    const open = await this.prisma.agentMission.findMany({
+      where: {
+        tenantId, projectId: projectId ?? { not: null }, project: { status: 'ACTIVE' },
+        rule: { enabled: true }, simulated: false, currentChannel: 'WHATSAPP',
+        status: 'WAITING_REPLY', targetPhone: { not: null }, nextRetryAt: { gte: capturedAt },
+      },
+      select: {
+        id: true, actorUserId: true, projectId: true, targetPhone: true, currentStepIndex: true,
+        updatedAt: true, nextRetryAt: true,
+        attempts: {
+          orderBy: [{ createdAt: 'desc' }, { id: 'desc' }], take: 1,
+          select: { id: true, channel: true, stepIndex: true, status: true, recipient: true,
+            providerJobId: true, createdAt: true, outboundPayload: true },
+        },
+      },
+    });
+    let match: { attemptId: string; missionId: string; actorUserId: string; projectId: string; updatedAt: Date } | undefined;
+    for (const m of open) {
+      const a = m.attempts[0];
+      if (!m.projectId || !m.actorUserId || !m.nextRetryAt || m.nextRetryAt < capturedAt ||
+          normalizeDigits(m.targetPhone) !== fromPhone || a?.channel !== 'WHATSAPP' ||
+          a.stepIndex !== m.currentStepIndex || normalizeDigits(a.recipient) !== fromPhone ||
+          !a.providerJobId || !['PENDING', 'WAITING_REPLY', 'REPLIED_INCOMPLETE'].includes(a.status) ||
+          a.createdAt > endOfSecond ||
+          (reference && !a.outboundPayload.toUpperCase().match(/#D[A-F0-9]{8}\b/g)?.includes(reference))) continue;
+      if (match) return 'ambiguous' as const;
+      match = { attemptId: a.id, missionId: m.id, actorUserId: m.actorUserId,
+        updatedAt: m.updatedAt, projectId: m.projectId };
+    }
+    return match;
+  }
+
   async handleInboundWhatsappReply(params: {
     tenantId: string;
     projectId?: string | null;
+    capturedAt?: Date;
+    missionAttemptId?: string;
+    externalId?: string;
+    sharedInbox?: boolean;
     chatId: string;
     isGroup?: boolean;
     fromPhone: string;
@@ -1873,31 +1945,21 @@ export class AutomationsService implements OnModuleInit, OnModuleDestroy {
   }): Promise<boolean> {
     const { tenantId, projectId, text, chatId } = params;
     const digits = normalizeDigits(params.fromPhone);
-    if (!projectId || params.isGroup || !digits || chatId !== digits + '@c.us') return false;
-    // The outbound message asks the contact to echo a per-attempt code.
-    // A shared phone number alone is never enough to infer which job they mean.
+    if (params.isGroup || !digits || chatId !== digits + '@c.us' || !text.trim() || detectHseCritical(text)) return false;
     const refs = text.toUpperCase().match(/#D[A-F0-9]{8}\b/g);
-    if (!refs || refs.length !== 1) return false;
-    const open = await this.prisma.agentMission.findMany({
-      where: {
-        tenantId, projectId, simulated: false, currentChannel: 'WHATSAPP',
-        status: 'WAITING_REPLY', targetPhone: { not: null },
-      },
-      include: { attempts: { orderBy: [{ createdAt: 'desc' }, { id: 'desc' }], take: 1 } },
+    if ((refs?.length ?? 0) > 1) return false;
+    const capturedAt = params.capturedAt ?? new Date();
+    const match = await this.openWhatsappQuestion({
+      tenantId, projectId: params.sharedInbox ? undefined : projectId ?? undefined,
+      fromPhone: digits, capturedAt, reference: refs?.[0],
     });
-    const matches = open.filter(m => {
-      const a = m.attempts[0];
-      return normalizeDigits(m.targetPhone) === digits && a?.channel === 'WHATSAPP'
-        && a.stepIndex === m.currentStepIndex && a.outboundPayload.includes(refs[0]);
-    });
-    if (matches.length !== 1) return false;
-    const [match] = matches;
-    if (!match.actorUserId) return false;
+    if (!match || match === 'ambiguous' || (projectId && projectId !== match.projectId) ||
+        (params.missionAttemptId && match.attemptId !== params.missionAttemptId)) return false;
     const ctx = await this.resolveSystemContext(tenantId, match.actorUserId);
     if (!ctx) return false;
-    await this.transition(ctx, match.id, {
+    await this.transition(ctx, match.missionId, {
       action: 'SIMULATE_CONTACT_REPLY', replyText: text,
-    }, match.updatedAt, true);
+    }, match.updatedAt, { attemptId: match.attemptId, capturedAt, externalId: params.externalId });
     return true;
   }
 
@@ -1919,8 +1981,9 @@ export class AutomationsService implements OnModuleInit, OnModuleDestroy {
     ctx: AuthUserContext, mission: AgentMission,
     attempt: { id: string; createdAt: Date; providerJobId: string | null },
     now: Date,
+    immediate?: 'SENT' | 'FAILED',
   ) {
-    const outcome = attempt.providerJobId && this.whatsappService
+    const outcome = immediate ? { status: immediate } : attempt.providerJobId && this.whatsappService
       ? await this.whatsappService.getSendStatus(ctx, attempt.providerJobId).catch(() => null)
       : null;
     const delivered = outcome?.status === 'SENT';
@@ -1931,20 +1994,52 @@ export class AutomationsService implements OnModuleInit, OnModuleDestroy {
         : 'Sin acuse de WhatsApp. Verifica el envío antes de reintentar.';
     // Only a definitive failure can advance to another channel. On a timeout
     // the provider might have delivered the message, so stop for manual review.
-    await this.prisma.$transaction(async tx => {
+    const updated = await this.prisma.$transaction(async tx => {
       const claimed = await tx.agentMission.updateMany({
-        where: { id: mission.id, status: 'WAITING_REPLY', updatedAt: mission.updatedAt },
+        where: { id: mission.id, tenantId: ctx.tenantId, status: 'WAITING_REPLY', updatedAt: mission.updatedAt,
+          currentChannel: 'WHATSAPP', attempts: { some: { id: attempt.id, status: 'PENDING' } } },
         data: expired
           ? { status: 'FAILED', nextRetryAt: null, resolvedAt: now, outcomeSummary: summary }
+          : immediate && rejected ? { status: 'PROCESSING', nextRetryAt: null }
           : { nextRetryAt: new Date(now.getTime() + (delivered ? mission.slaMinutes * 60_000
             : rejected ? 0 : RETRY_INTERVAL_MS)) },
       });
       if (claimed.count && (delivered || rejected || expired)) {
-        await tx.missionAttempt.update({
+        return tx.missionAttempt.update({
           where: { id: attempt.id, status: 'PENDING' },
           data: { status: delivered ? 'WAITING_REPLY' : rejected ? 'FAILED' : 'UNKNOWN', responseSummary: summary },
+          select: { updatedAt: true },
         });
       }
+    });
+    if (!updated) return;
+    if (delivered && mission.projectId && mission.targetPhone) {
+      await this.releaseWhatsappReply(ctx.tenantId, mission.projectId, mission.targetPhone, attempt, updated.updatedAt)
+        .catch(() => this.logger.warn('Revisa la respuesta de WhatsApp vinculada al acuse.'));
+    }
+    return summary;
+  }
+
+  private async releaseWhatsappReply(
+    tenantId: string, projectId: string, phone: string, attempt: { id: string; createdAt: Date }, acknowledged: Date,
+  ) {
+    const fromPhone = normalizeDigits(phone);
+    const chatId = fromPhone + '@c.us';
+    // Only a direct text already tagged by the inbox with this attempt can
+    // qualify. Multiple replies can be contradictory and require review.
+    const replies = await this.prisma.siteEvent.findMany({
+      where: {
+        tenantId, projectId, channel: 'WHATSAPP_DM', senderRef: chatId, isHseCritical: false,
+        externalId: { not: null }, createdAt: { gte: attempt.createdAt, lte: acknowledged },
+        extractedJson: { path: ['missionAttemptId'], equals: attempt.id },
+      },
+      select: { externalId: true, capturedAt: true, rawText: true },
+      take: 2,
+    });
+    if (replies.length !== 1 || !replies[0].externalId) return;
+    await this.handleInboundWhatsappReply({
+      tenantId, projectId, fromPhone, chatId, sharedInbox: true, missionAttemptId: attempt.id,
+      text: replies[0].rawText, capturedAt: replies[0].capturedAt, externalId: replies[0].externalId,
     });
   }
 

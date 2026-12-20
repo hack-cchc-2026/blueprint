@@ -423,6 +423,18 @@ export class WhatsappService implements OnModuleInit, OnModuleDestroy {
     const senderRef = (msg.isGroup && msg.author) || msg.from;
     // LIDs and group identifiers are not telephone numbers.
     const digits = /^(\d+)@c\.us$/.exec(senderRef)?.[1];
+    const capturedAt = new Date(msg.timestampIso);
+    const refs = msg.body?.toUpperCase().match(/#D[A-F0-9]{8}\b/g);
+    const sharedInbox = !projectId;
+    const question = !msg.isGroup && digits && msg.body?.trim() && !msg.media && (refs?.length ?? 0) <= 1 &&
+        !detectHseCritical(msg.body)
+      ? await this.automationsService?.openWhatsappQuestion?.({
+          tenantId, projectId, fromPhone: digits, capturedAt, reference: refs?.[0],
+        }) : undefined;
+    const ambiguous = question === 'ambiguous' || (refs?.length ?? 0) > 1;
+    const missionAttemptId = question && question !== 'ambiguous' ? question.attemptId : undefined;
+    if (question && question !== 'ambiguous') projectId = question.projectId;
+    const route = { capturedAt, missionAttemptId, sharedInbox, externalId: msg.externalId };
     const matchedUser = digits ? await this.prisma.user.findFirst({
       where: { tenantId, isActive: true, phone: { in: [digits, `+${digits}`] } },
       select: { fullName: true },
@@ -432,9 +444,18 @@ export class WhatsappService implements OnModuleInit, OnModuleDestroy {
     if (typeof this.prisma.siteEvent.findUnique === 'function') {
       const existing = await this.prisma.siteEvent.findUnique({
         where: { tenantId_channel_externalId: { tenantId, channel, externalId: msg.externalId } },
-        select: { id: true, isHseCritical: true, rawText: true, projectId: true, senderName: true },
+        select: { id: true, isHseCritical: true, rawText: true, projectId: true, senderName: true,
+          extractedJson: true, capturedAt: true, senderRef: true },
       });
       if (existing) {
+        const saved = existing.extractedJson as { missionAttemptId?: string } | null;
+        if (missionAttemptId && saved?.missionAttemptId === missionAttemptId && digits &&
+            existing.senderRef === senderRef && existing.projectId === projectId && !existing.isHseCritical) {
+          await this.automationsService?.handleInboundWhatsappReply({
+            ...route, tenantId, projectId, chatId: msg.from, fromPhone: digits,
+            capturedAt: existing.capturedAt, text: existing.rawText,
+          });
+        }
         // Recover an interrupted ingest between storing the message and committing its alert.
         if (existing.isHseCritical) await this.evaluateOperationalSignal({
           tenantId, projectId: existing.projectId, senderName: existing.senderName || 'WhatsApp',
@@ -506,6 +527,12 @@ export class WhatsappService implements OnModuleInit, OnModuleDestroy {
       extracted.media = storedMedia;
     }
 
+    // Keep routing metadata in the inbox, outside the text indexed for search.
+    const metadata = {
+      ...extracted,
+      ...(missionAttemptId && { missionAttemptId }),
+      ...(ambiguous && { replyNeedsReview: true }),
+    };
     const isHse = detectHseCritical(rawText);
     const resolvedSenderName =
       matchedUser?.fullName || (msg.isGroup ? senderRef : msg.chatName) || senderRef;
@@ -521,9 +548,9 @@ export class WhatsappService implements OnModuleInit, OnModuleDestroy {
         senderRef,
         senderName: resolvedSenderName,
         isHseCritical: isHse,
-        extractedJson: Object.keys(extracted).length > 0 ? (extracted as Prisma.InputJsonObject) : undefined,
+        extractedJson: Object.keys(metadata).length ? (metadata as Prisma.InputJsonObject) : undefined,
         rawText,
-        capturedAt: new Date(msg.timestampIso),
+        capturedAt,
       },
     });
 
@@ -541,8 +568,9 @@ export class WhatsappService implements OnModuleInit, OnModuleDestroy {
       });
     }
 
-    if (digits && projectId && !msg.isGroup) {
-      await this.automationsService
+    let correlated = false;
+    if (digits && projectId && !msg.isGroup && !msg.media && !ambiguous && !isHse) {
+      correlated = await this.automationsService
         ?.handleInboundWhatsappReply({
           tenantId,
           projectId,
@@ -550,11 +578,13 @@ export class WhatsappService implements OnModuleInit, OnModuleDestroy {
           isGroup: msg.isGroup,
           fromPhone: digits,
           text: rawText,
+          ...(msg.timestampIso && route),
         })
-        .catch(() => false);
+        .catch(() => false) ?? false;
     }
 
-    await this.evaluateOperationalSignal({
+    const evaluateSignal = (!correlated && !ambiguous) || isHse;
+    if (evaluateSignal) await this.evaluateOperationalSignal({
       tenantId,
       projectId,
       senderName: resolvedSenderName,
@@ -562,7 +592,7 @@ export class WhatsappService implements OnModuleInit, OnModuleDestroy {
       sourceRef: `WA-${msg.externalId.slice(-6)}`,
     }).catch(error => { if (isHse) throw error; });
 
-    if (savedEvent?.id && projectId) {
+    if (savedEvent?.id && projectId && evaluateSignal) {
       void this.automationsService
         ?.triggerByEvent({
           tenantId,
