@@ -32,6 +32,8 @@ export function supplyPilot(store?: ReferenceStore) {
     phone(env.SUPPLY_WAREHOUSE_KEEPER_PHONE),
     phone(env.SUPPLY_SITE_CHIEF_PHONE),
   ]);
+  const chief = phone(env.SUPPLY_SITE_CHIEF_PHONE);
+  const decisions = env.HOSTED_PILOT === 'true' && env.SUPPLY_CHIEF_FOLLOWUP === 'true';
   const utc = env.SUPPLY_PILOT_EXPIRES_AT || '';
   const expiry = Date.parse(utc);
   if (env.SUPPLY_PILOT !== 'true' || !store || !projectId?.trim() ||
@@ -57,7 +59,7 @@ export function supplyPilot(store?: ReferenceStore) {
       if (!active(client) || await directPhone(client, address) !== to) throw denied();
       const refs = text.match(/#D[A-F0-9]{8}\b/gi) || [];
       if (reference !== undefined && (!/^#D[A-F0-9]{8}$/.test(reference) || refs.length ||
-          to === phone(env.SUPPLY_SITE_CHIEF_PHONE))) throw denied();
+          (to === chief && (!decisions || !text.includes('Decisión de jefatura'))))) throw denied();
       if (refs.length && (refs.length !== 1 || !text.endsWith('Incluye ' + refs[0] + ' en tu respuesta.'))) throw denied();
       const ref = reference ?? refs[0]?.toUpperCase();
       if (!ref) return;
@@ -75,7 +77,7 @@ export function supplyPilot(store?: ReferenceStore) {
     // On a new device, recover only the last direct reply to a question
     // that is still pending in both PostgreSQL and this worker's Redis window.
     async recover(client: Client, to: string): Promise<WaInboundJob | null> {
-      if (!active(client) || !allowed.has(to) || to === phone(env.SUPPLY_SITE_CHIEF_PHONE)) return null;
+      if (!active(client) || !allowed.has(to) || (to === chief && !decisions)) return null;
       const raw = await store.get(key('window:' + to));
       if (!raw) return null;
       const { start, end, ref } = JSON.parse(raw);
@@ -96,12 +98,13 @@ export function supplyPilot(store?: ReferenceStore) {
       const refs = msg.body?.toUpperCase().match(/#D[A-F0-9]{8}\b/g) ?? [];
       if (refs.length > 1 || !msg.body?.trim() || !Number.isFinite(msg.timestamp)) return null;
       const from = await directPhone(client, msg.from);
-      if (!from || !allowed.has(from) || from === phone(env.SUPPLY_SITE_CHIEF_PHONE)) return null;
+      if (!from || !allowed.has(from) || (from === chief && !decisions)) return null;
       const raw = await store.get(key('window:' + from));
       const window = raw ? JSON.parse(raw) : null;
       if (window && (!Number.isFinite(window.start) || !Number.isFinite(window.end) ||
           window.end - window.start > 900 || msg.timestamp < window.start || msg.timestamp >= window.end ||
           Date.now() >= window.end * 1000 || (refs.length && refs[0] !== window.ref))) return null;
+      if (from === chief && (!window || refs.length)) return null;
       const ref = window?.ref ?? refs[0];
       if (!ref) return null;
       const claim = await store.get(key(ref));

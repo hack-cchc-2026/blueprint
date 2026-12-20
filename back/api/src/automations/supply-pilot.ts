@@ -1,3 +1,4 @@
+import { chiefEnabled, followupQuestions } from './supply-chief';
 import { ForbiddenException } from '@nestjs/common';
 import type { AuthUserContext } from '../common/tenant-context';
 import type { PrismaService } from '../prisma/prisma.service';
@@ -68,10 +69,14 @@ async function supplyQuestions(db: PrismaService, input: ReplyScope): Promise<Qu
     });
     return step?.destination === '+' + fromPhone ? [{ kind: 'supply', id: step.id, projectId: step.projectId }] : [];
   }
+  const postCall = chiefEnabled();
+  const chief = pilot() && '+' + fromPhone === env.SUPPLY_SITE_CHIEF_PHONE;
+  if (chief && !postCall) return [];
   const matches = await db.supplyStep.findMany({
     where: {
       tenantId, projectId: pilot() ? env.SUPPLY_PROJECT_ID : projectId,
       channel: 'WHATSAPP', destination: '+' + fromPhone, reference: reference || { not: null },
+      ...(chief && {stage:{in:followupQuestions.filter(stage=>stage.startsWith('CHIEF_'))}}),
       status: { in: ['SENDING', 'PENDING', 'SENT', 'DELIVERED'] },
       createdAt: { lte: endOfSecond(capturedAt) },
       deadline: { gte: capturedAt },
@@ -82,14 +87,19 @@ async function supplyQuestions(db: PrismaService, input: ReplyScope): Promise<Qu
         OR: [
           { stage: { in: ['CHECK_STOCK', 'CONTACT_SUPPLIER'] } },
           { stage: 'REVIEW', missionId: null },
+          ...(postCall ? [{stage:'REVIEW',missionId:{not:null},steps:{some:{channel:'CALL',status:'REPLIED'}}}] : []),
         ],
         rule: { enabled: true, continuous: true, armedModes: { path: ['WHATSAPP'], equals: 'real' } },
         ...(pilot() && { ruleId: env.SUPPLY_RULE_ID, constraintIds: { equals: [env.SUPPLY_CONSTRAINT_ID!] } }),
       },
     },
-    select: { id: true, projectId: true, stage: true, coordination: { select: { material: true, unit: true } } },
+    select: { id: true, projectId: true, stage: true, coordination: { select: { material: true, unit: true, missionId:true, stage:true } } },
     take: 2,
   });
+  if (postCall && matches.some(s => {
+    const review = s.coordination.stage === 'REVIEW' && !!s.coordination.missionId;
+    return review !== followupQuestions.includes(s.stage) || (chief && !review);
+  })) return [];
   return matches.map(step => ({ kind: 'supply', ...step }));
 }
 

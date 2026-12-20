@@ -35,3 +35,9 @@ La revisión conserva las preguntas que sigan pendientes dentro de su plazo. Al 
 Una llamada que terminó con estado `busy`, sin conversación ni flujo de audio, admite una segunda marcación únicamente mediante la acción autenticada `POST /retry-busy` y con autorización expresa del operador. El sistema verifica el intento original y registra una segunda reserva única. No hay reintento automático ni nuevo aviso al equipo.
 
 Las variantes `QA_LATE_REPLY=true sh qa/rehearse-hosted.sh` y `QA_BUSY_RETRY=true sh qa/rehearse-hosted.sh` reproducen la respuesta de terreno posterior al aviso y dos solicitudes simultáneas de segundo intento en la red aislada de QA.
+
+## Consultar a jefatura tras la llamada
+
+En el piloto alojado, activar `SUPPLY_CHIEF_FOLLOWUP=true` solo para una obra autorizada. Conservar el UUID del caso y el vencimiento. El trabajador de WhatsApp sigue disponible después de consumirse la reserva de voz. Si el dispositivo se desvincula, escanear el QR desde el mismo remitente. El primer aviso continúa siendo informativo. Solo la nueva pregunta abre una ventana de respuesta para jefatura.
+
+Consultar el [flujo de decisión y las acciones permitidas](../docs/seguimiento-de-obra.md#decisión-de-jefatura-después-de-la-llamada). Ejecutar `QA_CHIEF=true sh qa/rehearse-hosted.sh` en la red de simulación para verificar la aclaración de jefatura, ambas comprobaciones, el informe, la propuesta interna y una única llamada.

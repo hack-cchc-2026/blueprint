@@ -1,3 +1,4 @@
+import { chiefChoice, countOf } from './supply-chief';
 import type { SupplyCase, SupplyStep } from '@destraba/database';
 import { normalized } from '../common/normalized';
 import { assessField, sameUnit, unitLabel } from './supply-policy';
@@ -63,6 +64,8 @@ export function relatedReply(raw: string, stage: string, material: string, unit:
   const text = clean(raw);
   if (!text) return false;
   if (stopRequested(text)) return true;
+  if (stage.startsWith('CHIEF_')) return chiefChoice(text) !== 'UNRELATED' || mentionsMaterial(text,material);
+  if ((stage.startsWith('FIELD_RECHECK') || stage.startsWith('WAREHOUSE_RECOUNT')) && countOf(text,unit)!=null) return true;
   if (mentionsMaterial(text, material)) return true;
   if (
     /^(?:si|no|ok|ya|listo|confirmo|no se|no estoy segur[ao]|no entendi|no entiendo|cuanto|cual|correcto|exacto|asi es|tal cual|puede ser|tal vez|quizas?|no lo se|no me queda claro|quedan pocos|varios|algun[oa]s|poc[oa]s|👍)[?!.]*$/.test(

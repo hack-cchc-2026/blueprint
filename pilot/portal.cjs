@@ -36,6 +36,10 @@ async function attach(app, stop) {
   const wa = service('whatsapp/whatsapp.service','WhatsappService');
   const html = readFileSync(__dirname + '/index.html','utf8');
   const contacts = fixtureOptions(env).people;
+  const {chiefEnabled,followupQuestions} = require('../api/dist/automations/supply-chief');
+  const followup = chiefEnabled();
+  env.SUPPLY_WAREHOUSE_KEEPER_NAME = contacts.WAREHOUSE_KEEPER.name;
+  env.SUPPLY_FIELD_WORKER_NAME = contacts.FIELD_WORKER.name;
   const people = {field:contacts.FIELD_WORKER.name+' · Terreno',store:contacts.WAREHOUSE_KEEPER.name+' · Bodega',
     chief:contacts.SITE_CHIEF.name+' · Jefatura',supplier:contacts.SUPPLIER.name+' · Proveedor'};
   const expires = env.SUPPLY_PILOT_EXPIRES_AT;
@@ -130,12 +134,12 @@ async function attach(app, stop) {
   const initial = await read();
   const active = !expired() && !initial?.stopped;
   env.WA_PENDING_REPLIES = '';
-  if (active && initial?.enabled && !initial.claimed) {
+  if (active && initial?.enabled && (followup || !initial.claimed)) {
     const pending = await db.supplyStep.findMany({where:{
       tenantId:initial.plan.tenantId, projectId:initial.plan.projectId, channel:'WHATSAPP',
-      stage:{in:['FIELD_WORKER','FIELD_CLARIFY','FIELD_CLARIFY_2','WAREHOUSE_KEEPER','WAREHOUSE_CLARIFY','WAREHOUSE_CLARIFY_2']}, status:{in:['SENT','DELIVERED']},
+      stage:{in:['FIELD_WORKER','FIELD_CLARIFY','FIELD_CLARIFY_2','WAREHOUSE_KEEPER','WAREHOUSE_CLARIFY','WAREHOUSE_CLARIFY_2',...(followup ? followupQuestions : [])]}, status:{in:['SENT','DELIVERED']},
       reference:{not:null}, deadline:{gt:new Date()},
-      coordination:{ruleId:initial.plan.ruleId,stage:{in:['CHECK_STOCK','REVIEW']},missionId:null}
+      coordination:{ruleId:initial.plan.ruleId,stage:{in:['CHECK_STOCK','REVIEW']},...(!followup && {missionId:null})}
     },select:{destination:true}});
     env.WA_PENDING_REPLIES = pending.map(s=>s.destination?.replace(/^\+/, '')).filter(Boolean).join(',');
   }
@@ -161,19 +165,20 @@ async function attach(app, stop) {
         cases[0].constraintIds.length!==1 || cases[0].constraintIds[0]!==plan.constraintId)
       throw Error('Scope');
     const replies = cases[0].steps.filter(s=>s.status==='REPLIED' && s.evidence &&
-      ['FIELD_WORKER','FIELD_CLARIFY','FIELD_CLARIFY_2','WAREHOUSE_KEEPER','WAREHOUSE_CLARIFY','WAREHOUSE_CLARIFY_2','SUPPLIER_CALL','SUPPLIER_CALL_RETRY'].includes(s.stage));
+      ['FIELD_WORKER','FIELD_CLARIFY','FIELD_CLARIFY_2','WAREHOUSE_KEEPER','WAREHOUSE_CLARIFY','WAREHOUSE_CLARIFY_2','SUPPLIER_CALL','SUPPLIER_CALL_RETRY',...followupQuestions].includes(s.stage));
     return replies.map(s=>({role:s.stage,text:s.evidence.slice(0,2000)}));
   }
   async function status() {
     const run = await read();
     const closed = expired() || !!run?.stopped;
-    const state = closed || run?.claimed ? {connected:false,status:'OFFLINE',qr:null} : await device();
+    const state = closed || (run?.claimed && !followup) ? {connected:false,status:'OFFLINE',qr:null} : await device();
     const cases = run ? await monitor.list(run.ctx,run.plan.projectId) : [];
     const calls = run ? (await voice.getStatus(run.ctx,key)).recentCalls : [];
-    return {...state,people,sender:env.SUPPLY_WHATSAPP_SENDER.slice(-4),expires,closed,voiceReady,model:voice.liveModel,warning,created:run?.created,
+    return {...state,people,followup,sender:env.SUPPLY_WHATSAPP_SENDER.slice(-4),expires,closed,voiceReady,model:voice.liveModel,warning,created:run?.created,
       enabled:!!run?.enabled && !closed,claimed:!!run?.claimed,
       cases:cases.map(c => ({stage:c.stage,steps:c.steps.map(s=>({stage:s.stage.split('/')[0],
-        status:s.status,channel:s.channel,at:s.createdAt,evidence:!!s.evidence}))})),
+        status:s.status,channel:s.channel,at:s.createdAt,evidence:!!s.evidence,
+        ...(s.stage.startsWith('CHIEF_') && {detail:s.detail})}))})),
       calls:calls.map(c=>({status:c.status,provider:!!c.callSid,stream:!!c.streamSid,
         audioIn:c.logs.some(l=>l.event==='audio.received'),audioOut:c.logs.some(l=>l.event==='audio.sent'),
         summary:c.endedAt?c.summary?.slice(0,500):undefined,reply:c.transcript.some(t=>t.role==='user' && t.text?.trim()),at:c.createdAt,ended:c.endedAt}))};
@@ -199,6 +204,6 @@ async function attach(app, stop) {
       return res.sendStatus(409);
     }
   });
-  return active && !initial?.claimed;
+  return active && (followup || !initial?.claimed);
 }
 module.exports = {attach,authorized,nextAction};

@@ -44,7 +44,7 @@ async function boot() {
   await app.listen(Number(env.PORT), '0.0.0.0');
   if (active) {
     const workerEnv = Object.fromEntries(Object.entries(env).filter(([k]) =>
-      /^(PATH|HOME|NODE_ENV|HOSTED_PILOT|REDIS_URL|PUPPETEER_.*|WA_.*|SUPPLY_(PILOT|PILOT_EXPIRES_AT|WHATSAPP_SENDER|PROJECT_ID|.*_PHONE))$/.test(k)));
+      /^(PATH|HOME|NODE_ENV|HOSTED_PILOT|REDIS_URL|PUPPETEER_.*|WA_.*|SUPPLY_(CHIEF_FOLLOWUP|PILOT|PILOT_EXPIRES_AT|WHATSAPP_SENDER|PROJECT_ID|.*_PHONE))$/.test(k)));
     worker = spawn(process.execPath, ['worker-wa/dist/main.js'], {stdio:'inherit', env:workerEnv});
     worker.once('exit', () => console.log('Worker finalizado.'));
   }

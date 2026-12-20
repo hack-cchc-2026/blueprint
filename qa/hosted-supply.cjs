@@ -17,7 +17,9 @@ Object.assign(env,{
   TWILIO_API_KEY_SID:'SK'+'d'.repeat(32),TWILIO_API_KEY_SECRET:'fixture',TWILIO_ACCOUNT_SID:'AC'+'e'.repeat(32),TWILIO_PHONE_NUMBER:'+56900000005'
 });
 const busy = env.QA_BUSY_RETRY === 'true';
-if (busy) {
+const chief = env.QA_CHIEF === 'true';
+if(chief)env.SUPPLY_CHIEF_FOLLOWUP='true';
+if (busy || chief) {
   env.SUPPLY_ISOLATE_RUN = 'true';
   const schedule = global.setInterval;
   global.setInterval = (fn, ms, ...args) => schedule(fn, ms===5000?750:ms===15000?2000:ms, ...args);
@@ -43,6 +45,22 @@ require('node:child_process').spawn = (exe,args) => {
     received.push(data.to);
     console.log('Simulated WhatsApp',data.to);
     assert.match(data.message,/👋 Hola/);
+    if(chief && dials.length && data.supplyReference){
+      const send = body=>queue.add('reply',{projectCode:'OBRA-01',externalId:crypto.randomUUID(),
+        from:data.to+'@c.us',chatName:'QA',isGroup:false,body,timestampIso:new Date().toISOString()});
+      const answer = data.to.endsWith('4') ?
+        data.message.includes('Resultado de la verificación') ? 'Preparar una propuesta' :
+        data.message.includes('¿Qué acción prefieres') ? 'Ambas' : 'Sí' :
+        data.to.endsWith('3')?'6':'30 unidades';
+      if(answer==='Sí'){
+        assert.match(data.message,/Miguel.*tres días.*8 unidades.*6 unidades.*2 unidades menos.*30 unidades.*42 unidades/s);
+        setTimeout(()=>send('¿Cómo va el partido?'),50);
+      }
+      if(answer==='Preparar una propuesta')assert.match(data.message,/6 unidades.*30 unidades/s);
+      setTimeout(()=>send(answer),650);
+      return {delivered:true};
+    }
+    if(chief && dials.length && !data.supplyReference && data.message.includes('Gracias'))return {delivered:true};
     if(!data.supplyReference && data.to!=='56900000004') {
       assert.match(data.message,/Recibimos tu respuesta.*Gracias/s);
       return {delivered:true};
@@ -70,10 +88,14 @@ require('node:child_process').spawn = (exe,args) => {
       }
       return {delivered:true};
     }
-    assert.match(data.message,/• \*Material\* · Cerámicos esmaltados/);
+    if(!(chief&&data.message.includes('físicamente en bodega')))assert.match(data.message,/• \*Material\* · Cerámicos esmaltados/);
+    if(chief&&data.supplyReference&&data.to.endsWith('3')&&received.filter(n=>n===data.to).length===2){
+      setTimeout(()=>queue.add('reply',{projectCode:'OBRA-01',externalId:crypto.randomUUID(),from:data.to+'@c.us',chatName:'QA',isGroup:false,body:'6',timestampIso:new Date().toISOString()}),650);
+      return {delivered:true};
+    }
     if (data.supplyReference) setTimeout(()=>queue.add('reply',{
       projectCode:'OBRA-01', externalId:crypto.randomUUID(), from:data.to+'@c.us',chatName:'QA',isGroup:false,
-      body:data.to.endsWith('2')?'Faltan 34 unidades de Cerámicos esmaltados en REV-02':late?'Se rompieron dos unidades':'Confirmo stock físico de 8 unidades',
+      body:chief?(data.to.endsWith('2')?'30 unidades': 'Si hay todo disponible'):data.to.endsWith('2')?'Faltan 34 unidades de Cerámicos esmaltados en REV-02':late?'Se rompieron dos unidades':'Confirmo stock físico de 8 unidades',
       timestampIso:new Date().toISOString(),
     }),late && data.to.endsWith('2') ? 38000 : 1000);
     return {delivered:true};
@@ -98,9 +120,9 @@ async function test() {
   const r=await Promise.all([call('start','POST'),call('start','POST')]);
   assert.deepEqual(r.map(x=>x.status).sort(),[204,409]);
   assert.equal((await call('start','POST')).status,204);
-  for(let i=0;i<36;i++){
-    await delay(busy ? 1500 : 5000);
-    if (busy) {
+  for(let i=0;i<(chief?75:36);i++){
+    await delay(busy||chief ? 1500 : 5000);
+    if (busy||chief) {
       const db = new (require('@prisma/client').PrismaClient)();
       await db.supplyCase.updateMany({where:{leaseUntil:null,OR:[{stage:'REVIEW'},{mission:{status:'WAITING_REPLY'}}]},data:{nextCheckAt:new Date()}});
       await db.$disconnect();
@@ -119,7 +141,7 @@ async function test() {
     }
     if((!busy || dials.length===2) && dials.length && received.includes('56900000004') && d.calls[0]?.ended && d.cases[0].stage==='REVIEW') {
       assert.ok(d.cases[0].steps.some(s=>s.stage===(busy?'SUPPLIER_CALL_RETRY':'SUPPLIER_CALL') && s.status==='REPLIED'));
-      break;
+      if(!chief || d.cases[0].steps.some(s=>s.stage==='CHIEF_NEXT_ACK'&&s.status==='SENT'))break;
     }
     if(d.calls.length && !d.calls[0].ended){
       const db=new (require('@prisma/client').PrismaClient)();
@@ -128,6 +150,7 @@ async function test() {
       assert.match(call.objective,/No menciones ni solicites cantidades/);
       assert.doesNotMatch(call.objective,/34 unidades/);
       call.endedAt=new Date().toISOString();call.status='completed';
+      if(chief)call.summary='Hay disponibilidad en tres días, entre las 9 y las 12.';
       call.transcript=[{role:'user',text:'Tengo disponibilidad para el jueves',timestamp:call.endedAt}];
       call.logs.push({source:'openai',event:'session.closed',timestamp:call.endedAt});
       if(busy && d.calls.length===1){call.status='busy';call.transcript=[];call.logs=[]}
@@ -140,6 +163,21 @@ async function test() {
   if(late)assert.ok(final.cases[0].steps.some(s=>s.stage==='AVAILABILITY_REQUEST'));
   assert.equal((await call('retry-busy','POST')).status,409);
   assert.deepEqual(dials,Array(busy?2:1).fill('+56900000001'));
+  if(chief){
+    const evidence=await (await call('report')).json();
+    assert.ok(evidence.some(s=>s.role==='CHIEF_CLARIFY' && s.text==='Ambas'));
+    assert.ok(!evidence.some(s=>s.text.includes('partido')));
+    assert.ok(final.cases[0].steps.some(s=>s.stage==='CHIEF_NEXT_ACK'&&s.status==='SENT'));
+    assert.equal(final.cases[0].steps.filter(s=>s.stage==='CHIEF_DECISION').length,1);
+    assert.match(final.cases[0].steps.find(s=>s.stage==='CHIEF_DRAFT').detail,/tres días.*Nuevo conteo · 6 unidades.*Faltante neto informado · 30 unidades/s);
+    assert.equal(received.filter(n=>n.endsWith('4')).length,6);
+    const db=new (require('@prisma/client').PrismaClient)();
+    assert.equal(await db.actionItem.count({where:{title:{startsWith:'Preparar propuesta interna'}}}),1);
+    await db.$disconnect();
+    assert.equal((await call('pause','POST')).status,204);
+    console.log('PASS hosted pilot chief');
+    return;
+  }
   assert.deepEqual(received.sort(),[...(busy ? ['56900000002'] : []),'56900000002','56900000002',...(busy ? ['56900000003'] : []),'56900000003','56900000003','56900000004']);
   const evidence=await (await call('report')).json();
   assert.equal(evidence.length,busy?5:3);

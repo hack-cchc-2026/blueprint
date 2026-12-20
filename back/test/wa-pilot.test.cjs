@@ -308,3 +308,22 @@ test('reconnection recovers only the latest reply from the scoped open question'
   message.from=address;message.hasMedia=true;
   assert.equal(await pilot.recover(client,field),null);
 });
+
+test('only a new post-call decision opens a private chief reply window', async t=>{
+  configure(t,{HOSTED_PILOT:'true',SUPPLY_CHIEF_FOLLOWUP:'true'});
+  const {session,inbound,received,job}=await setup(t);
+  const from=chief+'@c.us';
+  const notice={...job,to:chief,message:plainQuestion};
+  await session.send(notice);
+  inbound({from,body:'1'});
+  await setImmediate();
+  assert.equal(received.length,0);
+  await assert.rejects(session.send({...notice,supplyReference:ref}));
+  await session.send({...notice,message:plainQuestion+'\n📋 Decisión de jefatura',supplyReference:ref});
+  inbound({from,body:'1',timestamp:Math.floor(Date.now()/1000)-20});
+  inbound({from,body:'1 '+ref});
+  inbound({from,body:'2',isGroup:true,fromMe:true});
+  inbound({from,body:'3'});
+  await setImmediate();
+  assert.deepEqual(received.map(m=>m.body),['3']);
+});

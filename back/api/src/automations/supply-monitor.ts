@@ -1,3 +1,4 @@
+import { chiefBrief, chiefEnabled, draftForReview, nextChiefStep } from './supply-chief';
 import { questionStages, supplierQuestions, relatedReply, stopRequested, type CrewRole, type Reply } from './supply-dialogue';
 import { supplyMessage } from './supply-message';
 import { fieldAgent, warehouseAgent, procurementAgent, deliveryAgent } from './supply-agents';
@@ -938,7 +939,7 @@ export class SupplyMonitor {
     const c = step.coordination;
     if ((c.rule.armedModes as Modes).WHATSAPP !== (simulated ? 'sim' : 'real')) return false;
     if (stopped.includes(c.stage) || !c.rule.enabled) return true;
-    const role = step.stage.startsWith('FIELD')
+    const role = step.stage.startsWith('CHIEF_') ? 'SITE_CHIEF' : step.stage.startsWith('FIELD')
       ? 'FIELD_WORKER'
       : step.stage.startsWith('SUPPLIER')
         ? 'SUPPLIER'
@@ -1438,6 +1439,13 @@ export class SupplyMonitor {
       );
     }
     if (c.stage === 'REVIEW') {
+      if (chiefEnabled() && c.missionId && !c.proposal && !changed && !optOut && !safety && !uncertain &&
+          !c.steps.some(s=>s.status==='CORRECTION') && params(c).notifyChief &&
+          c.steps.some(s=>s.channel==='CALL' && s.status==='REPLIED') &&
+          ['FIELD_WORKER_ACK','WAREHOUSE_KEEPER_ACK','REPORT_REVIEW'].every(stage=>accepted.includes(stepOf(c,stage)?.status??''))) {
+        await this.chiefFollowup(c,ctx,now,rows[0]?.requiredQty??null,window.localDate);
+        return;
+      }
       if (!optOut && !safety && !uncertain && !c.missionId && !changed &&
           !c.steps.some(s => s.status === 'CORRECTION') && stepOf(c,'REPORT_REVIEW')) {
         await this.checkStock(c,ctx,rows.flatMap(r=>[r.wbsCode,r.sourceRef]).concat(po ? [po.poNumber] : []),now);
@@ -1499,6 +1507,59 @@ export class SupplyMonitor {
     if (delivery.kind === 'track') return this.move(c, ctx, 'TRACK_RECEIPT', delivery.detail, now);
     if (delivery.kind === 'notify' && params(c).notifyChief)
       await this.message(c, 'SITE_CHIEF', delivery.stage, delivery.detail, now);
+  }
+
+  private async chiefFollowup(c: Case, ctx: AuthUserContext, now: Date, required: number|null, localDate:string) {
+    if (!inPilotScope(c.projectId,c.ruleId) || c.constraintIds.length!==1 ||
+        c.constraintIds[0]!==process.env.SUPPLY_CONSTRAINT_ID || c.caseKey.startsWith('sim/')) return;
+    const contacts=people(c);
+    const info={steps:c.steps,material:c.material,unit:c.unit,available:c.available,
+      supplier:contacts.SUPPLIER.name,keeper:contacts.WAREHOUSE_KEEPER.name,field:contacts.FIELD_WORKER.name};
+    if(!stepOf(c,'CHIEF_DECISION')){
+      const state=await this.wa.getStatus(ctx);
+      if(!state.readyToSend)return;
+      const replied=c.steps.filter(s=>s.channel==='CALL' && s.status==='REPLIED');
+      const callStep=replied[0];
+      if(replied.length!==1 || !callStep.providerJobId || !callStep.evidence || callStep.destination!==contacts.SUPPLIER.phone)return;
+      const call=await new VoiceHistory(this.db).find({id:callStep.providerJobId,...scopeOf(c),requestedBy:ctx.userId,transportMode:'real'});
+      if(!call || voiceResult(call,contacts.SUPPLIER.phone,callStep.createdAt,now).kind!=='reply' || !call.endedAt)return;
+      const summary=call.summary?.trim() || 'Respuesta del proveedor · «'+callStep.evidence+'»';
+      await this.message(c,'SITE_CHIEF','CHIEF_DECISION',chiefBrief(info,required,summary),now,true);
+      return;
+    }
+    const action=nextChiefStep(info,now);
+    if(!action)return;
+    if('role' in action){
+      await this.message(c,action.role,action.stage,action.text,now,action.ask);
+      return;
+    }
+    // Store the decision and any internal task atomically before acknowledging
+    // it. No transition here can rearm voice, order materials or reconcile stock.
+    const scope=scopeOf(c);
+    const updated=await this.db.$transaction(async tx=>{
+      const reserved=await tx.supplyStep.createMany({skipDuplicates:true,data:[{
+        ...scope,caseId:c.id,stage:action.stage,channel:'INTERNAL',status:action.choice,detail:action.text,createdAt:now,
+      }]});
+      if(!reserved.count)return;
+      let taskId:string|undefined;
+      const draft=action.choice==='DRAFT';
+      const ownerRole=draft?'Adquisiciones':'Jefatura';
+      if(draft || action.choice==='MANUAL'){
+        const task=await tx.actionItem.create({data:{...scope,constraintId:c.constraintIds[0],ownerRole,
+          title:(draft?'Preparar propuesta interna sin emitir pedido. Conciliar stock y faltante de ':'Revisar instrucciones pendientes sobre ')+c.material,
+          dueDate:localDate,status:'PENDING'}});
+        taskId=task.id;
+        if(draft)await tx.supplyStep.create({data:{
+          ...scope,caseId:c.id,stage:'CHIEF_DRAFT',channel:'INTERNAL',status:'DRAFT',
+          detail:draftForReview(info),createdAt:now,
+        }});
+      }
+      const audit=await this.governance.appendAuditEntry(tx,{...scope,actorUserId:ctx.userId,actorEmail:ctx.email,
+        folioPrefix:'ABA',action:'SUPPLY_CHIEF_DECISION',payload:{caseId:c.id,stage:action.stage,choice:action.choice,taskId:taskId??null}});
+      return tx.supplyCase.update({where:{id:c.id,stage:'REVIEW',updatedAt:c.updatedAt},
+        data:{detail:action.text,owner:ownerRole,folio:audit.folio,nextCheckAt:now}});
+    });
+    if(updated)this.emit(updated);
   }
 
   private async reconcileCall(c: Case, ctx: AuthUserContext, step: SupplyStep, now: Date) {

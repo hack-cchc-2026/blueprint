@@ -80,3 +80,27 @@ Las rutas llevan el prefijo `/api/v1` y la sesión de la persona que opera.
 Aplica las migraciones del repositorio antes de iniciar la nueva API. La revisión `0013_histories` conserva cargas, llamadas y avisos de decisión en PostgreSQL. El inicio puede importar los JSON anteriores disponibles. Los registros ya descartados de esos archivos no se pueden reconstruir con esta importación. La revisión `0014_supply_lifecycle` vincula tareas con decisiones previas y marca para revisión los atrasos automáticos de faltantes abiertos. Los cierres históricos sin una relación comprobable entre tarea y traba requieren revisión individual.
 
 [Instrucciones de QA y pruebas reproducibles](../qa/README.md) · [Recorrido de Cordillera](../README.md)
+
+## Decisión de jefatura después de la llamada
+
+El primer aviso a jefatura informa una discrepancia. La consulta posterior es una conversación distinta. Se inicia cuando la llamada informativa tiene respuesta verificable, ya se enviaron los agradecimientos a terreno y bodega y sigue abierto el mismo caso. La reserva de voz se conserva. El flujo continúa por WhatsApp sin volver a llamar al proveedor.
+
+### Ejemplo de Edificio Alerce
+
+El plan requiere 42 unidades de cerámicos esmaltados. Terreno informa que faltan 30. Hay 8 en el registro y bodega cuenta 6, dos menos. El proveedor informó disponibilidad y estimó una entrega en tres días, entre las 09:00 y las 12:00. Queda por determinar si las 30 unidades ya descuentan las existencias. El agente informa estos datos a jefatura y pregunta cómo proceder. El plazo es orientativo y no constituye un compromiso de entrega.
+
+| Respuesta de jefatura | Acción del agente | Qué queda registrado |
+| --- | --- | --- |
+| 1 · Nuevo conteo | Pregunta a bodega cuántas unidades utilizables hay físicamente. | El nuevo conteo queda separado del registro y de la respuesta inicial. |
+| 2 · Faltante neto | Pregunta a terreno cuánto falta después de descontar las existencias. | La respuesta queda identificada como faltante neto. |
+| 3 · Ambas | Solicita las dos comprobaciones y reúne los resultados. | Cada respuesta conserva el rol, la pregunta y su evidencia. |
+| 4 · Preparar propuesta | Genera un borrador y una tarea pendiente de revisión para Adquisiciones. | La tarea, el borrador y la decisión se guardan en la misma transacción. |
+| 5 · Pausar | Agradece la respuesta y detiene las consultas de este caso. | El caso queda en revisión sin cancelar el seguimiento de otras partidas. |
+
+Jefatura puede responder con el número o con sus palabras. Si solicita una comprobación, el agente agradece cada respuesta y vuelve a jefatura con los resultados para elegir entre propuesta y pausa. La segunda decisión cierra la ronda de consultas. Un mensaje de compra solo puede dar lugar a una propuesta interna. El agente no emite órdenes, reserva material, compromete gastos ni modifica el inventario.
+
+### Alcance y recuperación
+
+El piloto acepta únicamente mensajes directos del contacto asignado durante la ventana de la pregunta pendiente. Un texto anterior, reenviado, de otro rol o ajeno al caso no constituye una decisión. Una respuesta ambigua admite dos aclaraciones. Las consultas tienen un plazo de 15 minutos hábiles sujeto al corte del piloto. Si falta una cifra, se informa como pendiente. Sin una decisión concluyente, el caso pasa a revisión manual. Una solicitud de no contacto o una alerta crítica interrumpe el seguimiento automático.
+
+Cada pregunta tiene una reserva única en la obra. Tras un reinicio, se conserva la empresa, la llamada y la evidencia. Las decisiones se registran con folio. El panel privado muestra el avance y las respuestas, incluidas las aclaraciones. El registro de cada ensayo con nombres y respuestas reales se mantiene en el informe privado de operación.
