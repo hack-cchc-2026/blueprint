@@ -53,7 +53,12 @@ function supplierObjective(ctx?: VoiceCallContext) {
 }
 
 function availabilityTrial(ctx?: VoiceCallContext) {
-  return Boolean(ctx?.trial && ctx.objective?.startsWith('Consulta informativa de disponibilidad y plazos.'));
+  if (!ctx?.trial || !ctx.objective) return false;
+  // The operator can also enter an objective directly in the voice panel.
+  const objective = ctx.objective;
+  return objective.startsWith('Consulta informativa de disponibilidad y plazos.') ||
+    (/\bdisponibilidad\b/i.test(objective) && /\bplazos?\b/i.test(objective) &&
+      /\bsin\s+(?:(?:asumir|indicar|mencionar|pedir|definir|solicitar)\s+)?cantidad(?:es)?\b/i.test(objective));
 }
 
 function buildSystemInstructions(ctx?: VoiceCallContext): string {

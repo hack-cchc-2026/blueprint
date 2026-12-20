@@ -538,6 +538,18 @@ test('an informational supplier trial asks only about availability and lead time
     /acuerdos|confirma[r]? (?:un |el )?despacho|cantidad con su unidad|salida de planta|corrija o confirme|simular la entrega|saldo|compra/i);
 });
 
+test('a plain-language trial objective keeps a supplier inquiry free of quantity and dispatch requests', async t => {
+  const { phone, model, ctx } = await bridge(t);
+  Object.assign(ctx, { trial: true, objective: 'Preguntar al proveedor por disponibilidad y plazos, sin asumir cantidades.' });
+  model.open();
+  const { session } = model.sent[0];
+  phone.close();
+  model.close();
+  assert.match(session.instructions, /No pidas, supongas ni menciones cantidades/);
+  assert.match(session.input[0].content[0].text, /prueba sin pedido real/);
+  assert.doesNotMatch(JSON.stringify(session), /cantidad con su unidad|simular la entrega|Explora qué avanzó/);
+});
+
 test('supplier trial asks for delivery evidence and flags missing caller speech at session close', async t => {
   const { phone, model, ctx } = await bridge(t);
   Object.assign(ctx, { trial: true, objective: 'Consultar el despacho de 15 unidades de prueba.' });

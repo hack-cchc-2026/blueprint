@@ -49,10 +49,10 @@ La versión de código y pruebas `5becf1d` integra los agentes, los canales y la
 
 | Comprobación | Resultado |
 | --- | --- |
-| Compilación, tipos y pruebas | 272 de backend, 94 de interfaz y 5 de ERP superadas |
+| Compilación, tipos y pruebas del piloto corregido | 301 de backend, 94 de interfaz, 5 de ERP y 6 de control privado superadas. Pasaron los 49 controles de automatizaciones por API y la simulación con reinicio |
 | Caso sintético `cmxv4h2gz0005mebu0xtiwhgy` | Dos procesos, reinicio durante la llamada y una sola reserva. Fases de 738 y 4998 ms con reloj simulado. Saldo 15 → 9 → 0 |
 | Obra y contactos configurables | Revestimiento en segundo piso, 42 cerámicos, 8 disponibles, guías por 14 y 20. Saldo 34 → 20 → 0, una llamada y cinco WhatsApp simulados en 1179 ms en la corrida final |
-| Respuestas reales del equipo | Tres WhatsApp enviados. Terreno y bodega respondieron sin código. El agente avisó a jefatura y, con autorización, hizo una única consulta informativa de 68 segundos por Twilio. No se formalizó una compra ni se registró una recepción. |
+| Respuestas reales del equipo | Tres WhatsApp enviados. Terreno y bodega respondieron sin código. El agente avisó a jefatura y, con autorización, hizo una única consulta informativa de 68 segundos por Twilio con GPT Live 1.2 y la voz Coral. No se formalizó una compra ni se registró una recepción. |
 | Recuperación | Correcciones, silencio, revocación, feriados, cambios de saldo nocturnos y bloqueo de seguridad probados. Se verificó el rechazo de una segunda llamada de ensayo tras reiniciar |
 
 La recuperación funciona con la web cerrada si la API y PostgreSQL están disponibles. El canal real de WhatsApp requiere además el worker y Redis. La fuente ERP se vuelve a consultar al cargar una nueva semana. El piloto de campo debe medir cuánto se acorta el intervalo entre detectar el faltante, obtener el compromiso y comprobar la recepción. Comparar con semanas equivalentes y contar contactos duplicados, revisiones pendientes y demoras evitadas solo cuando existan fechas verificadas.
