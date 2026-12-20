@@ -1,3 +1,4 @@
+import { questionStages, supplierQuestions, relatedReply, stopRequested, type CrewRole, type Reply } from './supply-dialogue';
 import { supplyMessage } from './supply-message';
 import { fieldAgent, warehouseAgent, procurementAgent, deliveryAgent } from './supply-agents';
 import { randomUUID } from 'node:crypto';
@@ -912,6 +913,7 @@ export class SupplyMonitor {
       );
     }
     if (status === 'UNKNOWN' || status === 'FAILED') throw new ConflictException('No se pudo confirmar el envío.');
+    return status;
   }
 
   async handleReply(input: Incoming, now = new Date(), simulated = false) {
@@ -951,16 +953,19 @@ export class SupplyMonitor {
       .trim()
       .slice(0, 2000);
     if (!evidence || step.evidence === evidence) return true;
+    const critical = detectHseCritical(evidence);
+    if (!critical && !relatedReply(evidence, step.stage, c.material, c.unit)) return true;
+    const replyStatus = critical ? 'SAFETY' : stopRequested(evidence) ? 'OPT_OUT' : 'REPLIED';
     await this.db.$transaction(async (tx) => {
       const changed = await tx.supplyStep.updateMany({
         where: { id: step.id, status: { in: ['SENT', 'DELIVERED', 'SIMULATED', 'PENDING', 'SENDING'] } },
-        data: { evidence, status: detectHseCritical(evidence) ? 'SAFETY' : 'REPLIED', deadline: now },
+        data: { evidence, status: replyStatus, deadline: now },
       });
       const corrected =
         !changed.count &&
         (await tx.supplyStep.updateMany({
           where: { id: step.id, status: 'REPLIED', evidence: { not: evidence } },
-          data: { status: detectHseCritical(evidence) ? 'SAFETY' : 'CORRECTION', evidence, deadline: now },
+          data: { status: replyStatus === 'REPLIED' ? 'CORRECTION' : replyStatus, evidence, deadline: now },
         }));
       if (changed.count || (corrected && corrected.count))
         await tx.supplyCase.update({ where: { id: c.id }, data: { nextCheckAt: now } });
@@ -969,20 +974,47 @@ export class SupplyMonitor {
     return true;
   }
 
+  private async crewTurn(c: Case, role: CrewRole, decision: Reply, now: Date) {
+    const stages = questionStages[role];
+    const report = [...stages].reverse().map(stage => stepOf(c, stage)).find(Boolean);
+    // A review can still receive answers to previously sent questions. Never
+    // start a new conversation there, or replay receipts on historical cases.
+    if (c.stage === 'REVIEW' && (!report || !report.deadline || +now - +report.deadline > 900_000)) return false;
+    if (decision.kind === 'ask') {
+      await this.message(c, role, decision.stage, decision.detail, now, true);
+      return false;
+    }
+    if (decision.kind === 'wait' || !report) return false;
+    const unresolved = decision.kind === 'review' && decision.unresolved;
+    // A timed-out clarification still closes a real exchange. Complete silence
+    // on the initial question never warrants a receipt.
+    const answered = stages.some((stage) => {
+      const turn = stepOf(c, stage);
+      return turn?.status === 'REPLIED' && turn.evidence;
+    });
+    if (!answered || (report.status !== 'REPLIED' && !(unresolved && accepted.includes(report.status)))) return false;
+    const stage = role + (unresolved ? '_UNRESOLVED' : '_ACK');
+    const old = stepOf(c, stage);
+    if (old) return accepted.includes(old.status);
+    const detail = [
+      '✅ Recibimos tu respuesta sobre ' + c.material + '.',
+      decision.kind === 'review' ? decision.guide : '',
+      decision.kind === 'review' ? 'Jefatura revisará los datos antes de continuar.' : '',
+      '¡Gracias por tu ayuda! 🙌',
+    ].filter(Boolean).join('\n');
+    const status = await this.message(c, role, stage, detail, now);
+    return !!status && accepted.includes(status);
+  }
+
   private async checkStock(c: Case, ctx: AuthUserContext, codes: string[], now: Date) {
     const field = fieldAgent(c, codes, c.steps, now);
     const store = warehouseAgent(c, c.steps, now);
-    if (field.kind === 'review' && store.kind === 'review' && !store.guide)
-      return this.move(c, ctx, 'REVIEW', field.detail + ' ' + store.detail, now);
-    for (const result of [field, store]) {
-      if (result.kind === 'review') {
-        if (result.guide) await this.message(c, 'WAREHOUSE_KEEPER', 'WAREHOUSE_GUIDE', result.guide, now);
-        return this.move(c, ctx, 'REVIEW', result.detail, now);
-      }
-    }
-    if (field.kind === 'ask') await this.message(c, 'FIELD_WORKER', field.stage, field.detail, now, true);
-    if (store.kind === 'ask') await this.message(c, 'WAREHOUSE_KEEPER', store.stage, store.detail, now, true);
-    if (field.kind !== 'confirmed' || store.kind !== 'confirmed') return;
+    const fieldDone = await this.crewTurn(c, 'FIELD_WORKER', field, now);
+    const storeDone = await this.crewTurn(c, 'WAREHOUSE_KEEPER', store, now);
+    if (c.stage === 'REVIEW') return;
+    const issues = [field, store].flatMap(result => result.kind === 'review' ? [result.detail] : []);
+    if (issues.length) return this.move(c, ctx, 'REVIEW', issues.join(' '), now);
+    if (!fieldDone || !storeDone || field.kind !== 'confirmed' || store.kind !== 'confirmed') return;
     await this.move(
       c,
       ctx,
@@ -1007,7 +1039,7 @@ export class SupplyMonitor {
         !evaluateWorkingHoursWindow(now, hours(c)).withinWindow ||
         !['FIELD_WORKER', 'WAREHOUSE_KEEPER'].every(role => {
           const reply = stepOf(c, role);
-          return reply?.status === 'REPLIED' && reply.evidence;
+          return reply?.status === 'REPLIED' && reply.evidence && accepted.includes(stepOf(c, role + '_ACK')?.status ?? '');
         }) || !['SENT', 'DELIVERED'].includes(stepOf(c, 'REPORT_REVIEW')?.status ?? '') ||
         c.steps.some(s => s.channel === 'CALL' || s.stage === 'AVAILABILITY_REQUEST' ||
           ['SAFETY', 'CORRECTION', 'UNKNOWN', 'FAILED', 'OPT_OUT'].includes(s.status)))
@@ -1335,6 +1367,8 @@ export class SupplyMonitor {
         'Se corrigió una respuesta. Contrastar la última evidencia antes de continuar.',
         now,
       );
+    const optOut = c.steps.some((s) => s.status === 'OPT_OUT');
+    if (optOut && c.stage !== 'REVIEW') return this.move(c,ctx,'REVIEW','El contacto solicitó detener los mensajes.',now);
     const safety = c.steps.some((s) => s.status === 'SAFETY');
     const uncertain = c.steps.some((s) => ['UNKNOWN', 'FAILED'].includes(s.status) && s.channel === 'WHATSAPP');
     if (c.stage !== 'REVIEW' && (safety || uncertain)) {
@@ -1403,7 +1437,13 @@ export class SupplyMonitor {
         now,
       );
     }
-    if (c.stage === 'REVIEW') return;
+    if (c.stage === 'REVIEW') {
+      if (!optOut && !safety && !uncertain && !c.missionId && !changed &&
+          !c.steps.some(s => s.status === 'CORRECTION') && stepOf(c,'REPORT_REVIEW')) {
+        await this.checkStock(c,ctx,rows.flatMap(r=>[r.wbsCode,r.sourceRef]).concat(po ? [po.poNumber] : []),now);
+      }
+      return;
+    }
     const localConflict =
       !po &&
       rows.some((r) => r.erpPoNumber) &&
@@ -1523,7 +1563,7 @@ export class SupplyMonitor {
       Array.isArray(params(c).channelLadder) &&
       (params(c).channelLadder as string[]).includes('WHATSAPP')
     ) {
-      const follow = stepOf(c, 'SUPPLIER_WHATSAPP');
+      const follow = [...supplierQuestions].reverse().map(stage=>stepOf(c,stage)).find(Boolean);
       if (!follow)
         return this.message(
           c,
@@ -1540,6 +1580,8 @@ export class SupplyMonitor {
         );
       if (follow.evidence) return this.evaluate(c, ctx, follow.evidence, follow.deadline ?? now, now, 'WhatsApp');
       if (follow.deadline && now < follow.deadline) return;
+      if (follow.deadline && accepted.includes(follow.status) && supplierQuestions.some(stage => stepOf(c, stage)?.status === 'REPLIED'))
+        await this.thankSupplier(c, now);
     }
     const reason =
       result.kind === 'opt-out'
@@ -1548,6 +1590,12 @@ export class SupplyMonitor {
           ? 'Proveedor sin respuesta. Revisar alternativas de abastecimiento.'
           : 'Llamada sin evidencia verificable. Revisar el historial.';
     return this.move(c, ctx, 'REVIEW', reason, now);
+  }
+
+  private async thankSupplier(c: Case, now: Date) {
+    if (stepOf(c, 'SUPPLIER_ACK')) return;
+    const text = '✅ Recibimos tu respuesta sobre ' + c.material + '. ¡Gracias por tu tiempo! 🙌';
+    await this.message(c, 'SUPPLIER', 'SUPPLIER_ACK', text, now);
   }
 
   private async evaluate(
@@ -1567,6 +1615,20 @@ export class SupplyMonitor {
       referenceDate: evaluateWorkingHoursWindow(at, hours(c)).localDate,
     });
     const { proposal, detail } = procurementAgent(c, outcome);
+    if (channel === 'WhatsApp') {
+      const turns = supplierQuestions.filter(stage => stepOf(c,stage));
+      const next = supplierQuestions[turns.length];
+      const declined = /\b(no (?:podemos|puedo|tengo|tenemos|hay|se)|sin stock|agotado|no disponible)\b/.test(normalized(text));
+      // Require a complete confirmation in one reply. Never combine unrelated
+      // fragments or turn a probable date into an agreed shipment.
+      if (!proposal && next && !declined) {
+        const prompt = turns.length === 1
+          ? '¿Puedes confirmar en un mensaje la cantidad con su unidad, el día y el horario de llegada a obra de ' + c.material + '?'
+          : 'Para revisar la entrega de ' + c.material + ', indica si es una salida o una llegada, la cantidad con unidad, el día y la franja horaria.';
+        return this.message(c,'SUPPLIER',next,prompt,now,true);
+      }
+      await this.thankSupplier(c, now);
+    }
     if (!proposal) return this.move(c, ctx, 'REVIEW', detail, now);
     return this.move(c, ctx, 'VALIDATE_COMMITMENT', detail, now, { proposal: json(proposal) });
   }

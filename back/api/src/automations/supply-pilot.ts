@@ -38,7 +38,7 @@ type ReplyScope = {
 };
 
 type Question =
-  | { kind: 'supply'; projectId: string; id: string }
+  | { kind: 'supply'; projectId: string; id: string; stage?: string; coordination?: { material: string; unit: string } }
   | { kind: 'mission'; projectId: string; id: string; missionId: string; actorUserId: string; updatedAt: Date };
 
 // WhatsApp timestamps have one-second resolution. Never let an older text
@@ -87,7 +87,7 @@ async function supplyQuestions(db: PrismaService, input: ReplyScope): Promise<Qu
         ...(pilot() && { ruleId: env.SUPPLY_RULE_ID, constraintIds: { equals: [env.SUPPLY_CONSTRAINT_ID!] } }),
       },
     },
-    select: { id: true, projectId: true },
+    select: { id: true, projectId: true, stage: true, coordination: { select: { material: true, unit: true } } },
     take: 2,
   });
   return matches.map(step => ({ kind: 'supply', ...step }));

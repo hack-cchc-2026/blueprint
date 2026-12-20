@@ -12,6 +12,14 @@ El panel del servicio independiente usa la API de obra y un trabajador de WhatsA
 - Vincular el dispositivo correcto, pulsar **Crear empresa y activar seguimiento** una vez y comprobar los eventos. Una discrepancia requiere respuestas de ambos y aviso previo al jefe. Si ambos confirman el faltante, la llamada informativa precede al informe. La llamada nunca autoriza un pedido. No repetir la marcación ante resultado incierto.
 - **Finalizar seguimiento** es definitivo para este ensayo. Al vencer la ventana se detiene el trabajador y se desactiva la regla. Comprobar los dispositivos vinculados en el teléfono. El registro queda disponible para imprimir en el panel.
 
+## Conversaciones de abastecimiento
+
+Terreno y bodega responden sin copiar un código. El piloto usa reglas en español para reconocer respuestas sobre la consulta pendiente. Ignora conversaciones ajenas y mantiene la pregunta abierta dentro de su plazo. Los avisos críticos de seguridad tienen prioridad.
+
+Cada persona puede recibir hasta dos preguntas de aclaración. Por ejemplo, si en terreno responden «34», el agente pregunta si faltan 34 unidades del material consultado. Solo interpreta un «sí» como confirmación cuando la pregunta anterior propuso una cantidad concreta.
+
+Al terminar, cada participante que respondió recibe un único agradecimiento. Si persiste la duda, se informa que jefatura revisará el caso y queda bloqueada la llamada automática. Una solicitud de detener el contacto interrumpe los mensajes. El acuse de recibo no valida el stock ni autoriza compras.
+
 ## Pruebas sin proveedores externos
 
 Desde la raíz, ejecutar `node --test qa/hosted-supply.test.cjs` y `sh qa/rehearse-hosted.sh`. La segunda prueba usa la red interna de QA, una base desechable y dobles de WhatsApp y Twilio. Verifica acceso, concurrencia, creación y activación, respuestas naturales, consulta sin cantidades, aviso y cierre. Los dobles no se incluyen en la imagen de producción.

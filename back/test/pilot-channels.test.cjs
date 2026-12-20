@@ -154,14 +154,14 @@ test('pilot stores plain crew replies to one active question and suppresses the 
     assert.ok(!where.status.in.includes('REPLIED'));
     if (where.destination !== crew[0] || where.createdAt.lte < issued || where.deadline.gte > deadline ||
         (typeof where.reference === 'string' && where.reference !== '#D12345678')) return [];
-    return Array.from({ length: active }, (_, i) => ({ projectId, id: 'request-' + i }));
+    return Array.from({ length: active }, (_, i) => ({ projectId, id: 'request-' + i, stage:'WAREHOUSE_KEEPER', coordination:{material:'Cerámicos esmaltados',unit:'unidad'} }));
   };
   db.project.findFirst = async ({ where }) => ({ id: where.code });
   for (const change of [
     { from: supplier.slice(1) + '@c.us' }, { from: crew[1].slice(1) + '@c.us' }, { isGroup: true },
     { media: {} }, { projectCode: 'different' }, { body: 'Otro #DAAAAAAAA' },
     { timestampIso: new Date(issued - 1000).toISOString() }, { timestampIso: new Date(deadline + 1000).toISOString() },
-    { body: '#D12345678 #D12345678' },
+    { body: '#D12345678 #D12345678' }, {body:'Faltan doritos'}, {body:'¿Cómo va el partido?'},
   ]) await wa.handleInbound({ ...direct, ...change });
   for (active of [0, 2]) await wa.handleInbound(direct);
   active = 1;

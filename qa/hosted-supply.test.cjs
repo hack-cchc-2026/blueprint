@@ -2,7 +2,7 @@ const test = require('node:test');
 const assert = require('node:assert/strict');
 const { nextAction, authorized } = require('../pilot/portal.cjs');
 const plan = {projectId:'site',ruleId:'rule',constraintId:'shortage'};
-const steps = ['FIELD_WORKER','WAREHOUSE_KEEPER'].map(stage=>({stage,status:'REPLIED',evidence:'texto natural'}));
+const steps = ['FIELD_WORKER','WAREHOUSE_KEEPER'].flatMap(stage=>[{stage,status:'REPLIED',evidence:'texto natural'},{stage:stage+'_ACK',status:'SENT'}]);
 const c = {projectId:plan.projectId,ruleId:plan.ruleId,constraintIds:[plan.constraintId],stage:'CONTACT_SUPPLIER',
   remaining:1,missionId:'mission',trialReady:true,steps};
 
@@ -17,6 +17,10 @@ test('one matching real shortage with both replies can advance to a call',()=>{
     ...['CORRECTION','UNKNOWN','OPT_OUT','SAFETY','FAILED'].map(status=>({steps:[...steps,{status}]}))])
     assert.equal(nextAction([{...c,...edit}],plan),undefined);
   assert.equal(nextAction([c,c],plan),undefined);
+  for (const status of ['PENDING','FAILED','UNKNOWN']) {
+    assert.equal(nextAction([{...c,steps:steps.map(s=>s.stage==='FIELD_WORKER_ACK'?{...s,status}:s)}],plan),undefined);
+  }
+  assert.equal(nextAction([{...c,steps:steps.map(s=>s.stage==='FIELD_WORKER_ACK'?{...s,stage:'FIELD_WORKER_UNRESOLVED'}:s)}],plan),undefined);
 });
 test('a discrepancy requires notification of the chief and a separate availability step',()=>{
   const review = {...c,stage:'REVIEW',missionId:null};

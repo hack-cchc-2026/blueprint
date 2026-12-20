@@ -42,6 +42,11 @@ export function supplyMessage(c: Need, rows: Row[], project: string, name: strin
     : stage === 'REPORT_REVIEW' ? '⚠️ Alerta de abastecimiento' : '📋 Seguimiento de entrega';
   const greeting = '👋 Hola ' + line(name) + ', soy el asistente de Dextraba.' +
     (trial ? ' Prueba de coordinación, sin pedido real.' : '');
+  // Preserve the worker's authenticated pilot notice on every pilot message.
+  if (stage.endsWith('_ACK') || stage.endsWith('_UNRESOLVED') || stage.includes('_CLARIFY')) {
+    const intro = trial ? greeting + '\n\n' : '';
+    return intro + '*' + line(project) + '*\n' + (stage.includes('_CLARIFY') ? '💬 ' : '') + body;
+  }
   const header = greeting + '\n\n*' + heading + ' · ' + line(project) + '*';
   if (role === 'SUPPLIER' || stage === 'FIELD_CLOSED' || stage === 'WAREHOUSE_GUIDE' ||
       !['FIELD_WORKER','WAREHOUSE_KEEPER','REPORT_REVIEW'].includes(stage)) return header + '\n\n' + body;

@@ -397,7 +397,11 @@ async function start() {
   assert.equal(await db.supplyCase.count({ where: f.scope }), 1, 'No duplicate on reimport or concurrent scan');
   await checkStock(f, true);
   for (let i = 0; i < 3 && calls.length === 0; i++) await scan();
-  assert.deepEqual([calls.length, messages.length], [1, 2]);
+  assert.deepEqual([calls.length, messages.length], [1, 4]);
+  for (const role of ['FIELD_WORKER','WAREHOUSE_KEEPER']) {
+    assert.equal(f.sent(role).length,2);
+    assert.match(f.sent(role)[1].message,/Recibimos tu respuesta.*Gracias/s);
+  }
   const call = await onlyCall(f);
   assert.equal(call.status, 'in-progress');
   const { missionId } = await f.state();
@@ -630,6 +634,53 @@ async function signReceipt(f, signer) {
   assert.equal(f.dialed().length, 0);
 }
 
+async function crewDialogue() {
+  const f = await setup('qa-dialogue-' + randomUUID().slice(0,8));
+  await scan();
+  for (const text of ['¿Quién ganó el partido?', 'Faltan doritos', 'Tengo 8 entradas para el partido']) {
+    await reply(f,'FIELD_WORKER',text);
+    await reply(f,'WAREHOUSE_KEEPER',text);
+  }
+  await scan();
+  assert.equal(await db.supplyStep.count({where:{...f.scope,evidence:{not:null}}}),0);
+  checkPrompt(f,'FIELD_WORKER');
+  checkPrompt(f,'WAREHOUSE_KEEPER');
+  await reply(f,'FIELD_WORKER','Faltan varios');
+  await reply(f,'WAREHOUSE_KEEPER','Hay 7 disponible');
+  await scan();
+  assert.match(f.sent('FIELD_WORKER')[1].message,/cantidad y su unidad/);
+  assert.match(f.sent('WAREHOUSE_KEEPER')[1].message,/Confirmas que hay 7 unidades/);
+  assert.equal(f.dialed().length,0);
+  await reply(f,'FIELD_WORKER','¿Cuánto?');
+  await reply(f,'WAREHOUSE_KEEPER','Sí');
+  await scan();
+  assert.equal(f.sent('FIELD_WORKER').length,3);
+  assert.match(f.sent('WAREHOUSE_KEEPER')[2].message,/Gracias/);
+  await reply(f,'FIELD_WORKER',fieldReply);
+  await scan();
+  await scan();
+  assert.equal((await f.state()).stage,'REVIEW');
+  assert.equal(f.sent('SITE_CHIEF').length,1);
+  for(const role of ['FIELD_WORKER','WAREHOUSE_KEEPER'])
+    assert.equal(f.sent(role).filter(m=>m.message.includes('Recibimos tu respuesta')).length,1);
+  assert.equal(f.dialed().length,0);
+  await f.setRule({enabled:false});
+  const unresolved=await setup('qa-unclear-' + randomUUID().slice(0,8));
+  await scan();
+  await reply(unresolved,'WAREHOUSE_KEEPER',warehouseReply);
+  for(const text of ['No sé','Tal vez','No estoy seguro']) {
+    await reply(unresolved,'FIELD_WORKER',text);
+    await scan();
+  }
+  await scan();
+  assert.equal(unresolved.sent('FIELD_WORKER').length,4);
+  assert.match(unresolved.sent('FIELD_WORKER')[3].message,/Jefatura.*\n¡Gracias/);
+  assert.equal((await unresolved.state()).stage,'REVIEW');
+  assert.equal(unresolved.dialed().length,0);
+  await unresolved.setRule({enabled:false});
+  console.log('PASS supply · unrelated text ignored, scoped clarifications, late answer, one receipt per person, no premature call');
+}
+
 async function changedRepliesAndBalance() {
   const [correction, safety, late, standalone] = await Promise.all(
     ['correction', 'safety', 'late', 'standalone'].map(name =>
@@ -817,12 +868,13 @@ try {
     if (!privateRun) {
       await trialGate();
       await trialGate(true);
+      await crewDialogue();
       await alternateOutcomes();
       await changedRepliesAndBalance();
     } else {
       assert.equal(calls.length, 1);
-      assert.equal(messages.length, 5);
-      console.log('PASS private QA · four role matches, five simulated messages and one simulated call');
+      assert.equal(messages.length, 7);
+      console.log('PASS private QA · four role matches, seven simulated messages and one simulated call');
     }
   }
   console.log('Continuous supply', phase, Date.now() - started, 'ms');

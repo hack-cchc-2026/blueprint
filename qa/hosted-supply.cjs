@@ -37,6 +37,24 @@ require('node:child_process').spawn = (exe,args) => {
     received.push(data.to);
     console.log('Simulated WhatsApp',data.to);
     assert.match(data.message,/👋 Hola/);
+    if(!data.supplyReference && data.to!=='56900000004') {
+      assert.match(data.message,/Recibimos tu respuesta.*Gracias/s);
+      return {delivered:true};
+    }
+    if(busy && data.supplyReference && data.to.endsWith('2')) {
+      const round = received.filter(n=>n===data.to).length;
+      const send = body=>queue.add('reply',{projectCode:'OBRA-01',externalId:crypto.randomUUID(),
+        from:data.to+'@c.us',chatName:'QA',isGroup:false,body,timestampIso:new Date().toISOString()});
+      if(round===1) {
+        setTimeout(()=>send('Faltan doritos'),100);
+        setTimeout(()=>send('34'),650);
+      } else {
+        assert.equal(round,2);
+        assert.match(data.message,/Confirmas que faltan 34 unidades/);
+        setTimeout(()=>send('Sí'),650);
+      }
+      return {delivered:true};
+    }
     assert.match(data.message,/• \*Material\* · Cerámicos esmaltados/);
     if (data.supplyReference) setTimeout(()=>queue.add('reply',{
       projectCode:'OBRA-01', externalId:crypto.randomUUID(), from:data.to+'@c.us',chatName:'QA',isGroup:false,
@@ -101,9 +119,11 @@ async function test() {
   if(late)assert.ok(final.cases[0].steps.some(s=>s.stage==='AVAILABILITY_REQUEST'));
   assert.equal((await call('retry-busy','POST')).status,409);
   assert.deepEqual(dials,Array(busy?2:1).fill('+56900000001'));
-  assert.deepEqual(received.sort(),['56900000002','56900000003','56900000004']);
+  assert.deepEqual(received.sort(),[...(busy ? ['56900000002'] : []),'56900000002','56900000002','56900000003','56900000003','56900000004']);
   const evidence=await (await call('report')).json();
-  assert.equal(evidence.length,3);
+  assert.equal(evidence.length,busy?4:3);
+  assert.ok(evidence.every(s=>!s.text.includes('doritos')));
+  if(busy)assert.ok(evidence.some(s=>s.role==='FIELD_CLARIFY' && s.text==='Sí'));
   assert.ok(evidence.some(s=>s.text==='Tengo disponibilidad para el jueves'));
   assert.equal((await call('pause','POST')).status,204);
   assert.equal((await call('start','POST')).status,409);

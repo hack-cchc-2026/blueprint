@@ -18,7 +18,8 @@ function nextAction(cases, plan) {
       c.steps.some(s => s.channel === 'CALL' ||
         ['SAFETY','CORRECTION','UNKNOWN','FAILED','OPT_OUT'].includes(s.status))) return;
   if (!['FIELD_WORKER','WAREHOUSE_KEEPER'].every(role =>
-    c.steps.some(s => s.stage === role && s.status === 'REPLIED' && s.evidence))) return;
+    c.steps.some(s => s.stage === role && s.status === 'REPLIED' && s.evidence) &&
+    c.steps.some(s=>s.stage===role+'_ACK' && ['SENT','DELIVERED'].includes(s.status)))) return;
   if (c.stage === 'REVIEW' && !c.missionId &&
       c.steps.some(s => s.stage === 'REPORT_REVIEW' && ['SENT','DELIVERED'].includes(s.status)) &&
       !c.steps.some(s => s.stage === 'AVAILABILITY_REQUEST')) return 'availability';
@@ -132,7 +133,7 @@ async function attach(app, stop) {
   if (active && initial?.enabled && !initial.claimed) {
     const pending = await db.supplyStep.findMany({where:{
       tenantId:initial.plan.tenantId, projectId:initial.plan.projectId, channel:'WHATSAPP',
-      stage:{in:['FIELD_WORKER','WAREHOUSE_KEEPER']}, status:{in:['SENT','DELIVERED']},
+      stage:{in:['FIELD_WORKER','FIELD_CLARIFY','FIELD_CLARIFY_2','WAREHOUSE_KEEPER','WAREHOUSE_CLARIFY','WAREHOUSE_CLARIFY_2']}, status:{in:['SENT','DELIVERED']},
       reference:{not:null}, deadline:{gt:new Date()},
       coordination:{ruleId:initial.plan.ruleId,stage:{in:['CHECK_STOCK','REVIEW']},missionId:null}
     },select:{destination:true}});
@@ -160,7 +161,7 @@ async function attach(app, stop) {
         cases[0].constraintIds.length!==1 || cases[0].constraintIds[0]!==plan.constraintId)
       throw Error('Scope');
     const replies = cases[0].steps.filter(s=>s.status==='REPLIED' && s.evidence &&
-      ['FIELD_WORKER','FIELD_CLARIFY','WAREHOUSE_KEEPER','SUPPLIER_CALL','SUPPLIER_CALL_RETRY'].includes(s.stage));
+      ['FIELD_WORKER','FIELD_CLARIFY','FIELD_CLARIFY_2','WAREHOUSE_KEEPER','WAREHOUSE_CLARIFY','WAREHOUSE_CLARIFY_2','SUPPLIER_CALL','SUPPLIER_CALL_RETRY'].includes(s.stage));
     return replies.map(s=>({role:s.stage,text:s.evidence.slice(0,2000)}));
   }
   async function status() {

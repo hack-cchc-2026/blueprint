@@ -1,3 +1,4 @@
+import { relatedReply } from '../automations/supply-dialogue';
 import { setTimeout as delay } from 'node:timers/promises';
 import { randomUUID } from 'node:crypto';
 import fs from 'node:fs/promises';
@@ -441,6 +442,11 @@ export class WhatsappService implements OnModuleInit, OnModuleDestroy {
     const missionAttemptId = question?.kind === 'mission' ? question.id : undefined;
     const route = { capturedAt, supplyStepId, missionAttemptId, sharedInbox, externalId: msg.externalId };
     if (pilot() && (!supplyStepId || !pilotActive())) return;
+    if (pilot() && question?.kind === 'supply' && question.stage && question.coordination &&
+        !detectHseCritical(msg.body) && !relatedReply(msg.body,question.stage,question.coordination.material,question.coordination.unit)) {
+      // Keep unrelated personal chats out of the pilot.
+      return;
+    }
     const matchedUser = digits ? await this.prisma.user.findFirst({
       where: { tenantId, isActive: true, phone: { in: [digits, `+${digits}`] } },
       select: { fullName: true },
@@ -618,7 +624,7 @@ export class WhatsappService implements OnModuleInit, OnModuleDestroy {
         (storedMedia ? ` [${storedMedia.kind}, IA=${storedMedia.aiStatus}]` : ' [texto]'),
     );
 
-    if (!pilot() && process.env.WA_ECHO_AI_TEST === 'true' && process.env.NODE_ENV !== 'demo') {
+    if (!supplyStepId && !pilot() && process.env.WA_ECHO_AI_TEST === 'true' && process.env.NODE_ENV !== 'demo') {
       const state = await this.readStatus().catch(() => null);
       if (state?.status === 'CONNECTED' && state.sessionId) {
         const echoPrefix = storedMedia
@@ -746,7 +752,8 @@ export class WhatsappService implements OnModuleInit, OnModuleDestroy {
     // Channel-agnostic LLM Role Simulator transport (saves identical SiteEvent inbound reply)
     if (transportMode === 'sim') {
       const simJobId = `sim_out_${opts?.simulationId ?? randomUUID()}`;
-      const simReply = this.roleSimulator
+      const oneWay = opts?.supply && !opts.supplyReference;
+      const simReply = oneWay ? { senderName: 'Equipo de obra', replyText:'', usedLlm:false } : this.roleSimulator
         ? await this.roleSimulator.simulateWhatsappReply({
             tenantId: ctx.tenantId,
             projectId,
@@ -776,7 +783,7 @@ export class WhatsappService implements OnModuleInit, OnModuleDestroy {
           isHseCritical: outIsHse,
           capturedAt: now,
           extractedJson: { simulated: true, direction: 'outbound', to, requestedByUserId: ctx.userId },
-        }, {
+        }, ...(oneWay ? [] : [{
           tenantId: ctx.tenantId,
           projectId: projectId ?? null,
           channel: EventChannel.WHATSAPP_DM,
@@ -787,13 +794,13 @@ export class WhatsappService implements OnModuleInit, OnModuleDestroy {
           isHseCritical: inIsHse,
           capturedAt: new Date(now.getTime() + 1000),
           extractedJson: { simulated: true, direction: 'inbound', usedLlm: simReply.usedLlm },
-        }],
+        }])],
       });
       // Simulations never write live schedule constraints or notify operational recipients.
       return {
         queued: true,
         jobId: simJobId,
-        simulatedReply: {
+        simulatedReply: oneWay ? undefined : {
           senderName: simReply.senderName,
           text: simReply.replyText,
         },
