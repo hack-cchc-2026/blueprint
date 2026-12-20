@@ -1,0 +1,28 @@
+const test = require('node:test');
+const assert = require('node:assert/strict');
+const { nextAction, authorized } = require('../pilot/portal.cjs');
+const plan = {projectId:'site',ruleId:'rule',constraintId:'shortage'};
+const steps = ['FIELD_WORKER','WAREHOUSE_KEEPER'].map(stage=>({stage,status:'REPLIED',evidence:'texto natural'}));
+const c = {projectId:plan.projectId,ruleId:plan.ruleId,constraintIds:[plan.constraintId],stage:'CONTACT_SUPPLIER',
+  remaining:1,missionId:'mission',trialReady:true,steps};
+
+test('private access requires the full operator key',()=>{
+  assert.equal(authorized('Bearer abc','abc'),true);
+  for(const header of [undefined,'Basic abc','Bearer ab','Bearer abc ','Bearer xyz'])assert.equal(authorized(header,'abc'),false);
+});
+test('one matching real shortage with both replies can advance to a call',()=>{
+  assert.equal(nextAction([c],plan),'call');
+  for(const edit of [{simulated:true},{ruleId:'other'},{projectId:'other'},{remaining:0},{trialReady:false},
+    {constraintIds:['shortage','other']},{missionId:null},{steps:steps.slice(1)},{steps:[...steps,{channel:'CALL'}]},
+    ...['CORRECTION','UNKNOWN','OPT_OUT','SAFETY','FAILED'].map(status=>({steps:[...steps,{status}]}))])
+    assert.equal(nextAction([{...c,...edit}],plan),undefined);
+  assert.equal(nextAction([c,c],plan),undefined);
+});
+test('a discrepancy requires notification of the chief and a separate availability step',()=>{
+  const review = {...c,stage:'REVIEW',missionId:null};
+  assert.equal(nextAction([review],plan),undefined);
+  review.steps=[...steps,{stage:'REPORT_REVIEW',status:'DELIVERED'}];
+  assert.equal(nextAction([review],plan),'availability');
+  review.steps.push({stage:'AVAILABILITY_REQUEST'});
+  assert.equal(nextAction([review],plan),undefined);
+});

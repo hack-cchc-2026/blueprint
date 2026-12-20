@@ -1,0 +1,11 @@
+#!/bin/sh
+set -eu
+cd "$(dirname "$0")/.."
+project="destraba-hosted-$(node -p 'crypto.randomUUID()')"
+compose() { docker compose --env-file /dev/null -f qa/compose.yaml -p "$project" "$@"; }
+trap 'compose down --volumes </dev/null' EXIT
+compose build api
+compose up -d --wait db redis
+compose run -T --rm --no-deps --entrypoint node \
+  -v "$PWD/pilot:/app/pilot:ro" -v "$PWD/qa/private-supply-setup.cjs:/app/qa/private-supply-setup.cjs:ro" \
+  -v "$PWD/qa/hosted-supply.cjs:/app/hosted-supply.cjs:ro" api hosted-supply.cjs

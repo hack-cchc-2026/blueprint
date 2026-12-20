@@ -1,0 +1,17 @@
+# Piloto privado de obra
+
+El panel del servicio independiente usa la API de obra y un trabajador de WhatsApp en un mismo contenedor de una réplica. Se despliega con `Dockerfile.pilot`. El acceso se entrega mediante un lanzador local privado. El fragmento de la URL se retira al cargar y el navegador guarda la clave en la sesión de la pestaña. No compartas el lanzador, el QR ni la clave.
+
+## Puesta en marcha
+
+- Establecer `NODE_ENV=production`, `AUTO_SEED_DEMO=false`, `SUPPLY_PILOT=true`, transportes de WhatsApp y voz en `real` y correo en `sim`. Configurar el origen HTTPS en `PUBLIC_BASE_URL`, la línea Twilio con sus credenciales y firma, OpenAI, las claves JWT y el puerto HTTP.
+- Definir `WA_DEFAULT_TENANT_SLUG` y `VOICE_DEFAULT_TENANT_SLUG` como `piloto-obra`, un `WA_CLIENT_ID` exclusivo, `WA_PROJECT_CODE` y un UUID nuevo en `SUPPLY_PROJECT_ID`. Conservar ese UUID, el identificador de cliente y las claves durante los reinicios.
+- Usar las variables de contactos y escenario de `qa/private-supply-setup.cjs`. Definir `SUPPLY_ADMIN_PASSWORD`, `PILOT_OPERATOR_KEY` y `VOICE_TRIAL_KEY` como secretos independientes de 32 bytes aleatorios en hexadecimal. Tanto `SUPPLY_WHATSAPP_SENDER` como `VOICE_ALLOWED_DESTINATION` deben coincidir con `SUPPLY_SUPPLIER_PHONE`. Fijar un corte UTC en `SUPPLY_PILOT_EXPIRES_AT`. La ventana por defecto de la obra dura una hora desde su creación.
+- El usuario de PostgreSQL de `DATABASE_URL` requiere permiso de creación de bases si no existe `supply_pilot`. El proceso usa exclusivamente esa base para las migraciones y la operación, y el índice 9 de `REDIS_URL` para las colas. No reutilizar una base ajena. Los perfiles del dispositivo son efímeros. Un nuevo despliegue puede requerir vincular otra vez.
+- El lanzador local abre el origen HTTPS seguido de un fragmento con la clave de operador. El servidor solo acepta operación autenticada. Las rutas abiertas sirven la página sin los contactos, salud y webhooks de voz con firma. La sesión de audio usa GPT Live 1.2.
+- Vincular el dispositivo correcto, pulsar **Crear empresa y activar seguimiento** una vez y comprobar los eventos. Una discrepancia requiere respuestas de ambos y aviso previo al jefe. Si ambos confirman el faltante, la llamada informativa precede al informe. La llamada nunca autoriza un pedido. No repetir la marcación ante resultado incierto.
+- **Finalizar seguimiento** es definitivo para este ensayo. Al vencer la ventana se detiene el trabajador y se desactiva la regla. Comprobar los dispositivos vinculados en el teléfono. El registro queda disponible para imprimir en el panel.
+
+## Pruebas sin proveedores externos
+
+Desde la raíz, ejecutar `node --test qa/hosted-supply.test.cjs` y `sh qa/rehearse-hosted.sh`. La segunda prueba usa la red interna de QA, una base desechable y dobles de WhatsApp y Twilio. Verifica acceso, concurrencia, creación y activación, respuestas naturales, consulta sin cantidades, aviso y cierre. Los dobles no se incluyen en la imagen de producción.
