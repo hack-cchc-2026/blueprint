@@ -17,6 +17,7 @@ for (const [name, value] of Object.entries({
 })) assert.ok(process.env[name] === value, 'Expected the disposable fixture for ' + name);
 for (const name of ['TWILIO_ACCOUNT_SID', 'TWILIO_API_KEY_SID', 'TWILIO_API_KEY_SECRET', 'TWILIO_PHONE_NUMBER',
   'VOICE_ALLOWED_DESTINATION', 'VOICE_TRIAL_KEY', 'RESEND_API_KEY', 'SUPPLY_PILOT', 'SUPPLY_PROJECT_ID',
+  'SUPPLY_PILOT_EXPIRES_AT',
   'SUPPLY_FIELD_WORKER_PHONE', 'SUPPLY_WAREHOUSE_KEEPER_PHONE', 'SUPPLY_SUPPLIER_PHONE', 'SUPPLY_SITE_CHIEF_PHONE']) assert.ok(!process.env[name], 'Unexpected ' + name);
 
 const require = createRequire(import.meta.url);
@@ -259,11 +260,18 @@ function worker(client, trialVoice) {
     },
   };
   const whatsapp = {
-    async getStatus() { return { readyToSend: true, info: { number: '56900000000' } }; },
+    // In the private trial the supplier owns the linked account. Only the other
+    // three parties may receive WhatsApp. The supplier is reached by voice.
+    async getStatus() { return { readyToSend: true, info: { number: phone.SUPPLIER.slice(1) } }; },
     getTransportMode: () => 'real',
-    async sendMessage(ctx, input) {
+    async sendMessage(ctx, input, options) {
       messages.push(input);
       verifyScope(ctx, input, [phone.FIELD_WORKER, phone.WAREHOUSE_KEEPER, phone.SITE_CHIEF]);
+      if (process.env.SUPPLY_PILOT === 'true') {
+        const { assertPilotReservation } = require('./api/dist/automations/supply-pilot');
+        await assertPilotReservation(client, ctx, { channel: 'WHATSAPP', destination: input.to,
+          projectId: input.projectId, stepId: options.supplyStepId, sender: options.expectedSender });
+      }
       return { queued: true, jobId: 'qa_' + randomUUID() };
     },
     async waitForSend() { return { status: 'SENT' }; },
@@ -689,7 +697,8 @@ async function trialGate() {
     { timezone: 'UTC', start: '00:00', end: '23:59' }, 200, 'PATCH');
   Object.assign(fake, {
     SUPPLY_PILOT: 'true', SUPPLY_PROJECT_ID: f.scope.projectId, SUPPLY_CONSTRAINT_ID: f.alert.constraintId,
-    SUPPLY_WHATSAPP_SENDER: '+56900000000',
+    SUPPLY_PILOT_EXPIRES_AT: new Date(Date.now() + 600_000).toISOString(),
+    SUPPLY_WHATSAPP_SENDER: phone.SUPPLIER,
     ...Object.fromEntries(Object.entries(phone).map(([role, number]) => ['SUPPLY_' + role + '_PHONE', number])),
   });
   Object.assign(process.env, fake);

@@ -1,0 +1,85 @@
+import type Redis from 'ioredis';
+import { MessageTypes, type Client, type Message } from 'whatsapp-web.js';
+import type { WaInboundJob, WaOutboundJob } from '@destraba/shared';
+
+type ReferenceStore = Pick<Redis, 'get' | 'set'>;
+const denied = () => new Error('Operación fuera del piloto de WhatsApp autorizado.');
+const notice = 'Prueba de coordinación, sin pedido real.';
+
+function phone(value?: string) {
+  if (!value || !/^\+[1-9]\d{7,14}$/.test(value)) throw denied();
+  return value.slice(1);
+}
+
+async function directPhone(client: Client, address: string) {
+  if (/^\d+@lid$/.test(address)) {
+    const [contact] = await client.getContactLidAndPhone([address]);
+    if (!contact || contact.lid !== address) return;
+    address = contact.pn;
+  }
+  return /^([1-9]\d{7,14})@c\.us$/.exec(address)?.[1];
+}
+
+// Enforce the pilot at the device boundary, including jobs from other API routes.
+// Only a reference issued to that same number can enter the private inbox.
+export function supplyPilot(store?: ReferenceStore) {
+  const env = process.env;
+  if (!env.SUPPLY_PILOT || env.SUPPLY_PILOT === 'false') return;
+  const projectId = env.SUPPLY_PROJECT_ID;
+  const sender = phone(env.SUPPLY_WHATSAPP_SENDER);
+  const allowed = new Set([
+    phone(env.SUPPLY_FIELD_WORKER_PHONE),
+    phone(env.SUPPLY_WAREHOUSE_KEEPER_PHONE),
+    phone(env.SUPPLY_SITE_CHIEF_PHONE),
+  ]);
+  const utc = env.SUPPLY_PILOT_EXPIRES_AT || '';
+  const expiry = Date.parse(utc);
+  if (env.SUPPLY_PILOT !== 'true' || !store || !projectId?.trim() ||
+      allowed.size !== 3 || allowed.has(sender) ||
+      (env.SUPPLY_SUPPLIER_PHONE && allowed.has(phone(env.SUPPLY_SUPPLIER_PHONE))) ||
+      !Number.isFinite(expiry) || expiry <= Date.now() ||
+      new Date(expiry).toISOString() !== utc.replace(/(\d\d:\d\d:\d\d)Z$/, '$1.000Z')) {
+    throw denied();
+  }
+  const key = (ref: string) => 'destraba:wa:pilot:' + projectId + ':' + expiry + ':' + ref;
+  const active = (client: Client) => Date.now() < expiry && client.info?.wid?.user === sender;
+  return {
+    active,
+    expired: () => Date.now() >= expiry,
+    checkJob(client: Client, job: WaOutboundJob) {
+      if (!active(client) || job.projectId !== projectId || job.chatId != null || job.media != null ||
+          !allowed.has(job.to) || typeof job.message !== 'string' ||
+          !job.message.split('\n', 1)[0].includes('soy el asistente de Dextraba. ' + notice)) {
+        throw denied();
+      }
+    },
+    async authorize(client: Client, address: string, to: string, text: string) {
+      if (!active(client) || await directPhone(client, address) !== to) throw denied();
+      const refs = text.match(/#D[A-F0-9]{8}\b/gi) || [];
+      if (!refs.length) return;
+      if (refs.length !== 1 || !text.endsWith('Incluye ' + refs[0] + ' en tu respuesta.')) throw denied();
+      // Reserve before handing off to WhatsApp, including for an ambiguous send.
+      // NX prevents replay. PXAT preserves the absolute cutoff across restarts.
+      if (!await store.set(key(refs[0].toUpperCase()), sender + ':' + to, 'PXAT', expiry, 'NX')) throw denied();
+    },
+    async receive(client: Client, msg: Message): Promise<WaInboundJob | null> {
+      // Do not fetch chat metadata, attachments or contact details for unrelated messages.
+      if (!active(client) || msg.fromMe || msg.isStatus || msg.broadcast || msg.isForwarded ||
+          msg.hasMedia || msg.type !== MessageTypes.TEXT || !/^\d+@(c\.us|lid)$/.test(msg.from)) {
+        return null;
+      }
+      const refs = msg.body?.match(/#D[A-F0-9]{8}\b/gi);
+      if (refs?.length !== 1) return null;
+      const [account, from] = (await store.get(key(refs[0].toUpperCase())))?.split(':') || [];
+      if (account !== sender || !allowed.has(from) || await directPhone(client, msg.from) !== from) return null;
+      return {
+        externalId: msg.id._serialized,
+        from: from + '@c.us',
+        chatName: from + '@c.us',
+        isGroup: false,
+        body: msg.body,
+        timestampIso: new Date(msg.timestamp * 1000).toISOString(),
+      };
+    },
+  };
+}

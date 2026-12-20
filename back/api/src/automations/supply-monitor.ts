@@ -26,6 +26,7 @@ import { VoiceService } from '../voice/voice.service';
 import { VoiceHistory } from '../voice/voice-history';
 import { WhatsappService } from '../whatsapp/whatsapp.service';
 import { supplyPriorities } from './supply-priority';
+import { assertPilotActive, pilot } from './supply-pilot';
 import { voiceResult } from './voice-result';
 import {
   assertManager,
@@ -83,7 +84,6 @@ const plus = (now: Date, ms = 15_000) => new Date(+now + ms);
 const stopped = ['CLOSED', 'CANCELLED'];
 const stepOf = (c: Case, stage: string) => c.steps.find((s) => s.stage === stage);
 const accepted = ['SENT', 'DELIVERED', 'SIMULATED', 'REPLIED'];
-const pilot = () => process.env.SUPPLY_PILOT === 'true';
 type Incoming = Scope & { chatId: string; fromPhone: string; text: string; isGroup?: boolean };
 
 // PostgreSQL owns all transitions. The lease only divides work between replicas.
@@ -107,6 +107,7 @@ export class SupplyMonitor {
   }
 
   async arm(ctx: AuthUserContext, rule: AutomationRuleDefinition): Promise<Modes> {
+    assertPilotActive();
     const modes = checkedModes(this.modes(ctx.tenantId));
     const projectId = rule.projectId!;
     if (modes.CALL === 'sim') {
@@ -160,9 +161,11 @@ export class SupplyMonitor {
         process.env.VOICE_ALLOWED_DESTINATION !== process.env.SUPPLY_SUPPLIER_PHONE ||
         !targets.every((t) => /^\+[1-9]\d{7,14}$/.test(t)) ||
         new Set(targets).size !== 4 ||
+        targets.some((t) => t !== process.env.SUPPLY_SUPPLIER_PHONE && digits(t) === digits(sender)) ||
         digits(process.env.SUPPLY_WHATSAPP_SENDER ?? '') !== digits(sender)
       )
         throw new ForbiddenException('Revisa la configuración privada del ensayo.');
+      assertPilotActive();
     }
     return {
       ...modes,
@@ -174,6 +177,7 @@ export class SupplyMonitor {
   }
 
   private async actor(rule: AutomationRule) {
+    assertPilotActive();
     if (pilot() && (rule.projectId !== process.env.SUPPLY_PROJECT_ID || !(rule.armedModes as Modes | null)?.pilot))
       throw new ForbiddenException();
     if (!rule.enabled || !rule.continuous || !rule.armedByUserId || !rule.projectId) throw new ForbiddenException();
@@ -875,6 +879,7 @@ export class SupplyMonitor {
           simulationId: step.id,
           forceSim: mode === 'sim',
           supply: true,
+          supplyStepId: step.id,
           expectedSender: (c.rule.armedModes as Modes).sender,
         },
       );
@@ -1058,7 +1063,7 @@ export class SupplyMonitor {
       const call = await this.voice.createOutboundCall(
         ctx,
         { requestId, to: to.phone, projectId: c.projectId, objective, transportMode: mode },
-        { forceSim: mode === 'sim', trialKey: key },
+        { forceSim: mode === 'sim', trialKey: key, supplyStepId: step.id },
       );
       await this.db.$transaction([
         this.db.supplyStep.update({ where: { id: step.id }, data: { providerJobId: call.id, status: 'PENDING' } }),
