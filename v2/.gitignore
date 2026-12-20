@@ -1,0 +1,13 @@
+node_modules/
+.next/
+out/
+.env
+.env*.local
+data/.wwebjs_auth/
+data/.wwebjs_cache/
+data/uploads/
+data/projects/
+data/state.json
+*.log
+*.tsbuildinfo
+.DS_Store

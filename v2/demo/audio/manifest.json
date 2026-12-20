@@ -1,0 +1,35 @@
+{
+  "01_problema": {
+    "file": "01_problema.mp3",
+    "duration": 38.266
+  },
+  "02_solucion": {
+    "file": "02_solucion.mp3",
+    "duration": 30.65
+  },
+  "03_obra_equipo": {
+    "file": "03_obra_equipo.mp3",
+    "duration": 35.666
+  },
+  "04_planificaciones": {
+    "file": "04_planificaciones.mp3",
+    "duration": 38.034
+  },
+  "05_catalogo_seguimiento": {
+    "file": "05_catalogo_seguimiento.mp3",
+    "duration": 44.071
+  },
+  "06_whatsapp": {
+    "file": "06_whatsapp.mp3",
+    "duration": 32.044
+  },
+  "07_llamada": {
+    "file": "07_llamada.mp3",
+    "duration": 30.511
+  },
+  "08_resultado_cierre": {
+    "file": "08_resultado_cierre.mp3",
+    "duration": 27.585
+  },
+  "_total_seconds": 276.828
+}

@@ -1,0 +1,56 @@
+services:
+  postgres:
+    image: postgres:16-alpine
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: ${POSTGRES_USER:-destraba}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-destraba_prod_pass}
+      POSTGRES_DB: ${POSTGRES_DB:-destraba}
+    volumes:
+      - pg_data:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U ${POSTGRES_USER:-destraba} -d ${POSTGRES_DB:-destraba}"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+
+  dextraba-v2:
+    build:
+      context: .
+      dockerfile: Dockerfile
+    restart: unless-stopped
+    depends_on:
+      postgres:
+        condition: service_healthy
+    ports:
+      - "3005:3005"
+    environment:
+      IN_DOCKER: "true"
+      NODE_ENV: "production"
+      DATABASE_URL: "postgresql://${POSTGRES_USER:-destraba}:${POSTGRES_PASSWORD:-destraba_prod_pass}@postgres:5432/${POSTGRES_DB:-destraba}"
+      PUBLIC_BASE_URL: "${PUBLIC_BASE_URL:-https://app.dextraba.cl}"
+      REQUIRE_AUTH: "${REQUIRE_AUTH:-true}"
+      REQUIRE_TWILIO_SIGNATURE: "${REQUIRE_TWILIO_SIGNATURE:-true}"
+      JWT_ACCESS_SECRET: "${JWT_ACCESS_SECRET}"
+      ENCRYPTION_KEY: "${ENCRYPTION_KEY}"
+      OPENAI_API_KEY: "${OPENAI_API_KEY}"
+      OPENAI_MODEL: "${OPENAI_MODEL:-gpt-4o-mini}"
+      TWILIO_ACCOUNT_SID: "${TWILIO_ACCOUNT_SID}"
+      TWILIO_API_KEY_SID: "${TWILIO_API_KEY_SID}"
+      TWILIO_API_KEY_SECRET: "${TWILIO_API_KEY_SECRET}"
+      TWILIO_AUTH_TOKEN: "${TWILIO_AUTH_TOKEN}"
+      TWILIO_PHONE_NUMBER: "${TWILIO_PHONE_NUMBER}"
+      ERP_URL: "${ERP_URL:-http://host.docker.internal:3910}"
+      ERP_CLIENT: "${ERP_CLIENT:-destraba-demo}"
+      ERP_COMPANY: "${ERP_COMPANY:-ANDES}"
+      ERP_USER: "${ERP_USER:-simulator}"
+      ERP_PASSWORD: "${ERP_PASSWORD:-fixture-only}"
+      WA_CLIENT_ID: "${WA_CLIENT_ID:-dextraba-prod}"
+    volumes:
+      - wa_auth:/app/data/.wwebjs_auth
+      - app_uploads:/app/data/uploads
+
+volumes:
+  pg_data:
+  wa_auth:
+  app_uploads:
