@@ -34,9 +34,14 @@ test('a discrepancy requires notification of the chief and a separate availabili
 test('a restart after the final chief receipt does not ask for a new device',()=>{
   const {decisionComplete}=require('../pilot/portal.cjs');
   const receipt={stage:'CHIEF_PLAN_ACK',status:'SENT'};
-  assert.ok(!decisionComplete([{stage:'CHIEF_PLAN',status:'BOTH'},receipt]));
+  assert.ok(!decisionComplete([{stage:'CHIEF_PLAN',status:'BOTH'},{...receipt,status:'UNKNOWN'}]));
   assert.ok(!decisionComplete([{stage:'CHIEF_PLAN',status:'DRAFT'},{...receipt,status:'PENDING'}]));
   assert.ok(decisionComplete([{stage:'CHIEF_PLAN',status:'PAUSE'},receipt]));
+  for(const status of ['STOCK','FIELD','BOTH','DRAFT','PAUSE','MANUAL']){
+    assert.ok(decisionComplete([{stage:'CHIEF_PLAN',status},receipt]));
+    assert.ok(!decisionComplete([{stage:'CHIEF_PLAN',status}]));
+  }
+  assert.ok(decisionComplete([{stage:'CHIEF_PLAN',status:'NO_REPLY'}]));
   assert.ok(decisionComplete([{stage:'CHIEF_NEXT',status:'DRAFT'},{stage:'CHIEF_NEXT_ACK',status:'SENT'}]));
 });
 

@@ -62,9 +62,10 @@ const labels: Record<string, string> = {
   SENDING: 'Enviando',
   PENDING: 'Pendiente',
   BOTH: 'Revisar ambos',
-  STOCK: 'Recontar',
+  STOCK: 'Revisar el stock de bodega',
   FIELD: 'Verificar faltante',
-  DRAFT: 'Borrador',
+  DRAFT: 'Evaluar una propuesta interna',
+  NO_REPLY: 'Plazo agotado sin respuesta',
   PAUSE: 'En pausa',
   MANUAL: 'Revisión humana',
   NO_ANSWER: 'Sin respuesta',
@@ -255,6 +256,8 @@ export function LiveDemo() {
   const last = (role: string) => replies.findLast((r) => r.role.startsWith(role) && r.quantity)?.quantity;
   const stock = last('WAREHOUSE_');
   const net = last('FIELD_RECHECK');
+  const shortage = net ?? last('FIELD_');
+  const decision = steps.find((s) => s.stage === 'CHIEF_PLAN');
   const initialNet = replies.find((r) => r.role === 'FIELD_RECHECK')?.quantity;
   const delta = stock?.comparable ? stock.value - work.stock : null;
   const phase = archive
@@ -345,12 +348,29 @@ export function LiveDemo() {
               )}
             </div>
             <div>
-              <span>{initialNet && initialNet !== net ? 'Último faltante neto' : 'Faltante neto'}</span>
-              <strong>{net?.label ?? 'Pendiente'}</strong>
+              <span>
+                {!net
+                  ? 'Faltante informado'
+                  : initialNet && initialNet !== net
+                    ? 'Último faltante neto'
+                    : 'Faltante neto'}
+              </span>
+              <strong>{shortage?.label ?? 'Pendiente'}</strong>
               {initialNet && initialNet !== net && <small className="block">Primero · {initialNet.label}</small>}
-              {net && !net.comparable && <small>Equivalencia pendiente</small>}
+              {shortage && !shortage.comparable && <small>Equivalencia pendiente</small>}
             </div>
           </div>
+          {d.finished && decision && !draft && (
+            <p className="dx-demo-ready mb-4">
+              <strong>
+                {decision.status === 'NO_REPLY' || decision.status === 'MANUAL'
+                  ? 'Fin del ensayo'
+                  : 'Decisión de jefatura'}
+              </strong>
+              {' · '}
+              {label(decision.status)}. Seguimiento finalizado.
+            </p>
+          )}
           <h2>Respuestas del equipo</h2>
           {!replies.length && (
             <p>
@@ -450,8 +470,8 @@ export function LiveDemo() {
             </div>
           ))}
           <p>
-            La llamada consulta disponibilidad y plazos. Jefatura revisa el resultado. El ensayo no genera pedidos ni
-            modifica existencias.
+            El agente consulta disponibilidad y plazos. El ensayo termina al registrar la decisión de jefatura, sin
+            nuevas consultas, pedidos ni cambios de stock.
           </p>
           {d.calls.map((c) => (
             <div key={c.at} className="dx-demo-call">
@@ -462,7 +482,7 @@ export function LiveDemo() {
               <small>Twilio · {d.model}</small>
             </div>
           ))}
-          {d.enabled && (
+          {d.enabled && !d.finished && (
             <button type="button" className={secondary} disabled={pending} onClick={() => setAction('pause')}>
               {actions.pause}
             </button>

@@ -1,13 +1,14 @@
 import { describeQuantity, readQuantity } from './supply-quantity';
 import type { SupplyStep } from '@destraba/database';
 import { normalized } from '../common/normalized';
-import { sameUnit, unitLabel, type Role } from './supply-policy';
+import { unitLabel } from './supply-policy';
 
 export const chiefQuestions = ['CHIEF_DECISION', 'CHIEF_CLARIFY', 'CHIEF_CLARIFY_2'];
 const resultQuestions = ['CHIEF_RESULT', 'CHIEF_RESULT_CLARIFY', 'CHIEF_RESULT_CLARIFY_2'];
 const stockQuestions = ['WAREHOUSE_RECOUNT', 'WAREHOUSE_RECOUNT_CLARIFY', 'WAREHOUSE_RECOUNT_CLARIFY_2'];
 const fieldQuestions = ['FIELD_RECHECK', 'FIELD_RECHECK_CLARIFY', 'FIELD_RECHECK_CLARIFY_2'];
-export const followupQuestions = [...chiefQuestions, ...resultQuestions, ...stockQuestions, ...fieldQuestions];
+// Older questions remain readable in historical reports only.
+export const reportQuestions = [...chiefQuestions, ...resultQuestions, ...stockQuestions, ...fieldQuestions];
 export const chiefEnabled = () =>
   process.env.HOSTED_PILOT === 'true' &&
   process.env.SUPPLY_PILOT === 'true' &&
@@ -25,7 +26,8 @@ type Context = {
 };
 type Choice = 'STOCK' | 'FIELD' | 'BOTH' | 'DRAFT' | 'PAUSE' | 'MANUAL';
 type Output =
-  { stage: string; role: Role; text: string; ask: boolean } | { stage: string; choice: Choice; text: string };
+  | { stage: string; role: 'SITE_CHIEF'; text: string; ask: boolean }
+  | { stage: 'CHIEF_PLAN'; choice: Choice | 'NO_REPLY'; text: string };
 const sent = ['SENT', 'DELIVERED', 'SIMULATED'];
 const safe = (text: string) =>
   text
@@ -42,7 +44,7 @@ const last = (steps: Step[], stages: string[]) =>
     .reverse()
     .map((stage) => steps.find((s) => s.stage === stage))
     .find((s) => !!s);
-const message = (role: Role, stage: string, text: string, ask = true): Output => ({ role, stage, text, ask });
+const message = (stage: string, text: string, ask = true): Output => ({ role: 'SITE_CHIEF', stage, text, ask });
 
 // Untrusted replies can select only bounded internal actions, never a supplier,
 // a new address, an inventory adjustment or a purchase authorization.
@@ -123,10 +125,22 @@ export function countOf(raw: string, unit: string): number | undefined {
   return quantity?.comparable ? quantity.value : undefined;
 }
 
+// In a closed confirmation, the amount is in the preceding reply.
+function confirmedReport(c: Context, stages: string[]) {
+  const turn = last(c.steps, stages);
+  if (
+    !turn ||
+    !/^(?:si|confirmo|si,? confirmo|correcto|exacto|asi es|afirmativo|tal cual|👍)$/.test(clean(turn.evidence || ''))
+  )
+    return turn;
+  const previous = last(c.steps, stages.slice(0, stages.indexOf(turn.stage)));
+  return readQuantity(previous?.evidence || '', c.unit) ? previous : turn;
+}
+
 export function chiefBrief(c: Context, required: number | null, summary: string) {
   const amount = (n: number) => n + ' ' + unitLabel(n, c.unit);
-  const store = last(c.steps, ['WAREHOUSE_KEEPER', 'WAREHOUSE_CLARIFY', 'WAREHOUSE_CLARIFY_2']);
-  const field = last(c.steps, ['FIELD_WORKER', 'FIELD_CLARIFY', 'FIELD_CLARIFY_2']);
+  const store = confirmedReport(c, ['WAREHOUSE_KEEPER', 'WAREHOUSE_CLARIFY', 'WAREHOUSE_CLARIFY_2']);
+  const field = confirmedReport(c, ['FIELD_WORKER', 'FIELD_CLARIFY', 'FIELD_CLARIFY_2']);
   const actual = countOf(store?.evidence || '', c.unit);
   const diff = actual == null ? null : actual - c.available;
   const delta =
@@ -154,18 +168,18 @@ export function chiefBrief(c: Context, required: number | null, summary: string)
     '🏗️ *Terreno* · ' +
       c.field +
       ' informó «' +
-      safe(field?.evidence || 'sin cifra') +
+      (readQuantity(field?.evidence || '', c.unit)?.label ?? safe(field?.evidence || 'sin cifra')) +
       '» de faltante.' +
       (required == null ? '' : ' El plan requiere ' + amount(required) + '.'),
     'Falta aclarar si el faltante ya descuenta el stock físico.',
     '',
-    '💬 *¿Cómo prefieres proceder?*',
-    '1. Pedir un nuevo conteo a ' + c.keeper + '.',
-    '2. Confirmar el faltante neto con ' + c.field + '.',
-    '3. Hacer ambas consultas.',
-    '4. Preparar una propuesta para tu revisión, sin comprar.',
+    '💬 *¿Qué decisión dejamos registrada?*',
+    '1. Revisar el stock de bodega.',
+    '2. Revisar el faltante de terreno.',
+    '3. Revisar ambos datos.',
+    '4. Evaluar una propuesta interna.',
     '5. Dejar en pausa.',
-    'Puedes responder con el número o con tus palabras.',
+    'Responde con el número o con tus palabras. El ensayo termina con tu decisión, sin ejecutar acciones.',
   ].join('\n');
 }
 
@@ -208,115 +222,51 @@ function findBrief(c: Context) {
   );
 }
 
+const decisions: Record<Choice, string> = {
+  STOCK: 'Revisar el stock de bodega',
+  FIELD: 'Revisar el faltante de terreno',
+  BOTH: 'Revisar el stock y el faltante',
+  DRAFT: 'Evaluar una propuesta interna',
+  PAUSE: 'Dejar la gestión en pausa',
+  MANUAL: 'Sin decisión concluyente',
+};
+
 export function nextChiefStep(c: Context, now: Date): Output | undefined {
-  const find = (stage: string) => c.steps.find((s) => s.stage === stage);
-  const instructions: Record<Choice, string> = {
-    STOCK: 'Pediré a ' + c.keeper + ' que vuelva a contar las existencias.',
-    FIELD: 'Consultaré a ' + c.field + ' cuánto falta después de descontar el stock.',
-    BOTH: 'Consultaré a ' + c.keeper + ' y a ' + c.field + ' y te informaré los resultados.',
-    DRAFT: 'Preparé un borrador para tu revisión como jefe de obra. No se emitió un pedido.',
-    PAUSE: 'Dejé esta gestión en pausa. No habrá más consultas automáticas en este caso.',
-    MANUAL: 'La decisión queda pendiente de revisión humana. No se emitió un pedido.',
-  };
-  const processDecision = (questions: string[], key: string, final: boolean): Output | undefined => {
-    const turn = last(c.steps, questions);
-    if (!turn) return;
-    if (turn.status !== 'REPLIED' || !turn.evidence) {
-      if (sent.includes(turn.status) && turn.deadline && turn.deadline <= now)
-        return {
-          stage: key,
-          choice: 'MANUAL',
-          text: 'Sin respuesta concluyente dentro del plazo. Revisar con jefatura.',
-        };
-      return;
-    }
-    let choice = chiefChoice(turn.evidence);
-    if (final && choice !== 'DRAFT' && choice !== 'PAUSE') choice = 'UNCLEAR';
-    if (choice === 'UNCLEAR' || choice === 'UNRELATED') {
-      const next = questions[questions.indexOf(turn.stage) + 1];
-      if (next)
-        return message(
-          'SITE_CHIEF',
-          next,
-          final
-            ? '¿Prefieres preparar una propuesta sin comprar (4) o dejar la gestión en pausa (5)?'
-            : '¿Qué acción prefieres para ' +
-                c.material +
-                '? 1. Recontar en bodega. 2. Confirmar el faltante en terreno. 3. Ambas. 4. Preparar una propuesta sin comprar. 5. Pausar.',
-        );
-      choice = 'MANUAL';
-    }
-    return { stage: key, choice, text: instructions[choice] };
-  };
-  const plan = find('CHIEF_PLAN');
-  if (!plan) return processDecision(chiefQuestions, 'CHIEF_PLAN', false);
-  const final = find('CHIEF_NEXT');
-  const action = final || plan;
-  const ack = action.stage + '_ACK';
-  const answered = (final ? resultQuestions : chiefQuestions).some((stage) => find(stage)?.status === 'REPLIED');
-  if (!find(ack) && answered)
-    return message('SITE_CHIEF', ack, '✅ Recibimos tu respuesta. ' + action.detail + ' ¡Gracias! 🙌', false);
-  if (final || !['STOCK', 'FIELD', 'BOTH'].includes(plan.status) || !sent.includes(find(ack)?.status || '')) return;
-  const results: string[] = [];
-  let waiting = false;
-  for (const role of ['WAREHOUSE_KEEPER', 'FIELD_WORKER'] as const) {
-    const stock = role === 'WAREHOUSE_KEEPER';
-    if (plan.status !== 'BOTH' && plan.status !== (stock ? 'STOCK' : 'FIELD')) continue;
-    const questions = stock ? stockQuestions : fieldQuestions;
-    const name = stock ? c.keeper : c.field;
-    const prompt = stock
-      ? '¿Puedes volver a contar las existencias utilizables de ' +
-        c.material +
-        ' en bodega e indicarme la cantidad exacta?'
-      : '¿Cuánto falta de ' +
-        c.material +
-        ' para completar la partida después de descontar el stock físico? Indica solo el faltante neto.';
-    const step = last(c.steps, questions);
-    if (!step) return message(role, questions[0], 'Jefatura pidió verificar este dato. ' + prompt);
-    if (step.status !== 'REPLIED' || !step.evidence) {
-      if (sent.includes(step.status) && step.deadline && step.deadline <= now) {
-        const receipt = questions[0] + '_ACK';
-        if (!find(receipt) && questions.some((stage) => find(stage)?.status === 'REPLIED'))
-          return message(
-            role,
-            receipt,
-            '✅ Recibimos tu respuesta. La cifra quedó pendiente de revisión. ¡Gracias! 🙌',
-            false,
-          );
-        results.push(name + ' · sin confirmación dentro del plazo.');
-      } else waiting = true;
-      continue;
-    }
-    const quantity = readQuantity(step.evidence, c.unit);
-    const next = questions[questions.indexOf(step.stage) + 1];
-    if (!quantity && next) return message(role, next, prompt + ' Indica una sola cantidad y su unidad.');
-    const thanks = questions[0] + '_ACK';
-    const kind = stock ? 'stock físico' : 'faltante neto';
-    if (!find(thanks))
-      return message(
-        role,
-        thanks,
-        '✅ Recibimos tu respuesta sobre ' +
-          c.material +
-          '. ' +
-          (quantity ? 'Registramos ' + quantity.label + ' de ' + kind + '.' : 'La cifra quedó pendiente de revisión.') +
-          ' ¡Gracias por tu ayuda! 🙌',
-        false,
-      );
-    if (!sent.includes(find(thanks)?.status || '')) waiting = true;
-    const result = stock ? stockResult(c, step.evidence) : describeQuantity(step.evidence, c.unit);
-    results.push(name + ' · ' + kind + ' ' + result + '.');
+  const plan = c.steps.find((s) => s.stage === 'CHIEF_PLAN');
+  const answered = c.steps.some((s) => chiefQuestions.includes(s.stage) && s.status === 'REPLIED');
+  if (plan) {
+    if (!answered || c.steps.some((s) => s.stage === 'CHIEF_PLAN_ACK')) return;
+    const choice = decisions[plan.status as Choice];
+    if (!choice) return;
+    const receipt =
+      plan.status === 'MANUAL'
+        ? 'Recibimos tu respuesta sin una decisión concluyente.'
+        : 'Registramos tu decisión · ' + choice + '.';
+    return message('CHIEF_PLAN_ACK', '✅ ' + receipt + ' El ensayo terminó. ¡Gracias por tu ayuda! 🙌', false);
   }
-  if (waiting) return;
-  if (!find('CHIEF_RESULT'))
-    return message(
-      'SITE_CHIEF',
-      'CHIEF_RESULT',
-      '📋 *Resultado de la verificación* · ' +
-        c.material +
-        '\n' +
-        results.join('\n') +
-        '\nNo se cambió el inventario. ¿Preparamos una propuesta sin comprar (4) o dejamos en pausa (5)?',
-    );
-  return processDecision(resultQuestions, 'CHIEF_NEXT', true);
+  const turn = last(c.steps, chiefQuestions);
+  if (!turn) return;
+  if (turn.status !== 'REPLIED' || !turn.evidence) {
+    if (sent.includes(turn.status) && turn.deadline && turn.deadline <= now)
+      return {
+        stage: 'CHIEF_PLAN',
+        choice: answered ? 'MANUAL' : 'NO_REPLY',
+        text: 'Plazo agotado sin decisión concluyente.',
+      };
+    return;
+  }
+  let choice = chiefChoice(turn.evidence);
+  if (choice === 'UNRELATED') return;
+  if (choice === 'UNCLEAR') {
+    const next = chiefQuestions[chiefQuestions.indexOf(turn.stage) + 1];
+    if (next)
+      return message(
+        next,
+        '¿Qué decisión registramos para ' +
+          c.material +
+          '? 1. Revisar bodega. 2. Revisar terreno. 3. Ambas. 4. Evaluar una propuesta. 5. Pausar. Con tu decisión termina el ensayo.',
+      );
+    choice = 'MANUAL';
+  }
+  return { stage: 'CHIEF_PLAN', choice, text: decisions[choice] + '. Fin del ensayo.' };
 }

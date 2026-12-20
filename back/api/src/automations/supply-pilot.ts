@@ -1,4 +1,4 @@
-import { chiefEnabled, followupQuestions } from './supply-chief';
+import { chiefEnabled, chiefQuestions } from './supply-chief';
 import { ForbiddenException } from '@nestjs/common';
 import type { AuthUserContext } from '../common/tenant-context';
 import type { PrismaService } from '../prisma/prisma.service';
@@ -76,7 +76,7 @@ async function supplyQuestions(db: PrismaService, input: ReplyScope): Promise<Qu
     where: {
       tenantId, projectId: pilot() ? env.SUPPLY_PROJECT_ID : projectId,
       channel: 'WHATSAPP', destination: '+' + fromPhone, reference: reference || { not: null },
-      ...(chief && {stage:{in:followupQuestions.filter(stage=>stage.startsWith('CHIEF_'))}}),
+      ...(chief && {stage:{in:chiefQuestions}}),
       status: { in: ['SENDING', 'PENDING', 'SENT', 'DELIVERED'] },
       createdAt: { lte: endOfSecond(capturedAt) },
       deadline: { gte: capturedAt },
@@ -98,7 +98,7 @@ async function supplyQuestions(db: PrismaService, input: ReplyScope): Promise<Qu
   });
   if (postCall && matches.some(s => {
     const review = s.coordination.stage === 'REVIEW' && !!s.coordination.missionId;
-    return review !== followupQuestions.includes(s.stage) || (chief && !review);
+    return review !== chiefQuestions.includes(s.stage) || (chief && !review);
   })) return [];
   return matches.map(step => ({ kind: 'supply', ...step }));
 }

@@ -51,56 +51,46 @@ test('the agent asks twice at most and never treats silence as a decision', () =
   const second = reply('CHIEF_CLARIFY', 'Dale');
   assert.equal(next(first, second).stage, 'CHIEF_CLARIFY_2');
   assert.equal(next(first, second, reply('CHIEF_CLARIFY_2', 'Sí')).choice, 'MANUAL');
-  assert.equal(next({ ...sent('CHIEF_DECISION'), deadline: new Date(0) }).choice, 'MANUAL');
+  assert.equal(next({ ...sent('CHIEF_DECISION'), deadline: new Date(0) }).choice, 'NO_REPLY');
   assert.equal(next(sent('CHIEF_DECISION')), undefined);
 });
-test('after an acknowledged choice only the requested person is contacted and a draft or pause ends the cycle', () => {
-  for (const [n, stage] of [
-    ['1', 'WAREHOUSE_RECOUNT'],
-    ['2', 'FIELD_RECHECK'],
-    ['3', 'WAREHOUSE_RECOUNT'],
-    ['4', undefined],
-    ['5', undefined],
+test('all five decisions end with one receipt to the chief and no further action', () => {
+  for (const [n, choice] of [
+    ['1', 'STOCK'],
+    ['2', 'FIELD'],
+    ['3', 'BOTH'],
+    ['4', 'DRAFT'],
+    ['5', 'PAUSE'],
   ]) {
     const answer = reply('CHIEF_DECISION', n);
     const action = next(answer);
+    assert.equal(action.choice, choice);
     const plan = { stage: action.stage, status: action.choice, detail: action.text };
     const ack = next(answer, plan);
     assert.equal(ack.stage, 'CHIEF_PLAN_ACK');
-    assert.match(ack.text, /Gracias/);
-    assert.equal(next(answer, plan, sent(ack.stage))?.stage, stage);
+    assert.equal(ack.role, 'SITE_CHIEF');
+    assert.equal(ack.ask, false);
+    assert.match(ack.text, /Registramos tu decisión.*El ensayo terminó.*Gracias/);
+    assert.doesNotMatch(ack.text, /Pediré|Consultaré|Preparé|¿/);
+    assert.equal(next(answer, plan, sent(ack.stage)), undefined);
+    assert.equal(next(answer, plan, sent(ack.stage), reply('WAREHOUSE_RECOUNT', '5')), undefined);
   }
-  const asked = [reply('CHIEF_DECISION', '2'), { stage: 'CHIEF_PLAN', status: 'FIELD' }, sent('CHIEF_PLAN_ACK')];
-  assert.equal(next(...asked, reply('FIELD_RECHECK', 'tal vez')).stage, 'FIELD_RECHECK_CLARIFY');
-  const done = [...asked, reply('FIELD_RECHECK', '24 unidades'), sent('FIELD_RECHECK_ACK')];
-  assert.match(next(...done).text, /faltante neto 24 unidades/);
-  assert.equal(next(...done, reply('CHIEF_RESULT', '1')).stage, 'CHIEF_RESULT_CLARIFY');
-  assert.equal(next(...done, reply('CHIEF_RESULT', '5')).choice, 'PAUSE');
 });
 
 const { readQuantity } = require('../api/dist/automations/supply-quantity');
-const { draftForReview } = require('../api/dist/automations/supply-chief');
-test('the first net quantity is acknowledged once in its own unit and passed to the chief', () => {
+test('chief receives the confirmed initial figures including explicit package units', () => {
+  const steps = [
+    reply('FIELD_WORKER', '22'),
+    reply('FIELD_CLARIFY', 'Confirmo'),
+    reply('WAREHOUSE_KEEPER', '4'),
+    reply('WAREHOUSE_CLARIFY', 'Si'),
+  ];
+  assert.match(
+    chiefBrief({ ...c, steps }, 42, 'En tres días'),
+    /4 unidades.*4 unidades menos.*22 unidades.*El ensayo termina con tu decisión/s,
+  );
   for (const text of ['2 cajas', '1 caja', '3 cajas', '0 cajas', '4 sacos', '2,5 m²']) {
-    const steps = [
-      reply('CHIEF_DECISION', '3'),
-      { stage: 'CHIEF_PLAN', status: 'BOTH' },
-      sent('CHIEF_PLAN_ACK'),
-      reply('WAREHOUSE_RECOUNT', 'si hay 5'),
-      sent('WAREHOUSE_RECOUNT_ACK'),
-      reply('FIELD_RECHECK', text),
-    ];
-    const ack = next(...steps);
-    assert.equal(ack.stage, 'FIELD_RECHECK_ACK');
-    assert.ok(!ack.ask && ack.text.includes(text) && ack.text.includes('Gracias'));
-    const result = next(...steps, sent(ack.stage));
-    assert.equal(result.stage, 'CHIEF_RESULT');
-    assert.match(result.text, /5 unidades \(3 unidades menos que el registro\)/);
-    assert.ok(result.text.includes('faltante neto ' + text + ' (equivalencia en unidades pendiente)'));
-    assert.ok(draftForReview({ ...c, steps }).includes('Faltante neto informado · ' + text));
-    const decision = next(...steps, sent(ack.stage), reply('CHIEF_RESULT', '4'));
-    assert.equal(decision.choice, 'DRAFT');
-    assert.doesNotMatch(decision.text, /Adquisiciones/i);
+    assert.ok(chiefBrief({ ...c, steps: [reply('FIELD_WORKER', text)] }, 42, 'En tres días').includes(text));
   }
 });
 
@@ -121,14 +111,7 @@ test('stock comparisons require the same unit and a single clear quantity', () =
     '4 a 5',
   ])
     assert.equal(readQuantity(text, 'unidad'), undefined, text);
-  const steps = [
-    reply('CHIEF_DECISION', '1'),
-    { stage: 'CHIEF_PLAN', status: 'STOCK' },
-    sent('CHIEF_PLAN_ACK'),
-    reply('WAREHOUSE_RECOUNT', 'Hay 2 cajas'),
-    sent('WAREHOUSE_RECOUNT_ACK'),
-  ];
-  const result = next(...steps);
-  assert.match(result.text, /stock físico 2 cajas.*equivalencia/);
-  assert.doesNotMatch(result.text, /menos|más/);
+  const brief = chiefBrief({ ...c, steps: [reply('WAREHOUSE_KEEPER', 'Hay 2 cajas')] }, 42, 'En tres días');
+  assert.match(brief, /2 cajas.*equivalencia/);
+  assert.doesNotMatch(brief, / (?:menos|más)\b/);
 });

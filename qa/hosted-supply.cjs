@@ -26,7 +26,7 @@ if (busy || chief) {
   global.setInterval = (fn, ms, ...args) => schedule(fn, ms===5000?750:ms===15000?2000:ms, ...args);
 }
 const late = env.QA_LATE_REPLY === 'true';
-let fieldRecheck=0;
+let selected='1';
 const received = [];
 const dials = [];
 require('node:child_process').spawn = (exe,args) => {
@@ -47,25 +47,23 @@ require('node:child_process').spawn = (exe,args) => {
     received.push(data.to);
     console.log('Simulated WhatsApp',data.to);
     assert.match(data.message,/👋 Hola/);
-    if(chief && dials.length && !data.supplyReference && data.to.endsWith('2'))
-      assert.match(data.message,/Registramos 2 cajas de faltante neto.*Gracias/s);
-    if(chief && dials.length && data.supplyReference){
+    if(chief && dials.length){
+      assert.ok(data.to.endsWith('4'),'After the call only the chief may be contacted');
+      if(!data.supplyReference){
+        assert.match(data.message,/Registramos tu decisión.*El ensayo terminó.*Gracias/s);
+        return {delivered:true};
+      }
       const send = body=>queue.add('reply',{projectCode:'OBRA-01',externalId:crypto.randomUUID(),
         from:data.to+'@c.us',chatName:'QA',isGroup:false,body,timestampIso:new Date().toISOString()});
-      const answer = data.to.endsWith('4') ?
-        data.message.includes('Resultado de la verificación') ? (direct?'4':'Preparar una propuesta') : direct?'3':
-        data.message.includes('¿Qué acción prefieres') ? 'Ambas' : 'Sí' :
-        data.to.endsWith('3')?'Si hay 5':'2 cajas';
-      if(answer==='Sí'||answer==='3'){
+      const clarification = data.message.includes('¿Qué decisión registramos');
+      if(!clarification){
         assert.match(data.message,/Miguel.*tres días.*8 unidades.*6 unidades.*2 unidades menos.*30 unidades.*42 unidades/s);
+        assert.match(data.message,/El ensayo termina con tu decisión/);
         setTimeout(()=>send('¿Cómo va el partido?'),50);
       }
-      if(answer==='2 cajas')assert.equal(++fieldRecheck,1);
-      if(answer==='Preparar una propuesta'||answer==='4')assert.match(data.message,/5 unidades.*3 unidades menos.*faltante neto 2 cajas.*equivalencia en unidades pendiente/s);
-      setTimeout(()=>send(answer),650);
+      setTimeout(()=>send(direct?selected:clarification?'Ambas':'Sí'),650);
       return {delivered:true};
     }
-    if(chief && dials.length && !data.supplyReference && data.message.includes('Gracias'))return {delivered:true};
     if(!data.supplyReference && data.to!=='56900000004') {
       assert.match(data.message,/Recibimos tu respuesta.*Gracias/s);
       return {delivered:true};
@@ -150,7 +148,7 @@ async function test(second=false) {
     }
     if((!busy || dials.length===2) && dials.length && received.includes('56900000004') && d.calls[0]?.ended && d.cases[0].stage==='REVIEW') {
       assert.ok(d.cases[0].steps.some(s=>s.stage===(busy?'SUPPLIER_CALL_RETRY':'SUPPLIER_CALL') && s.status==='REPLIED'));
-      if(!chief || d.cases[0].steps.some(s=>s.stage==='CHIEF_NEXT_ACK'&&s.status==='SENT'))break;
+      if(!chief || (d.closed && d.finished && d.cases[0].steps.some(s=>s.stage==='CHIEF_PLAN_ACK'&&s.status==='SENT')))break;
     }
     if(d.calls.length && !d.calls[0].ended){
       const db=new (require('@prisma/client').PrismaClient)();
@@ -177,39 +175,27 @@ async function test(second=false) {
   if(chief){
     assert.ok(final.finished && !final.qr);
     const evidence=await (await call('report')).json();
-    if(direct){
-      assert.ok(evidence.some(s=>s.role==='CHIEF_DECISION' && s.text==='3'));
-      assert.ok(evidence.some(s=>s.role==='CHIEF_RESULT' && s.text==='4'));
-    }else assert.ok(evidence.some(s=>s.role==='CHIEF_CLARIFY' && s.text==='Ambas'));
+    if(direct)assert.ok(evidence.some(s=>s.role==='CHIEF_DECISION' && s.text===selected));
+    else assert.ok(evidence.some(s=>s.role==='CHIEF_CLARIFY' && s.text==='Ambas'));
     assert.ok(!evidence.some(s=>s.text.includes('partido')));
-    assert.ok(final.cases[0].steps.some(s=>s.stage==='CHIEF_NEXT_ACK'&&s.status==='SENT'));
-    assert.equal(final.cases[0].steps.filter(s=>s.stage==='CHIEF_DECISION').length,1);
-    assert.match(final.cases[0].steps.find(s=>s.stage==='CHIEF_DRAFT').detail,/tres días.*Nuevo conteo · 5 unidades.*Faltante neto informado · 2 cajas.*equivalencia en unidades pendiente/s);
-    assert.equal(received.filter(n=>n.endsWith('4')).length,direct?5:6);
+    const steps=final.cases[0].steps;
+    assert.ok(final.closed && !final.enabled && final.canReset);
+    assert.equal(steps.filter(s=>s.stage==='CHIEF_PLAN_ACK'&&s.status==='SENT').length,1);
+    assert.equal(steps.filter(s=>s.stage==='CHIEF_DECISION').length,1);
+    assert.equal(steps.find(s=>s.stage==='CHIEF_PLAN').status,direct?(second?'DRAFT':'STOCK'):'BOTH');
+    assert.ok(!steps.some(s=>/^(CHIEF_(NEXT|DRAFT|RESULT)|FIELD_RECHECK|WAREHOUSE_RECOUNT)/.test(s.stage)));
+    assert.equal(received.filter(n=>n.endsWith('4')).length,direct?3:4);
+    assert.equal(received.filter(n=>n.endsWith('2')).length,2);
+    assert.equal(received.filter(n=>n.endsWith('3')).length,3);
     const db=new (require('@prisma/client').PrismaClient)();
-    assert.equal(fieldRecheck,1);
-    assert.deepEqual(evidence.find(s=>s.role==='FIELD_RECHECK').quantity,
-      {value:2,unit:'caja',label:'2 cajas',comparable:false});
     assert.ok(!evidence.some(s=>s.role.startsWith('CHIEF_') && s.quantity));
     assert.equal(final.cases[0].owner,'Jefatura');
-    assert.equal(await db.actionItem.count({where:{ownerRole:'Adquisiciones'}}),0);
+    assert.equal(await db.actionItem.count(),0);
     assert.equal(await db.userProjectRole.count({where:{role:'PROCUREMENT'}}),0);
-    assert.equal((await call('pause','POST')).status,204);
-    // Reconstruct the previous release's draft locally and check restart recovery.
     const [run]=await db.$queryRaw`SELECT * FROM "PilotRun"`;
-    const {tenantId,projectId,constraintId}=run.plan;
-    const old=await db.supplyCase.findFirstOrThrow({where:{tenantId,projectId}});
-    await db.supplyCase.update({where:{id:old.id},data:{owner:'Adquisiciones'}});
-    const task=await db.actionItem.create({data:{tenantId,projectId,constraintId,ownerRole:'Adquisiciones',
-      title:'Preparar propuesta interna sin emitir pedido. Conciliar stock y faltante de '+old.material,
-      dueDate:'2026-12-20'}});
-    const {reconcileClosedDraft}=require('./pilot/portal.cjs');
+    assert.ok(run.stopped);
+    assert.equal((await db.automationRule.findUnique({where:{id:run.plan.ruleId}})).enabled,false);
     const count=received.length;
-    await reconcileClosedDraft(db,{...run,enabled:false});
-    await reconcileClosedDraft(db,{...run,enabled:false});
-    assert.equal((await db.actionItem.findUnique({where:{id:task.id}})).ownerRole,'Jefatura');
-    assert.equal(await db.supplyStep.count({where:{stage:'CHIEF_REVIEW'}}),1);
-    assert.equal(received.length,count);
     await db.$disconnect();
     if(direct && !second){
       const closed=await (await call('status')).json();
@@ -250,7 +236,7 @@ async function test(second=false) {
       assert.equal(received.length,count);
       assert.equal(dials.length,1);
       console.log('PASS reset, clean inactive worksite, retained history and stale requests blocked');
-      received.length=0;dials.length=0;fieldRecheck=0;
+      received.length=0;dials.length=0;selected='4';
       return test(true);
     }
     console.log('PASS hosted pilot chief',second?'second round':'first round');

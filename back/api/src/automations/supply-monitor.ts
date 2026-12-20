@@ -1,5 +1,5 @@
 import { readQuantity } from './supply-quantity';
-import { chiefBrief, chiefEnabled, draftForReview, nextChiefStep } from './supply-chief';
+import { chiefBrief, chiefEnabled, nextChiefStep } from './supply-chief';
 import { questionStages, supplierQuestions, relatedReply, stopRequested, type CrewRole, type Reply } from './supply-dialogue';
 import { supplyMessage } from './supply-message';
 import { fieldAgent, warehouseAgent, procurementAgent, deliveryAgent } from './supply-agents';
@@ -1446,7 +1446,7 @@ export class SupplyMonitor {
           !c.steps.some(s=>s.status==='CORRECTION') && params(c).notifyChief &&
           c.steps.some(s=>s.channel==='CALL' && s.status==='REPLIED') &&
           ['FIELD_WORKER_ACK','WAREHOUSE_KEEPER_ACK','REPORT_REVIEW'].every(stage=>accepted.includes(stepOf(c,stage)?.status??''))) {
-        await this.chiefFollowup(c,ctx,now,rows[0]?.requiredQty??null,window.localDate);
+        await this.chiefFollowup(c,ctx,now,rows[0]?.requiredQty??null);
         return;
       }
       if (!optOut && !safety && !uncertain && !c.missionId && !changed &&
@@ -1512,7 +1512,7 @@ export class SupplyMonitor {
       await this.message(c, 'SITE_CHIEF', delivery.stage, delivery.detail, now);
   }
 
-  private async chiefFollowup(c: Case, ctx: AuthUserContext, now: Date, required: number|null, localDate:string) {
+  private async chiefFollowup(c: Case, ctx: AuthUserContext, now: Date, required: number|null) {
     if (!inPilotScope(c.projectId,c.ruleId) || c.constraintIds.length!==1 ||
         c.constraintIds[0]!==process.env.SUPPLY_CONSTRAINT_ID || c.caseKey.startsWith('sim/')) return;
     const contacts=people(c);
@@ -1536,32 +1536,17 @@ export class SupplyMonitor {
       await this.message(c,action.role,action.stage,action.text,now,action.ask);
       return;
     }
-    // Store the decision and any internal task atomically before acknowledging
-    // it. No transition here can rearm voice, order materials or reconcile stock.
+    // Record the choice only. The final receipt closes this hosted rehearsal.
     const scope=scopeOf(c);
     const updated=await this.db.$transaction(async tx=>{
       const reserved=await tx.supplyStep.createMany({skipDuplicates:true,data:[{
         ...scope,caseId:c.id,stage:action.stage,channel:'INTERNAL',status:action.choice,detail:action.text,createdAt:now,
       }]});
       if(!reserved.count)return;
-      let taskId:string|undefined;
-      const draft=action.choice==='DRAFT';
-      const ownerRole='Jefatura';
-      if(action.choice==='MANUAL'){
-        const task=await tx.actionItem.create({data:{...scope,constraintId:c.constraintIds[0],ownerRole,
-          title:'Revisar instrucciones pendientes sobre '+c.material,
-          dueDate:localDate,status:'PENDING'}});
-        taskId=task.id;
-      } else if(draft){
-        await tx.supplyStep.create({data:{
-          ...scope,caseId:c.id,stage:'CHIEF_DRAFT',channel:'INTERNAL',status:'DRAFT',
-          detail:draftForReview(info),createdAt:now,
-        }});
-      }
       const audit=await this.governance.appendAuditEntry(tx,{...scope,actorUserId:ctx.userId,actorEmail:ctx.email,
-        folioPrefix:'ABA',action:'SUPPLY_CHIEF_DECISION',payload:{caseId:c.id,stage:action.stage,choice:action.choice,taskId:taskId??null}});
+        folioPrefix:'ABA',action:'SUPPLY_CHIEF_DECISION',payload:{caseId:c.id,stage:action.stage,choice:action.choice}});
       return tx.supplyCase.update({where:{id:c.id,stage:'REVIEW',updatedAt:c.updatedAt},
-        data:{detail:action.text,owner:ownerRole,folio:audit.folio,nextCheckAt:now}});
+        data:{detail:action.text,owner:'Jefatura',folio:audit.folio,nextCheckAt:action.choice==='NO_REPLY'?null:now}});
     });
     if(updated)this.emit(updated);
   }

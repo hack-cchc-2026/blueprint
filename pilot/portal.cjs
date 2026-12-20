@@ -26,8 +26,9 @@ function nextAction(cases, plan) {
 }
 
 function decisionComplete(steps) {
-  return steps.some(s=>['CHIEF_PLAN','CHIEF_NEXT'].includes(s.stage) &&
-    ['DRAFT','PAUSE','MANUAL'].includes(s.status) && steps.some(a=>
+  return steps.some(s=>s.stage==='CHIEF_PLAN' && s.status==='NO_REPLY') ||
+    steps.some(s=>['CHIEF_PLAN','CHIEF_NEXT'].includes(s.stage) &&
+    ['STOCK','FIELD','BOTH','DRAFT','PAUSE','MANUAL'].includes(s.status) && steps.some(a=>
       a.stage===s.stage+'_ACK' && ['SENT','DELIVERED'].includes(a.status)));
 }
 
@@ -92,7 +93,7 @@ async function attach(app, stop, rounds, reload) {
   const config = fixtureOptions(env);
   const contacts = config.people;
   const site = config.projects.find(p=>p.code===config.projectCode);
-  const {chiefEnabled,followupQuestions} = require('../api/dist/automations/supply-chief');
+  const {chiefEnabled,chiefQuestions,reportQuestions} = require('../api/dist/automations/supply-chief');
   const followup = chiefEnabled();
   env.SUPPLY_WAREHOUSE_KEEPER_NAME = contacts.WAREHOUSE_KEEPER.name;
   env.SUPPLY_FIELD_WORKER_NAME = contacts.FIELD_WORKER.name;
@@ -147,6 +148,8 @@ async function attach(app, stop, rounds, reload) {
       await db.$executeRaw`UPDATE "PilotRun" SET stopped=TRUE WHERE id`;
       if (run.enabled) await rules.updateRule(run.ctx,run.plan.ruleId,{enabled:false});
     }
+    clearInterval(timer);
+    clearTimeout(cutoff);
     await stop();
   }
   async function retryBusy() {
@@ -157,7 +160,11 @@ async function attach(app, stop, rounds, reload) {
   async function tick() {
     const run = await read();
     if (expired() || run?.stopped) return pause(run);
-    if (!run?.enabled || run.claimed) return;
+    if (!run?.enabled) return;
+    if (run.claimed) {
+      if (followup && await decisionRecorded(run.plan)) await pause(run);
+      return;
+    }
     const {ctx,plan} = run;
     const cases = await monitor.list(ctx,plan.projectId);
     const action = nextAction(cases,plan);
@@ -189,22 +196,25 @@ async function attach(app, stop, rounds, reload) {
   if (followup) await reconcileClosedDraft(db, initial);
   const active = !expired() && !initial?.stopped;
   // A restart after the last receipt needs only the report, not a fresh QR.
-  const completed = active && followup && initial?.claimed && decisionComplete(
-    await db.supplyStep.findMany({where:{tenantId:initial.plan.tenantId,projectId:initial.plan.projectId,
-      coordination:{ruleId:initial.plan.ruleId,constraintIds:{equals:[initial.plan.constraintId]}},
+  async function decisionRecorded(plan) {
+    const steps = await db.supplyStep.findMany({where:{tenantId:plan.tenantId,projectId:plan.projectId,
+      coordination:{ruleId:plan.ruleId,constraintIds:{equals:[plan.constraintId]}},
       stage:{in:['CHIEF_PLAN','CHIEF_NEXT','CHIEF_PLAN_ACK','CHIEF_NEXT_ACK']}},
-      select:{stage:true,status:true}}));
+      select:{stage:true,status:true}});
+    return decisionComplete(steps);
+  }
+  const completed = active && followup && initial?.claimed && await decisionRecorded(initial.plan);
   env.WA_PENDING_REPLIES = '';
   if (active && !completed && initial?.enabled && (followup || !initial.claimed)) {
     const pending = await db.supplyStep.findMany({where:{
       tenantId:initial.plan.tenantId, projectId:initial.plan.projectId, channel:'WHATSAPP',
-      stage:{in:['FIELD_WORKER','FIELD_CLARIFY','FIELD_CLARIFY_2','WAREHOUSE_KEEPER','WAREHOUSE_CLARIFY','WAREHOUSE_CLARIFY_2',...(followup ? followupQuestions : [])]}, status:{in:['SENT','DELIVERED']},
+      stage:{in:['FIELD_WORKER','FIELD_CLARIFY','FIELD_CLARIFY_2','WAREHOUSE_KEEPER','WAREHOUSE_CLARIFY','WAREHOUSE_CLARIFY_2',...(followup ? chiefQuestions : [])]}, status:{in:['SENT','DELIVERED']},
       reference:{not:null}, deadline:{gt:new Date()},
       coordination:{ruleId:initial.plan.ruleId,stage:{in:['CHECK_STOCK','REVIEW']},...(!followup && {missionId:null})}
     },select:{destination:true}});
     env.WA_PENDING_REPLIES = pending.map(s=>s.destination?.replace(/^\+/, '')).filter(Boolean).join(',');
   }
-  if (!active) await pause(initial);
+  if (!active || completed) await pause(initial);
   else {
     timer = setInterval(() => {
       if (!busy) exclusive(tick).catch(e => {
@@ -226,7 +236,7 @@ async function attach(app, stop, rounds, reload) {
         cases[0].constraintIds.length!==1 || cases[0].constraintIds[0]!==plan.constraintId)
       throw Error('Scope');
     const replies = cases[0].steps.filter(s=>s.status==='REPLIED' && s.evidence &&
-      ['FIELD_WORKER','FIELD_CLARIFY','FIELD_CLARIFY_2','WAREHOUSE_KEEPER','WAREHOUSE_CLARIFY','WAREHOUSE_CLARIFY_2','SUPPLIER_CALL','SUPPLIER_CALL_RETRY',...followupQuestions].includes(s.stage));
+      ['FIELD_WORKER','FIELD_CLARIFY','FIELD_CLARIFY_2','WAREHOUSE_KEEPER','WAREHOUSE_CLARIFY','WAREHOUSE_CLARIFY_2','SUPPLIER_CALL','SUPPLIER_CALL_RETRY',...reportQuestions].includes(s.stage));
     const { readQuantity } = require('../api/dist/automations/supply-quantity');
     return replies.map(s=>({role:s.stage,text:s.evidence.slice(0,2000),
       quantity:/^(FIELD|WAREHOUSE)_/.test(s.stage) ? readQuantity(s.evidence,cases[0].unit) : undefined}));

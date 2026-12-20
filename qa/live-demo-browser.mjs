@@ -21,26 +21,14 @@ export default async function liveDemo(page, origin) {
     stock: 8,
   };
   const record = [
-    { role: 'FIELD_WORKER', text: '30 unidades' },
+    { role: 'FIELD_WORKER', text: '2 cajas', quantity: { label: '2 cajas', value: 2, comparable: false } },
     { role: 'WAREHOUSE_KEEPER', text: 'Si hay todo disponible' },
-    { role: 'WAREHOUSE_CLARIFY', text: '6' },
+    { role: 'WAREHOUSE_CLARIFY', text: '5', quantity: { label: '5 unidades', value: 5, comparable: true } },
     { role: 'SUPPLIER_CALL', text: 'Tengo disponibilidad en tres días.' },
     { role: 'CHIEF_DECISION', text: '3' },
-    { role: 'WAREHOUSE_RECOUNT', text: 'si hay 5', quantity: { label: '5 unidades', value: 5, comparable: true } },
-    { role: 'FIELD_RECHECK', text: '2 cajas', quantity: { label: '2 cajas', value: 2, comparable: false } },
-    { role: 'CHIEF_RESULT', text: '4' },
   ];
   const steps = record.map((s) => ({ stage: s.role, evidence: true, status: 'REPLIED', at }));
-  steps.push(
-    { stage: 'CHIEF_PLAN', status: 'BOTH', at },
-    { stage: 'CHIEF_NEXT', status: 'DRAFT', at },
-    {
-      stage: 'CHIEF_DRAFT',
-      status: 'DRAFT',
-      at,
-      detail: 'Faltante neto informado · 2 cajas (equivalencia en unidades pendiente)',
-    },
-  );
+  steps.push({ stage: 'CHIEF_PLAN', status: 'BOTH', at }, { stage: 'CHIEF_PLAN_ACK', status: 'SENT', at });
   let previous;
   const state = {
     runId: 'one',
@@ -84,14 +72,16 @@ export default async function liveDemo(page, origin) {
         return route.fulfill({ status: 204 });
       }
       Object.assign(state, {
-        enabled: true,
+        enabled: false,
+        closed: true,
+        canReset: true,
         created: at,
         finished: true,
         connected: false,
         cases: [{ stage: 'REVIEW', owner: 'Jefatura', steps }],
         calls: [{ status: 'completed', at, summary: 'Disponibilidad en tres días, entre las 09:00 y las 12:00.' }],
       });
-      if (path === 'pause') Object.assign(state, { closed: true, enabled: false, canReset: true });
+
       return route.fulfill({ status: 204 });
     }
     return route.fulfill({ json: path === 'previous' ? previous : path === 'report' ? record : state });
@@ -110,10 +100,11 @@ export default async function liveDemo(page, origin) {
   await page.getByRole('dialog').getByRole('button', { name: start }).click();
   await page.getByText('2 cajas', { exact: true }).waitFor();
   await page.getByText('3 unidades menos', { exact: true }).waitFor();
-  await button('Finalizar seguimiento').click();
-  await page.getByRole('dialog').getByRole('button', { name: 'Finalizar seguimiento' }).click();
+  await page.getByText(/Revisar ambos. Seguimiento finalizado/).waitFor();
+  assert.equal(await button('Finalizar seguimiento').count(), 0);
+  assert.equal(await page.getByText('Borrador de jefatura').count(), 0);
   await page.getByText('Ensayo cerrado', { exact: true }).waitFor();
-  assert.deepEqual(posts, ['start', 'pause']);
+  assert.deepEqual(posts, ['start']);
   assert.equal(await page.locator('.dx-demo img').count(), 0);
   assert.ok(
     !(await page
@@ -130,11 +121,11 @@ export default async function liveDemo(page, origin) {
   const reset = 'Reiniciar ensayo';
   await button(reset).click();
   await button('Cancelar').click();
-  assert.deepEqual(posts, ['start', 'pause']);
+  assert.deepEqual(posts, ['start']);
   await button(reset).click();
   await page.getByRole('dialog').getByRole('button', { name: reset }).click();
   await button('Activar seguimiento').waitFor();
-  assert.deepEqual(posts, ['start', 'pause', 'reset']);
+  assert.deepEqual(posts, ['start', 'reset']);
   assert.equal(await page.getByText('2 cajas', { exact: true }).count(), 0);
   assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth));
   if (process.env.QA_DEMO_SCREENSHOTS)
@@ -144,7 +135,7 @@ export default async function liveDemo(page, origin) {
   assert.equal(await button(reset).count(), 0);
   await button('Volver al ensayo actual').click();
   await button('Activar seguimiento').waitFor();
-  assert.deepEqual(posts, ['start', 'pause', 'reset']);
+  assert.deepEqual(posts, ['start', 'reset']);
   await button('Ocultar demo').click();
   await page.getByLabel('Llave del operador').waitFor();
 }

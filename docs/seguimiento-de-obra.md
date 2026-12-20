@@ -89,19 +89,21 @@ El primer aviso a jefatura informa una discrepancia. La consulta posterior es un
 
 El plan requiere 42 unidades de cerámicos esmaltados. Terreno informa que faltan 30. Hay 8 en el registro y bodega cuenta 6, dos menos. El proveedor informó disponibilidad y estimó una entrega en tres días, entre las 09:00 y las 12:00. Queda por determinar si las 30 unidades ya descuentan las existencias. El agente informa estos datos a jefatura y pregunta cómo proceder. El plazo es orientativo y no constituye un compromiso de entrega.
 
-| Respuesta de jefatura | Acción del agente | Qué queda registrado |
-| --- | --- | --- |
-| 1 · Nuevo conteo | Pregunta a bodega cuántas unidades utilizables hay físicamente. | El nuevo conteo queda separado del registro y de la respuesta inicial. |
-| 2 · Faltante neto | Pregunta a terreno cuánto falta después de descontar las existencias. | La respuesta queda identificada como faltante neto. |
-| 3 · Ambas | Solicita las dos comprobaciones y reúne los resultados. | Cada respuesta conserva el rol, la pregunta y su evidencia. |
-| 4 · Preparar propuesta | Genera un borrador interno para la misma jefatura que respondió. | La decisión y el borrador quedan en el caso sin crear tareas para Adquisiciones. |
-| 5 · Pausar | Agradece la respuesta y detiene las consultas de este caso. | El caso queda en revisión sin cancelar el seguimiento de otras partidas. |
+Jefatura puede responder con el número o con sus palabras. El agente registra una sola decisión con folio y envía un agradecimiento de cierre. En cuanto se confirma el envío de ese acuse, el piloto desactiva la regla y detiene WhatsApp. Las opciones indican qué haría el jefe de obra. El ensayo termina antes de ejecutar esa decisión.
 
-Jefatura puede responder con el número o con sus palabras. Si solicita una comprobación, el agente agradece cada respuesta y vuelve a jefatura con los resultados para elegir entre propuesta y pausa. La segunda decisión cierra la ronda de consultas. Un mensaje de compra solo puede dar lugar a una propuesta interna. El agente no emite órdenes, reserva material, compromete gastos ni modifica el inventario.
+| Opción | Decisión registrada |
+| --- | --- |
+| 1 | Revisar el stock de bodega |
+| 2 | Revisar el faltante de terreno |
+| 3 | Revisar ambos datos |
+| 4 | Evaluar una propuesta interna |
+| 5 | Dejar la gestión en pausa |
+
+No se solicitan recuentos, nuevas verificaciones ni una segunda decisión. Tampoco se crean borradores, tareas, pedidos o reservas. El cierre del ensayo conserva el faltante de obra en revisión y el inventario intacto.
 
 ### Alcance y recuperación
 
-El piloto acepta únicamente mensajes directos del contacto asignado durante la ventana de la pregunta pendiente. Un texto anterior, reenviado, de otro rol o ajeno al caso no constituye una decisión. Una respuesta ambigua admite dos aclaraciones. Las consultas tienen un plazo de 15 minutos hábiles sujeto al corte del piloto. Si falta una cifra, se informa como pendiente. Sin una decisión concluyente, el caso pasa a revisión manual. Una solicitud de no contacto o una alerta crítica interrumpe el seguimiento automático.
+El piloto acepta únicamente mensajes directos del contacto asignado durante la ventana de la pregunta pendiente. Un texto anterior, reenviado, de otro rol o ajeno al caso no constituye una decisión. Una respuesta ambigua admite dos aclaraciones. Las consultas tienen un plazo de 15 minutos hábiles sujeto al corte del piloto. Si falta una cifra, se informa como pendiente. Si se agotan las aclaraciones, el agente agradece la respuesta y deja constancia de que no hubo una decisión concluyente. Si jefatura guarda silencio hasta el vencimiento, la ronda termina sin enviar un acuse. Una solicitud de no contacto o una alerta crítica interrumpe el seguimiento automático.
 
 Cada pregunta tiene una reserva única en la obra. Tras un reinicio, se conserva la empresa, la llamada y la evidencia. Las decisiones se registran con folio. El panel privado muestra el avance y las respuestas, incluidas las aclaraciones. El registro de cada ensayo con nombres y respuestas reales se mantiene en el informe privado de operación.
 
@@ -114,14 +116,11 @@ Desde **Automatizaciones → Demo en vivo**, un administrador con la llave de op
 | Terreno | «30 unidades» | Registra el faltante inicial y agradece. |
 | Bodega | «Si hay todo disponible» y luego «6» | Pide una cifra solo si falta y compara el conteo con el registro de 8 unidades. |
 | Proveedor por voz | «Tengo disponibilidad en tres días, de nueve a doce» | Informa el plazo estimado a jefatura sin pedir una cantidad ni reservar. |
-| Jefatura | «3» | Envía dos consultas de verificación. |
-| Bodega | «si hay 5» | Reconoce 5 unidades y calcula 3 menos que en el registro. |
-| Terreno | «2 cajas» | Confirma 2 cajas en el primer acuse, conserva la unidad y agradece. |
-| Jefatura | «4» | El borrador queda para su revisión. La alternativa «5» deja la gestión en pausa. |
+| Jefatura | «1» | Registra la decisión de revisar el stock, agradece y finaliza el ensayo. |
 
-Los ejemplos sirven para el ensayo. El sistema procesa lo que contesta cada persona en vivo. «1 caja», «2 cajas» y «3 cajas» son respuestas completas e independientes. Al recibir una cantidad clara en otra unidad, se registra el valor con su unidad y se deja pendiente solo la equivalencia. El agente nunca suma las respuestas ni resta cajas a unidades. Las decisiones numéricas de jefatura se interpretan como opciones.
+El agente procesa las respuestas en vivo. Una cantidad como «2 cajas» se registra con su propia unidad. La comparación con el plan queda pendiente si se desconoce la equivalencia. Cuando el agente pide confirmar «22 unidades» y recibe «Confirmo», el resumen conserva las 22 unidades.
 
-Al cerrar, se conserva el historial original y se detienen los envíos. Si el ensayo aislado anterior tenía un borrador final y una única tarea pendiente de Adquisiciones asociada, el servicio reasigna esa revisión a Jefatura y registra la corrección una sola vez. Las conversaciones y sus acuses se conservan intactos.
+Los informes de rondas anteriores conservan sus pasos originales. Un reinicio del servicio no reactiva consultas de versiones anteriores.
 
 ### Reiniciar desde la demo
 
