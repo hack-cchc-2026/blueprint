@@ -13,19 +13,22 @@ async function boot() {
   const database = new URL(env.DATABASE_URL);
   const redis = new URL(env.REDIS_URL);
   if (database.searchParams.has('options') || database.searchParams.has('schema')) throw Error('Schema');
+  env.HOSTED_PILOT = 'true';
+  const { fixtureOptions, pilotDatabase } = require('../qa/private-supply-setup.cjs');
+  const name = pilotDatabase(env);
+  if (env.SUPPLY_ISOLATE_RUN === 'true') env.WA_CLIENT_ID = name;
   const admin = new PrismaClient();
   try {
-    const rows = await admin.$queryRaw`SELECT 1 FROM pg_database WHERE datname='supply_pilot'`;
-    if (!rows.length) await admin.$executeRawUnsafe('CREATE DATABASE supply_pilot');
+    const rows = await admin.$queryRaw`SELECT 1 FROM pg_database WHERE datname=${name}`;
+    // PostgreSQL does not bind identifiers. Only use the generated pilot name.
+    if (!rows.length) await admin.$executeRawUnsafe('CREATE DATABASE "' + name + '"');
   } finally {
     await admin.$disconnect();
   }
-  database.pathname = '/supply_pilot';
+  database.pathname = '/' + name;
   redis.pathname = '/9';
   env.DATABASE_URL = database.href;
   env.REDIS_URL = redis.href;
-  env.HOSTED_PILOT = 'true';
-  const { fixtureOptions } = require('../qa/private-supply-setup.cjs');
   fixtureOptions(env);
   execFileSync('npm', ['run','db:migrate'], {stdio:'inherit'});
 

@@ -26,11 +26,22 @@ function options(env, now = new Date()) {
   return fixtureOptions(env, now);
 }
 
+// A new hosted rehearsal gets its own ledger. Restarts must reopen that
+// exact ledger, including any call already claimed for this project.
+function pilotDatabase(env) {
+  if (env.SUPPLY_ISOLATE_RUN == null || env.SUPPLY_ISOLATE_RUN === 'false') return 'supply_pilot';
+  check(env.SUPPLY_ISOLATE_RUN === 'true' && env.HOSTED_PILOT === 'true' && env.SUPPLY_PILOT === 'true' &&
+    /^[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}$/.test(env.SUPPLY_PROJECT_ID),
+    'Se requiere un UUID de proyecto para aislar el ensayo alojado.');
+  return 'supply_pilot_' + env.SUPPLY_PROJECT_ID.replaceAll('-', '');
+}
+
 // Pure fixture validation shared with the isolated production runner.
 function fixtureOptions(env, now = new Date()) {
   check(env.AUTO_SEED_DEMO === 'false' && env.NODE_ENV !== 'demo', 'Desactiva la demo.');
   const url = new URL(env.DATABASE_URL);
-  check(['postgresql:', 'postgres:'].includes(url.protocol) && url.pathname === '/supply_pilot' &&
+  const databaseName = pilotDatabase(env);
+  check(['postgresql:', 'postgres:'].includes(url.protocol) && url.pathname === '/' + databaseName &&
     !url.searchParams.has('options') && (url.searchParams.get('schema') || 'public') === 'public',
     'Usa la base dedicada supply_pilot con el esquema public.');
   const defaults = { FIELD_WORKER: 'Cristopher', WAREHOUSE_KEEPER: 'Pancho', SITE_CHIEF: 'Claudio', SUPPLIER: 'Miguel' };
@@ -73,7 +84,7 @@ function fixtureOptions(env, now = new Date()) {
   check(new Set([password,...Object.values(passwords)]).size === 1 + webRoles.length,
     'Cada cuenta necesita su propia clave.');
   return {
-    people, workingHours, required, stock, shortage: required - stock,
+    databaseName, people, workingHours, required, stock, shortage: required - stock,
     date: new Date(Date.parse(local.localDate) + 4 * 86400000).toISOString().slice(0, 10),
     tenantSlug: z.string().regex(/^[a-z0-9-]{2,40}$/).parse(env.WA_DEFAULT_TENANT_SLUG || 'piloto-obra'),
     projectCode, projects, passwords, password,
@@ -93,7 +104,7 @@ async function prepare(tx, cfg) {
     SELECT current_database() AS db, current_schema() AS schema,
       EXISTS (SELECT 1 FROM "_prisma_migrations" WHERE migration_name = '0016_continuous_supply'
         AND finished_at IS NOT NULL AND rolled_back_at IS NULL) AS migrated`;
-  check(state.db === 'supply_pilot' && state.schema === 'public' && state.migrated,
+  check(state.db === cfg.databaseName && state.schema === 'public' && state.migrated,
     'Se necesita la migración 0016 de la base de ensayo.');
   await tx.$executeRaw`LOCK TABLE "Tenant" IN EXCLUSIVE MODE`;
   check(await tx.tenant.count() === 0, 'La base ya contiene una constructora. No se modificó.');
@@ -254,7 +265,7 @@ async function main() {
   }
 }
 
-module.exports = { fixtureOptions, options, pilotRules, prepare };
+module.exports = { fixtureOptions, options, pilotDatabase, pilotRules, prepare };
 if (require.main === module || module.id === '[stdin]') main().catch(error => {
   // Never include driver messages, which can contain input records or URLs.
   console.error(error instanceof SetupError ? error.message :

@@ -12,6 +12,10 @@ El panel del servicio independiente usa la API de obra y un trabajador de WhatsA
 - Vincular el dispositivo correcto, pulsar **Crear empresa y activar seguimiento** una vez y comprobar los eventos. Una discrepancia requiere respuestas de ambos y aviso previo al jefe. Si ambos confirman el faltante, la llamada informativa precede al informe. La llamada nunca autoriza un pedido. No repetir la marcación ante resultado incierto.
 - **Finalizar seguimiento** es definitivo para este ensayo. Al vencer la ventana se detiene el trabajador y se desactiva la regla. Comprobar los dispositivos vinculados en el teléfono. El registro queda disponible para imprimir en el panel.
 
+## Repetir el ensayo con autorización
+
+Finalizar el ensayo anterior y comprobar que no hay llamadas en curso. Para un nuevo ensayo en producción, activar `SUPPLY_ISOLATE_RUN=true`, asignar un UUID nuevo a `SUPPLY_PROJECT_ID` y actualizar el vencimiento. El servicio usa una base PostgreSQL `supply_pilot_<uuid sin guiones>` y una cola de WhatsApp propia. La base anterior conserva sus respuestas y reservas. No cambiar el UUID durante un reinicio ni para reintentar una llamada. Al volver a vincular, verificar el remitente antes de activar la nueva obra.
+
 ## Conversaciones de abastecimiento
 
 Terreno y bodega responden sin copiar un código. El piloto usa reglas en español para reconocer respuestas sobre la consulta pendiente. Ignora conversaciones ajenas y mantiene la pregunta abierta dentro de su plazo. Los avisos críticos de seguridad tienen prioridad.

@@ -18,6 +18,7 @@ Object.assign(env,{
 });
 const busy = env.QA_BUSY_RETRY === 'true';
 if (busy) {
+  env.SUPPLY_ISOLATE_RUN = 'true';
   const schedule = global.setInterval;
   global.setInterval = (fn, ms, ...args) => schedule(fn, ms===5000?750:ms===15000?2000:ms, ...args);
 }
@@ -28,6 +29,11 @@ require('node:child_process').spawn = (exe,args) => {
   assert.equal(args[0],'worker-wa/dist/main.js');
   const { getWaConfig, WA_QUEUES } = require('@destraba/shared');
   const { redisUrl, prefix, statusKey } = getWaConfig();
+  if (busy) {
+    const name = 'supply_pilot_' + env.SUPPLY_PROJECT_ID.replaceAll('-', '');
+    assert.equal(new URL(env.DATABASE_URL).pathname, '/' + name);
+    assert.ok(prefix.endsWith(':' + name));
+  }
   assert.equal(redisUrl,'redis://redis:6379/9');
   const redis = new (require('ioredis'))(redisUrl);
   const { Queue, Worker } = require('bullmq');

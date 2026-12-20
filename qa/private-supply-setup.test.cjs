@@ -2,7 +2,7 @@
 const test = require('node:test');
 const assert = require('node:assert/strict');
 const { randomBytes } = require('node:crypto');
-const { options, pilotRules } = require('./private-supply-setup.cjs');
+const { options, pilotRules, pilotDatabase } = require('./private-supply-setup.cjs');
 
 const mobile = n => '+569' + String(n).padStart(8, '0');
 const input = {
@@ -13,6 +13,19 @@ const input = {
   SUPPLY_SITE_CHIEF_PHONE: mobile(3), SUPPLY_SUPPLIER_PHONE: mobile(4), SUPPLY_WHATSAPP_SENDER: mobile(4),
 };
 const at = new Date('2026-12-20T02:45:00Z');
+test('isolated hosted runs reopen only their own database, never a supplied identifier', () => {
+  const env = { ...input, SUPPLY_PILOT:'true', HOSTED_PILOT:'true', SUPPLY_ISOLATE_RUN:'true',
+    SUPPLY_PROJECT_ID:'11111111-2222-4333-8444-555555555555' };
+  const name = 'supply_pilot_11111111222243338444555555555555';
+  assert.equal(pilotDatabase(input), 'supply_pilot');
+  assert.equal(pilotDatabase(env), name);
+  assert.throws(() => options(env, at));
+  env.DATABASE_URL = 'postgresql://localhost/' + name;
+  assert.equal(options(env, at).databaseName, name);
+  for (const patch of [{ HOSTED_PILOT:'false' }, { SUPPLY_PILOT:'false' }, { SUPPLY_ISOLATE_RUN:'invalid' },
+    { SUPPLY_PROJECT_ID:'11111111-2222-4333-8444-666666666666' }, { SUPPLY_PROJECT_ID:'"; DROP DATABASE db;' }])
+    assert.throws(() => options({ ...env, ...patch }, at));
+});
 test('only a listed project and one of its two supply rules may be selected', () => {
   const projects = [{code:'A',name:'Alerce'},{code:'B',name:'Roble',required:22,stock:0}];
   const cfg = {...input,WA_PROJECT_CODE:'B',SUPPLY_PROJECTS_JSON:JSON.stringify(projects),SUPPLY_RULE:'A2'};
