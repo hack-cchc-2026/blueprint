@@ -1405,54 +1405,39 @@ export class LookaheadService {
       return plan;
     }
 
-    // Resolve contact target with explicit role priority (HSE -> Field/Site Chief -> Admin)
-    const findUserByRole = (role: string) =>
-      erpCtx.users.find((u) => u.phone && u.projectRoles.some((r) => r.role === role));
+    // Resolve contact target
     const fieldChief =
-      (item.category === 'SEGURIDAD' ? findUserByRole('HSE_OFFICER') : undefined) ||
-      findUserByRole('FIELD_CHIEF') ||
-      findUserByRole('SITE_CHIEF') ||
-      findUserByRole('SITE_ADMIN');
+      erpCtx.users.find((u) =>
+        u.projectRoles.some(
+          (r) => r.role === 'FIELD_CHIEF' || r.role === 'SITE_CHIEF' || r.role === 'SITE_ADMIN',
+        ),
+      );
 
-    const warehouseKeeper = findUserByRole('WAREHOUSE_KEEPER');
-    const queryNeedle = normalizeText(`${item.materialQuery || ''} ${item.title || ''}`);
     const supplierContact =
       (item.erp?.supplierName &&
         erpCtx.contacts.find(
           (c) =>
-            c.phone &&
-            (normalizeText(c.company || '').includes(normalizeText(item.erp!.supplierName!)) ||
-              normalizeText(c.erpSupplierMatch || '').includes(
-                normalizeText(item.erp!.supplierName!),
-              )),
+            normalizeText(c.company || '').includes(normalizeText(item.erp!.supplierName!)) ||
+            normalizeText(c.erpSupplierMatch || '').includes(
+              normalizeText(item.erp!.supplierName!),
+            ),
         )) ||
-      erpCtx.contacts.find(
-        (c) =>
-          c.contactType === 'SUPPLIER' &&
-          c.phone &&
-          c.specialty &&
-          normalizeText(c.specialty)
-            .split(/\s+/)
-            .some((w) => w.length >= 4 && queryNeedle.includes(w)),
-      ) ||
-      erpCtx.contacts.find((c) => c.contactType === 'SUPPLIER' && c.phone) ||
       undefined;
 
     const subContact =
-      erpCtx.contacts.find((c) => c.contactType === 'SUBCONTRACTOR' && c.name === task.subcontractorName) ||
-      erpCtx.contacts.find((c) => c.contactType === 'SUBCONTRACTOR' && c.phone);
+      erpCtx.contacts.find((c) => c.contactType === 'SUBCONTRACTOR' && c.name === task.subcontractorName);
 
     const isSubAction =
       action === 'WHATSAPP_SUBCONTRACTOR' || action === 'CALL_SUBCONTRACTOR';
     const isSupplierAction = action === 'CALL_SUPPLIER';
 
     const targetName = isSupplierAction
-      ? supplierContact?.name || warehouseKeeper?.fullName || item.erp?.supplierName || 'Proveedor / Bodega'
+      ? supplierContact?.name || item.erp?.supplierName || 'Proveedor / Bodega'
       : isSubAction
         ? subContact?.name || task.subcontractorName || 'Subcontratista'
         : fieldChief?.fullName || 'Jefe de Terreno';
 
-    const targetPhone = isSupplierAction ? (supplierContact?.phone || warehouseKeeper?.phone)
+    const targetPhone = isSupplierAction ? supplierContact?.phone
       : isSubAction ? subContact?.phone : fieldChief?.phone;
     if (!targetPhone) throw new BadRequestException('Confirma el contacto de esta obra antes de iniciar la gestión.');
 

@@ -118,24 +118,6 @@ const ACTION_LABELS: Record<LookaheadUnblockAction, string> = {
   MARK_RELEASED: 'Marcar liberada',
 };
 
-function primaryUnblockAction(
-  item: LookaheadConstraintItem,
-  executionMode: LookaheadExecutionMode,
-): { action: LookaheadUnblockAction; label: string } {
-  if (item.category === 'MATERIALES') {
-    return { action: 'CALL_SUPPLIER', label: 'Destrabar · Llamar proveedor / bodega' };
-  }
-  if (item.category === 'MANO_DE_OBRA') {
-    return executionMode === 'SUBCONTRATISTA'
-      ? { action: 'WHATSAPP_SUBCONTRACTOR', label: 'Destrabar · WhatsApp subcontratista' }
-      : { action: 'CALL_FIELD_CHIEF', label: 'Destrabar · Llamar Jefe de Obra' };
-  }
-  if (item.category === 'SEGURIDAD') {
-    return { action: 'CALL_FIELD_CHIEF', label: 'Destrabar · Llamar Prevención (HSE)' };
-  }
-  return { action: 'CALL_FIELD_CHIEF', label: 'Destrabar · Llamar Jefe de Obra' };
-}
-
 function getQuickActions(
   item: LookaheadConstraintItem,
   executionMode: LookaheadExecutionMode,
@@ -1226,82 +1208,46 @@ export function LookaheadPlanningPanel({ projects, user }: LookaheadPlanningPane
                                 description: (item.title + ' · ' + item.detail).slice(0,2000) })}>
                               Reportar urgencia HSE
                             </button>}
-                          {/* Simplified 1-Click Unblock + Collapsible Secondary Actions */}
-                          {item.releaseStatus !== 'LIBERADA' ? (() => {
-                            const primary = primaryUnblockAction(item, selectedTask.executionMode);
-                            const secondary = actions.filter(
-                              (a) => a !== primary.action && a !== 'MARK_RELEASED',
-                            );
-                            const PrimaryIcon = primary.action.startsWith('WHATSAPP')
-                              ? MessageSquare
-                              : PhoneCall;
-                            const isPrimaryBusy = busyKey === `unblock:${item.id}:${primary.action}`;
-                            const isReleaseBusy = busyKey === `unblock:${item.id}:MARK_RELEASED`;
-                            return (
-                              <div className="flex flex-wrap items-center gap-2 pt-1">
-                                <button
-                                  type="button"
-                                  disabled={busyKey !== null}
-                                  onClick={() => void handleUnblock(item.id, primary.action)}
-                                  className="h-8 px-3.5 rounded-[6px] text-[12.5px] font-semibold inline-flex items-center gap-1.5 bg-[#132347] hover:bg-[#1C3263] text-white disabled:opacity-50 transition-colors"
-                                >
-                                  {isPrimaryBusy ? (
-                                    <Loader2 className="w-3.5 h-3.5 animate-spin" />
-                                  ) : (
-                                    <PrimaryIcon className="w-3.5 h-3.5" />
-                                  )}
-                                  <span>{primary.label}</span>
-                                </button>
-                                <button
-                                  type="button"
-                                  disabled={busyKey !== null}
-                                  onClick={() => void handleUnblock(item.id, 'MARK_RELEASED')}
-                                  className="h-8 px-3 rounded-[6px] text-[12px] font-medium inline-flex items-center gap-1.5 border border-[#A7F3D0] bg-[#ECFDF5] hover:bg-[#D1FAE5] text-[#065F46] disabled:opacity-50 transition-colors"
-                                >
-                                  {isReleaseBusy ? (
-                                    <Loader2 className="w-3.5 h-3.5 animate-spin" />
-                                  ) : (
-                                    <CheckCircle2 className="w-3.5 h-3.5" />
-                                  )}
-                                  <span>Marcar lista</span>
-                                </button>
-                                {secondary.length > 0 ? (
-                                  <details className="relative">
-                                    <summary className="h-8 px-2.5 rounded-[6px] text-[12px] font-medium inline-flex items-center cursor-pointer list-none border border-[#D4D2C9] bg-white hover:bg-[#FAF9F6] text-[#4B525E]">
-                                      Más acciones ▾
-                                    </summary>
-                                    <div className="mt-1.5 flex flex-wrap gap-1.5">
-                                      {secondary.map((act) => {
-                                        const isBusy = busyKey === `unblock:${item.id}:${act}`;
-                                        const Icon =
-                                          act === 'VERIFY_ERP'
-                                            ? RefreshCw
-                                            : act.startsWith('WHATSAPP')
-                                              ? MessageSquare
-                                              : PhoneCall;
-                                        return (
-                                          <button
-                                            key={act}
-                                            type="button"
-                                            disabled={busyKey !== null}
-                                            onClick={() => void handleUnblock(item.id, act)}
-                                            className="h-7 px-2.5 rounded-[6px] text-[11.5px] font-medium inline-flex items-center gap-1 border border-[#D4D2C9] bg-white hover:bg-[#FAF9F6] text-[#17191C] disabled:opacity-50"
-                                          >
-                                            {isBusy ? (
-                                              <Loader2 className="w-3 h-3 animate-spin" />
-                                            ) : (
-                                              <Icon className="w-3 h-3" />
-                                            )}
-                                            <span>{ACTION_LABELS[act]}</span>
-                                          </button>
-                                        );
-                                      })}
-                                    </div>
-                                  </details>
-                                ) : null}
-                              </div>
-                            );
-                          })() : null}
+                          {/* Unblock Automation Actions */}
+                          {item.releaseStatus !== 'LIBERADA' ? (
+                            <div className="flex flex-wrap items-center gap-2 pt-1">
+                              {actions.map((act) => {
+                                const isPrimary = act === item.recommendedAction;
+                                const isBusy = busyKey === `unblock:${item.id}:${act}`;
+                                const Icon =
+                                  act === 'VERIFY_ERP'
+                                    ? RefreshCw
+                                    : act === 'MARK_RELEASED'
+                                      ? CheckCircle2
+                                      : act.startsWith('WHATSAPP')
+                                        ? MessageSquare
+                                        : PhoneCall;
+
+                                return (
+                                  <button
+                                    key={act}
+                                    type="button"
+                                    disabled={busyKey !== null}
+                                    onClick={() => void handleUnblock(item.id, act)}
+                                    className={`h-8 px-3 rounded-[6px] text-[12px] font-medium inline-flex items-center gap-1.5 disabled:opacity-50 transition-colors ${
+                                      act === 'MARK_RELEASED'
+                                        ? 'border border-[#A7F3D0] bg-[#ECFDF5] hover:bg-[#D1FAE5] text-[#065F46]'
+                                        : isPrimary
+                                          ? 'bg-[#132347] hover:bg-[#1C3263] text-white'
+                                          : 'border border-[#D4D2C9] bg-white hover:bg-[#FAF9F6] text-[#17191C]'
+                                    }`}
+                                  >
+                                    {isBusy ? (
+                                      <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                                    ) : (
+                                      <Icon className="w-3.5 h-3.5" />
+                                    )}
+                                    <span>{ACTION_LABELS[act]}</span>
+                                  </button>
+                                );
+                              })}
+                            </div>
+                          ) : null}
 
                           {/* Automation execution trace */}
                           {item.automationLogs.length > 0 ? (

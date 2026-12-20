@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState, type FormEvent } from 'react';
-import { api, ApiError, type DispatchPreview, type DispatchRecipient, type ProjectItem } from '../lib/api';
+import { api, ApiError, type DispatchPreview, type DispatchRecipient, type MaterialReceipt, type ProjectItem } from '../lib/api';
 
 export const DAY_LABELS: Record<string, string> = {
   MON: 'Lun',
@@ -32,13 +32,16 @@ type Building = ProjectItem['buildings'][number];
 
 export type Editor =
   | { kind: 'project'; project?: ProjectItem }
+  | { kind: 'receipt'; project: ProjectItem }
   | { kind: 'dispatch'; project: ProjectItem; order: ProjectItem['purchaseOrders'][number] }
   | { kind: 'hours'; project: ProjectItem }
   | { kind: 'building'; project: ProjectItem; building?: Building }
   | { kind: 'delete'; project: ProjectItem; building: Building };
 
+type ReceiptAttempt = { fingerprint: string; key: string };
+
 async function save(
-  editor: Editor, data: FormData, recipient?: DispatchRecipient,
+  editor: Editor, data: FormData, receipt: { current: ReceiptAttempt | null }, recipient?: DispatchRecipient,
 ) {
   const text = (key: string) => String(data.get(key) ?? '').trim();
   switch (editor.kind) {
@@ -63,6 +66,22 @@ async function save(
     case 'delete':
       await api.deleteBuilding(editor.project.id, editor.building.id, editor.building.updatedAt);
       return 'Edificio eliminado.';
+    case 'receipt': {
+      const resourceId = text('resourceId');
+      const payload: MaterialReceipt = {
+        quantity: Number(text('quantity')),
+        material: resourceId
+          ? { kind: 'existing', resourceId }
+          : { kind: 'new', sku: text('sku'), name: text('name'), unit: text('unit') },
+      };
+      const fingerprint = JSON.stringify(payload);
+      if (receipt.current?.fingerprint !== fingerprint) {
+        receipt.current = { fingerprint, key: crypto.randomUUID() };
+      }
+      const result = await api.receiveMaterial(editor.project.id, payload, receipt.current.key);
+      return 'Entrada registrada en la bodega de ' + editor.project.name + ' · ' + result.folio +
+        (editor.project.erpReadOnly ? '. Conciliación ERP pendiente.' : '.');
+    }
     case 'dispatch': {
       const result = await api.requestDispatch(editor.project.id, editor.order.id, editor.order.remainingQty, recipient);
       switch (result.status) {
@@ -97,8 +116,46 @@ interface Props {
 
 const field = 'block w-full min-w-0 mt-1 h-9 px-2.5 rounded-[6px] border border-[#C8C5BA] bg-white font-normal';
 
+function ReceiptFields({ project }: { project: ProjectItem }) {
+  const catalogOnly = project.warehouse?.catalog === false;
+  const receiptField = field + ' max-lg:min-h-11 max-lg:text-base';
+  const [resourceId, setResourceId] = useState(catalogOnly ? project.resources?.[0]?.id ?? '' : '');
+  const [quantities, setQuantities] = useState<Record<string, string>>({});
+  const selected = project.resources?.find(r => r.id === resourceId);
+  return (
+    <>
+      <label className="w-full min-w-0">Material
+        <select className={receiptField} name="resourceId" value={resourceId} onChange={e => setResourceId(e.target.value)}>
+          {!catalogOnly && <option value="">Nuevo material</option>}
+          {project.resources?.map(r => <option key={r.id} value={r.id}>{r.sku} · {r.name} ({r.unit})</option>)}
+        </select>
+      </label>
+      {!catalogOnly && <fieldset disabled={!!selected} className={selected ? 'hidden' : 'contents'}>
+          <label className="flex-1 min-w-0 basis-32">Código (SKU)
+            <input className={field} name="sku" required maxLength={40} placeholder="CEM-01" />
+          </label>
+          <label className="flex-1 min-w-0 basis-40">Nombre del material
+            <input className={field} name="name" required minLength={2} maxLength={120} placeholder="Cemento" />
+          </label>
+          <label className="flex-1 min-w-0 basis-24">Unidad
+            <input className={field} name="unit" required maxLength={24} placeholder="kg" />
+          </label>
+      </fieldset>}
+      <label className="flex-1 min-w-0 basis-40">Cantidad recibida{selected && ' (' + selected.unit + ')'}
+        <input className={receiptField} name="quantity" type="number" required
+          value={quantities[resourceId] ?? ''}
+          onChange={e => setQuantities({ ...quantities, [resourceId]: e.target.value })}
+          min="0.001" step="0.001" max="1000000000" />
+      </label>
+      <p className="w-full text-[#4B525E] font-normal">La cantidad{selected && ' de ' + selected.name} se suma al inventario local de {project.name}.
+        {project.erpReadOnly && ' El ERP debe confirmar la recepción por separado.'}</p>
+    </>
+  );
+}
+
 export function ProjectEditor({ editor, busy, setBusy, onCancel, onSaved, onDirty, onRefresh, stale, onReload }: Props) {
   const submitting = useRef(false);
+  const receipt = useRef<ReceiptAttempt | null>(null);
   const [error, setError] = useState('');
   const [preview, setPreview] = useState<DispatchPreview>();
   const [previewRequest, setPreviewRequest] = useState(0);
@@ -123,9 +180,11 @@ export function ProjectEditor({ editor, busy, setBusy, onCancel, onSaved, onDirt
     hours: 'Cambiar horario',
     building: editing ? 'Editar edificio' : 'Agregar edificio',
     delete: 'Eliminar edificio',
+    receipt: 'Entrada de material',
     dispatch: 'Solicitar despacho',
   }[editor.kind];
   const submitLabel = deleting ? 'Eliminar edificio'
+    : editor.kind === 'receipt' ? 'Registrar entrada'
     : editor.kind === 'dispatch' ? (!preview || (preview.recipient && !delivery) ? 'Confirmar solicitud'
       : !recipient ? 'Registrar solo en Destraba'
       : recipient.transportMode === 'sim' ? 'Simular WhatsApp' : 'Confirmar y enviar WhatsApp')
@@ -139,7 +198,7 @@ export function ProjectEditor({ editor, busy, setBusy, onCancel, onSaved, onDirt
     setBusy(true);
     setError('');
     try {
-      const message = await save(editor, new FormData(event.currentTarget), recipient);
+      const message = await save(editor, new FormData(event.currentTarget), receipt, recipient);
       await onSaved(message, recipient?.transportMode === 'real' ? order?.id : undefined);
     } catch (err) {
       const status = err instanceof ApiError ? err.status : undefined;
@@ -148,6 +207,8 @@ export function ProjectEditor({ editor, busy, setBusy, onCancel, onSaved, onDirt
         setPreview(undefined);
         setDelivery(undefined);
         setError(status ? message : 'Envío sin confirmar. Revisa la orden y WhatsApp antes de volver a intentarlo.');
+      } else if (editor.kind === 'receipt' && (!status || status >= 500)) {
+        setError('No pudimos confirmar la entrada. Reintenta con los mismos datos para evitar duplicarla.');
       } else {
         setError(message);
       }
@@ -181,6 +242,7 @@ export function ProjectEditor({ editor, busy, setBusy, onCancel, onSaved, onDirt
             </label>
           </>
         )}
+        {editor.kind === 'receipt' && <ReceiptFields project={editor.project} />}
         {editor.kind === 'dispatch' && (
           <div className="w-full space-y-1 [overflow-wrap:anywhere]">
             <h2>Solicitar despacho de {editor.order.poNumber} · {editor.project.name}</h2>

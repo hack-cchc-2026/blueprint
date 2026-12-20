@@ -1,6 +1,6 @@
 import { reveal } from '../industrial/motion';
 import { useEffect, useLayoutEffect, useRef, useState } from 'react';
-import { ArrowLeft, MessageSquare, PhoneCall, Terminal } from 'lucide-react';
+import { ArrowLeft, ArrowLeftRight, MessageSquare, PhoneCall, Terminal } from 'lucide-react';
 import { api, type AuthUser, type ProjectItem } from '../lib/api';
 import { Brand } from '../industrial/Navigation';
 import '../industrial/dev-test.css';
@@ -17,6 +17,10 @@ type DevChannelTab = 'voice' | 'whatsapp';
 
 function TransportMode({
   channel,
+  mode,
+  canSwitch,
+  switching,
+  onChange,
 }: {
   channel: DevChannelTab;
   mode?: 'real' | 'sim';
@@ -27,6 +31,7 @@ function TransportMode({
   const voice = channel === 'voice';
   const name = voice ? 'Voz' : 'WhatsApp';
   const Icon = voice ? PhoneCall : MessageSquare;
+  const action = mode === 'real' ? 'Usar simulador' : 'Activar modo real';
   return (
     <div className="dx-transport" role="group" aria-label={'Modo de ' + name}>
       <span>
@@ -34,12 +39,26 @@ function TransportMode({
       </span>
       <button
         type="button"
-        disabled
-        data-mode="real"
+        disabled={!canSwitch || switching || !mode}
+        data-mode={mode}
+        title={mode && canSwitch ? action + ' · ' + name : undefined}
+        onClick={() => void onChange(mode === 'real' ? 'sim' : 'real')}
       >
         <span>
-          {voice ? 'Real (Twilio)' : 'Real (WhatsApp)'}
+          {!mode
+            ? 'Sin verificar'
+            : mode === 'sim'
+              ? 'Simulador IA (LLM)'
+              : voice
+                ? 'Real (Twilio)'
+                : 'Real (WhatsApp)'}
+          {canSwitch && mode && (
+            <small aria-hidden="true" className="block mt-1 font-medium">
+              {action}
+            </small>
+          )}
         </span>
+        {canSwitch && mode && <ArrowLeftRight size={15} aria-hidden="true" />}
       </button>
     </div>
   );
