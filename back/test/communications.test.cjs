@@ -393,6 +393,23 @@ test('disconnects during connection and after model loss close both sides', t =>
   assert.equal(active.ctx.status, 'failed');
 });
 
+test('legacy and mistaken model settings cannot switch the Twilio session away from Live 1.2', async t => {
+  const previous = process.env.OPENAI_LIVE_MODEL;
+  t.after(() => { process.env.OPENAI_LIVE_MODEL = previous; });
+  process.env.OPENAI_LIVE_MODEL = 'gpt-realtime';
+  const { phone, model, service } = await bridge(t);
+  try {
+    model.open();
+    assert.equal(model.url, 'wss://api.openai.com/v1/live/sessions');
+    assert.equal(model.sent[0].type, 'session.start');
+    assert.equal(model.sent[0].session.model, 'gpt-live-1.2');
+    assert.equal((await service.getStatus(ctx)).realtimeModel, model.sent[0].session.model);
+  } finally {
+    phone.close();
+    model.close();
+  }
+});
+
 test('Live starts with the configured call, then streams PCMU in both directions', t => {
   const { phone, model, ctx: call, service } = bridge(t);
   Object.assign(call, { voice: 'ash', projectName: 'Torre A', objective: 'Consultar avance' });
