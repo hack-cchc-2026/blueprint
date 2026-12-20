@@ -180,9 +180,8 @@ export class VoiceService {
     return Boolean((process.env.OPENAI_API_KEY || '').trim());
   }
 
-  get liveModel(): string {
-    return process.env.OPENAI_LIVE_MODEL?.trim() || 'gpt-live-1.2';
-  }
+  // The Live session protocol and its audio model must change together.
+  readonly liveModel = 'gpt-live-1.2';
 
   get trialRequired() {
     return pilot() || process.env.AUTO_SEED_DEMO === 'true' || process.env.NODE_ENV === 'demo' ||

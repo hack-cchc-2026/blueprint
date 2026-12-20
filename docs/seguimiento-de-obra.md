@@ -46,7 +46,7 @@ La migración `0016_continuous_supply` incorpora el cargo de obrero y conserva e
 | Agente | Evidencia de entrada | Decisión y retorno al equipo |
 | --- | --- | --- |
 | Planificación | Demanda, OC, SKU, existencias asignadas, calendario y ruta crítica | Ordena casos por riesgo dentro del lote de la obra. Agrupa las partidas de una orden y evita repetir contactos por una reimportación. |
-| Terreno | Respuesta individual con código, partida, material y cantidad | Pide una aclaración cuando faltan datos. Una corrección deja la gestión en revisión. |
+| Terreno | Respuesta individual de texto libre a una pregunta vigente de la partida | Pide una aclaración cuando faltan datos. Una corrección deja la gestión en revisión. |
 | Bodega | Stock registrado, confirmación física y guías | Solicita registrar guías pendientes. Un cambio de saldo previo a la llamada interrumpe la consulta. El plazo de respuesta es de 15 minutos hábiles. |
 | Adquisiciones y voz | Proveedor de la OC y turnos de voz del interlocutor | Pregunta cantidad, fecha y hora. Distingue despacho de llegada, muestra lo que queda sin compromiso y conserva la evidencia para validación humana. |
 | Logística | Tareas autorizadas, fecha prometida, entregas parciales y alertas HSE | Actualiza el saldo con las recepciones, informa a jefatura una vez por vencimiento habilitado y comunica el cierre verificado a terreno. |

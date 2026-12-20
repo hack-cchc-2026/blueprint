@@ -93,6 +93,19 @@ export function assessField(text: string, material: string, codes: string[], exp
   const value = normalized(text);
   if (/\b(no falta|no necesitamos|ya lleg|ya tenemos|cubiert|resuelt|cancel|cambio la necesidad)/.test(value))
     return 'changed';
+  // The question already names the material and site. A concise answer can
+  // confirm that quantity without repeating the WBS. Never ignore a different
+  // item, location, reservation, question or second amount embedded in a reply.
+  const concise = value.match(/^(?:(?:faltan?|necesitamos|necesito|confirmo)\s+)?(\d+(?:[.,]\d+)?)\s+([a-z]+[²³23]?)(?:\s+de\s+([a-z ]+))?[.!]?$/);
+  if (concise) {
+    const [, amount, u, name] = concise;
+    const product = normalized(material);
+    const matches = (label: string) => label === product || label === product.split(' ')[0];
+    if ((sameUnit(u, unit) && (!name || matches(name))) ||
+        (!name && sameUnit(unit, 'unidad') && matches(u))) {
+      return Number(amount.replace(',', '.')) === expected ? 'confirmed' : 'changed';
+    }
+  }
   if (
     !fieldReply(value, material, codes) ||
     /[?¿]|\b(no|o|quizas?|aprox|duda|creo|posible|menos|mas|pero)\b/.test(value)

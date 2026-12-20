@@ -1,6 +1,6 @@
 # Plan de implementación del seguimiento agéntico de obra
 
-> **Estado** · Implementación local y ensayos aislados verificados. El ensayo con comunicaciones reales sigue pendiente. [Configuración operativa](../../seguimiento-de-obra.md#coordinación-continua) · [Prueba reproducible](../../../qa/README.md#continuous-supply-rehearsal).
+> **Estado** · Implementación local verificada con simuladores y un ensayo privado con canales reales. La discrepancia de obra quedó en revisión para jefatura. [Configuración operativa](../../seguimiento-de-obra.md#coordinación-continua) · [Prueba reproducible](../../../qa/README.md#continuous-supply-rehearsal).
 
 **Objetivo** · Que Dextraba detecte un faltante, coordine a terreno, bodega y proveedor, consiga un compromiso verificable y acompañe la entrega hasta el cierre por jefatura, incluso si nadie tiene la web abierta.
 
@@ -52,7 +52,7 @@ La versión de código y pruebas `5becf1d` integra los agentes, los canales y la
 | Compilación, tipos y pruebas | 272 de backend, 94 de interfaz y 5 de ERP superadas |
 | Caso sintético `cmxv4h2gz0005mebu0xtiwhgy` | Dos procesos, reinicio durante la llamada y una sola reserva. Fases de 738 y 4998 ms con reloj simulado. Saldo 15 → 9 → 0 |
 | Obra y contactos configurables | Revestimiento en segundo piso, 42 cerámicos, 8 disponibles, guías por 14 y 20. Saldo 34 → 20 → 0, una llamada y cinco WhatsApp simulados en 1179 ms en la corrida final |
-| Respuestas reales del equipo | Pendientes. El ensayo local utilizó respuestas sintéticas y una red interna, sin llamadas, WhatsApp ni pedidos externos |
+| Respuestas reales del equipo | Tres WhatsApp enviados. Terreno y bodega respondieron sin código. El agente avisó a jefatura y, con autorización, hizo una única consulta informativa de 68 segundos por Twilio. No se formalizó una compra ni se registró una recepción. |
 | Recuperación | Correcciones, silencio, revocación, feriados, cambios de saldo nocturnos y bloqueo de seguridad probados. Se verificó el rechazo de una segunda llamada de ensayo tras reiniciar |
 
 La recuperación funciona con la web cerrada si la API y PostgreSQL están disponibles. El canal real de WhatsApp requiere además el worker y Redis. La fuente ERP se vuelve a consultar al cargar una nueva semana. El piloto de campo debe medir cuánto se acorta el intervalo entre detectar el faltante, obtener el compromiso y comprobar la recepción. Comparar con semanas equivalentes y contar contactos duplicados, revisiones pendientes y demoras evitadas solo cuando existan fechas verificadas.
@@ -101,7 +101,7 @@ La revisión incluye cambios locales aún en desarrollo. Al comenzar la implemen
 
 - [x] Comprobar respuestas repetidas, códigos ajenos, grupos, contacto revocado, cambios de cantidad y un accidente en una respuesta de bodega.
 - [x] Crear una plantilla pausada de coordinación de faltantes. Enlazar el reporte de Cristopher con la demanda si hay coincidencia única. Si falta la partida o el material, pedir aclaración sin contactar a un proveedor por inferencia.
-- [x] Enviar a Pancho una consulta de stock con la referencia de intento existente. Unificarla con el aviso semanal si coinciden destinatario y finalidad. Aceptar únicamente el retorno del chat individual, obra, remitente y referencia esperados. Consumir el resultado de `handleInboundWhatsappReply()` para que esa respuesta no active otra cadena de avisos. Conservar siempre la detección de seguridad.
+- [x] Enviar a Pancho una consulta de stock con una referencia interna de intento. Unificarla con el aviso semanal si coinciden destinatario y finalidad. Asociar el chat individual, la obra, el remitente y la hora a una sola consulta abierta. La referencia se conserva internamente. Consumir el resultado de `handleInboundWhatsappReply()` para que esa respuesta no active otra cadena de avisos. Conservar siempre la detección de seguridad.
 - [x] Reconsultar existencias y OC. Si hay una guía sin ingresar, solicitar el registro a bodega. Si se confirma el faltante, continuar con el proveedor. Si no hay respuesta, proponer 15 minutos hábiles antes de escalar a jefatura. No modificar inventario a partir de texto libre.
 - [x] Comprobar la consulta única y la conservación de las señales de seguridad en `80f7f5b` y `5becf1d`.
 
@@ -156,13 +156,13 @@ sh qa/regression.sh
 
 ## 8. Ensayo real posterior a la implementación
 
-**Condición de inicio** · Las siete entregas anteriores están verificadas en la misma versión candidata. Hay un caso ficticio aislado, una franja de prueba acordada y canales habilitados para los destinatarios previstos. Hasta entonces la llamada permanece pendiente, sin programación automática.
+**Condición de inicio** · Las siete entregas anteriores están verificadas en la misma versión candidata. Hay un caso ficticio aislado, una franja de prueba acordada y canales habilitados para los destinatarios previstos. La llamada requiere una acción explícita desde la misión y una llave de un solo uso.
 
 **Preparación de los canales**
 
 - [x] Comprobar el emisor de WhatsApp. El titular del número vinculado es el proveedor y se autorizó usarlo para escribir a las tres personas del equipo. Se confirmó la coincidencia completa con el teléfono de la copia privada. Verificar otra vez al conectar el worker de ensayo.
-- [ ] Verificar la configuración de Twilio, la firma de los callbacks, el WebSocket público y el acceso al modelo. Al revisar el entorno local faltaba `TWILIO_AUTH_TOKEN`. La disponibilidad de una llave de ensayo sin consumir sigue sin verificarse. Usar una sesión autorizada y consultar `GET /api/v1/voice/status` sin registrar secretos. Consultar también la reserva persistida al determinar `canCall` para reconocer un intento anterior a un reinicio.
-- [ ] Pasar por la misma ruta de misión que se verificó en QA. Limitar la voz al número validado de Miguel, una reserva por intento y un máximo de tres minutos. Para el ensayo con llave, transmitirla solo en el encabezado privado admitido y conservar la reserva persistente. Si la llave ya se usó, detener el ensayo.
+- [x] Verificar configuración de Twilio, firmas de los callbacks, WebSocket público y acceso al modelo. Se probó el rechazo de firmas inválidas y se comprobó el audio en ambos sentidos durante la llamada.
+- [x] Llamar desde la misión de la obra. Ante una diferencia entre planificación, terreno y bodega se autorizó únicamente consultar disponibilidad y plazos. La llamada terminó y se conservó una única reserva. El piloto terminó pausado, sin envíos pendientes ni túnel abierto.
 - [x] Revisar los cuatro destinos contra la lista privada del usuario. La vista previa de la copia aislada mostró los tres destinatarios de WhatsApp y **una sola llamada** al proveedor. Se excluyeron terceros, grupos, correo, otras reglas y llamadas de respaldo.
 
 **Recorrido adaptable**
@@ -171,10 +171,13 @@ Usar un entorno privado dedicado. Preparar la obra y su plan con los canales ais
 
 | Orden | Interacción |
 | --- | --- |
-| 1 | Cristopher recibe por WhatsApp la partida y el material vigentes. Indica con sus palabras qué falta y cuánto, incluyendo la referencia de la consulta. Si corrige el dato, la gestión queda en revisión. |
+| 1 | Cristopher recibe por WhatsApp la partida y el material vigentes. Indica con sus palabras qué falta y cuánto, sin tener que escribir un código. Si corrige el dato, la gestión queda en revisión. |
 | 2 | Pancho contrasta existencias físicas y guías. Una recepción registrada a tiempo evita llamar. Un saldo distinto o una guía sin ingresar requiere conciliación. |
 | 3 | Con el faltante vigente y la autorización de ensayo, el agente se presenta ante Miguel como asistente de IA, explica que es una prueba sin pedido real, escucha y pide solo los datos pendientes. Confirma lo entendido sobre entrega parcial, saldo, día y horario. |
+| 3a | Ante discrepancias, se evita solicitar despacho. Con autorización explícita de jefatura para la prueba, se puede averiguar disponibilidad y plazos sin cantidades. El resultado queda en revisión. |
 | 4 | Claudio recibe la propuesta o el motivo del escalamiento, el saldo y la siguiente acción. Las guías del ejercicio y su verificación permanecen en la copia aislada. Cristopher recibe el cierre verificado. |
+
+**Resultado del ensayo** · Las respuestas iniciales no incluían el código de la pregunta. Tras retirar el requisito, se recuperaron solo las dos respuestas de los chats consultados, con sus identificadores y horas originales. El aviso a jefatura describió el saldo por verificar. La llamada posterior recogió una estimación informativa. No se recibió confirmación de lectura de jefatura ni se verificó una entrega. El saldo original sigue sujeto a revisión. La prueba de recepción y cierre permanece acreditada solamente en simulación.
 
 **Criterio de éxito** · Un identificador de llamada, audio en ambos sentidos, respuesta de Miguel asociada a su misión y un resumen fiel para Claudio. Si no contesta o falta evidencia, registrar el resultado exacto y escalar sin repetir la llamada. La coordinación de los cuatro roles solo se acredita con los acuses y respuestas correspondientes.
 

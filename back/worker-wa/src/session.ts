@@ -191,7 +191,7 @@ export class WhatsappSession {
       const id = address?._serialized || (this.pilot && (address as { $1?: string } | null)?.$1);
       if (!id) throw new Error('El número no está registrado en WhatsApp.');
       chatId = id;
-      if (this.pilot) await this.pilot.authorize(client, chatId, parsed.to, message);
+      if (this.pilot) await this.pilot.authorize(client, chatId, parsed.to, message, job.supplyReference);
     }
     if (this.state.sessionId !== job.sessionId) throw new Error('La sesión de WhatsApp cambió.');
     this.pilot?.checkJob(client, job);
@@ -218,6 +218,7 @@ export class WhatsappSession {
     if (!sent?.id?._serialized || sent.ack === MessageAck.ACK_ERROR) {
       throw new Error('WhatsApp no confirmó el envío.');
     }
+    await this.pilot?.sent(job.to, job.supplyReference);
     return { delivered: [MessageAck.ACK_DEVICE, MessageAck.ACK_READ, MessageAck.ACK_PLAYED].includes(sent.ack) };
   }
 

@@ -64,7 +64,7 @@ async function configure(mode) {
   const setup = env('trial.env');
   check(/^[a-f0-9]{64}$/.test(setup.VOICE_TRIAL_KEY || ''), 'Revisa la llave de ensayo existente.');
   const keys = ['TWILIO_ACCOUNT_SID','TWILIO_API_KEY_SID','TWILIO_API_KEY_SECRET','TWILIO_PHONE_NUMBER',
-    'OPENAI_API_KEY','OPENAI_LIVE_MODEL','OPENAI_LIVE_BACKEND_MODEL','OPENAI_REALTIME_VOICE'];
+    'OPENAI_API_KEY', ...['OPENAI_LIVE_BACKEND_MODEL','OPENAI_REALTIME_VOICE'].filter(k => source[k]?.trim())];
   save('channels.env', { ...Object.fromEntries(keys.map(k => [k, source[k]])), PUBLIC_BASE_URL: origin,
     TWILIO_AUTH_TOKEN: token, VOICE_TRIAL_KEY: setup.VOICE_TRIAL_KEY, VOICE_ALLOWED_DESTINATION: destination,
     WA_TRANSPORT: 'real', VOICE_TRANSPORT: 'real', EMAIL_TRANSPORT: 'sim' });

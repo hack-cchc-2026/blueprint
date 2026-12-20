@@ -1,5 +1,6 @@
 import type { ActionItem, SupplyCase, SupplyStep } from '@destraba/database';
 import { assessField, sameUnit, stockReply, unitLabel, type Proposal } from './supply-policy';
+import { normalized } from '../common/normalized';
 
 type Evidence = Pick<SupplyStep, 'stage' | 'deadline' | 'evidence'>;
 type Need = Pick<SupplyCase, 'title' | 'material' | 'remaining' | 'available' | 'unit'>;
@@ -36,6 +37,8 @@ export function fieldAgent(c: Need, codes: string[], steps: Evidence[], now: Dat
         '. Cuéntame si cambió la necesidad.',
     };
   if (!report.evidence) return waiting(report, 'terreno', now);
+  if (/\b(?:no falta nada|no necesitamos (?:nada|m[aá]s)|ya tenemos todo)\b/i.test(report.evidence))
+    return { kind: 'review', detail: 'Terreno indica que no falta material. Confirma la demanda vigente.' };
   const assessment = assessField(report.evidence, c.material, codes, c.remaining, c.unit);
   if (assessment === 'changed')
     return {
@@ -47,7 +50,7 @@ export function fieldAgent(c: Need, codes: string[], steps: Evidence[], now: Dat
     return {
       kind: 'ask',
       stage: 'FIELD_CLARIFY',
-      detail: '¿Puedes precisar la partida (' + site + '), material y cantidad que falta?',
+      detail: 'En ' + site + ', ¿cuánto falta de ' + c.material + '? Indica la cantidad y su unidad.',
     };
   return { kind: 'review', detail: 'Terreno no pudo vincular el reporte con una partida y material únicos.' };
 }
@@ -68,6 +71,8 @@ export function warehouseAgent(c: Need, steps: Evidence[], now: Date): Reply {
         '. Confirma la cantidad o indica si hay alguna guía sin ingresar.',
     };
   if (!report.evidence) return waiting(report, 'bodega', now);
+  if (/\b(?:se rompio|se rompieron|quebrad[oa]s?|rot[oa]s?|danad[oa]s?)\b/.test(normalized(report.evidence)))
+    return { kind: 'review', detail: 'Bodega menciona una posible rotura. Verifica cuántas unidades se pueden usar antes de pedir un despacho.' };
   if (stockReply(report.evidence, c.available, c.unit) === 'confirmed') return { kind: 'confirmed' };
   const guide =
     /gu[ií]a|ingres/i.test(report.evidence) && !steps.some((s) => s.stage === 'WAREHOUSE_GUIDE')

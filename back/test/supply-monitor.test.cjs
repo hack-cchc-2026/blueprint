@@ -79,6 +79,22 @@ test('a simulated warehouse response can never authorize an outbound live call',
   assert.equal(checkedModes({ CALL: 'sim', WHATSAPP: 'sim' }).CALL, 'sim');
 });
 
+test('plain answers are enough within a single field question and breakage stays under review', () => {
+  const { assessField } = monitor();
+  const { warehouseAgent } = require('../api/dist/automations/supply-agents');
+  const check = text => assessField(text, 'Cerámicos esmaltados', ['P-2'], 34, 'unidad');
+  for (const message of ['Faltan 34 cerámicos', '34 unidades', 'Confirmo 34 unidades de cerámicos esmaltados.'])
+    assert.equal(check(message), 'confirmed');
+  assert.equal(check('Necesitamos 31 unidades'), 'changed');
+  for (const message of ['34', '34 unidades de cemento', '34 unidades para P-3', '¿34 unidades?', '34 o 35 unidades'])
+    assert.equal(check(message), 'clarify');
+  const result = warehouseAgent({ available: 8, unit: 'unidad' }, [
+    { stage: 'WAREHOUSE_KEEPER', evidence: 'Hay siete, una se rompió' },
+  ], new Date());
+  assert.equal(result.kind, 'review');
+  assert.match(result.detail, /rotura/);
+});
+
 test('direct replies with an unambiguous reservation find their project on a shared worker', async () => {
   const { WhatsappService } = require('../api/dist/whatsapp/whatsapp.service');
   const captured = [];
@@ -111,6 +127,36 @@ test('direct replies with an unambiguous reservation find their project on a sha
   await api.handleInbound({ ...input, body: input.body + ' #D22222222' });
   await api.handleInbound(input);
   assert.deepEqual(captured, ['p']);
+});
+test('plain replies cannot switch to a different request or select one of two open questions', async () => {
+  const { SupplyMonitor } = require('../api/dist/automations/supply-monitor');
+  const scope = { tenantId: 't', projectId: 'p' };
+  const input = {
+    ...scope, fromPhone: '56900000001', chatId: '56900000001@c.us', text: 'Confirmo 5 unidades',
+    capturedAt: new Date('2026-12-20T01:01:30Z'),
+  };
+  let open = [];
+  const subject = new SupplyMonitor({
+    supplyStep: {
+      async findMany({ where, take }) {
+        assert.equal(take, 2);
+        assert.equal(where.tenantId, scope.tenantId);
+        assert.equal(where.projectId, scope.projectId);
+        assert.equal(where.destination, '+' + input.fromPhone);
+        assert.equal(+where.deadline.gte, +input.capturedAt);
+        assert.equal(where.coordination.rule.enabled, true);
+        assert.ok(!where.status.in.includes('REPLIED'));
+        return open;
+      },
+      async findFirst() { assert.fail('An ambiguous or stale reply must not select a step'); },
+    },
+  });
+  assert.equal(await subject.handleReply(input), false);
+  open = [{ projectId: 'p', id: 'first' }, { projectId: 'p', id: 'second' }];
+  assert.equal(await subject.handleReply(input), false);
+  assert.equal(await subject.handleReply({ ...input, supplyStepId: 'first' }), false);
+  open = open.slice(1);
+  assert.equal(await subject.handleReply({ ...input, supplyStepId: 'first' }), false);
 });
 test('the logistics agent keeps all upcoming deadlines for an order shared by several work fronts', () => {
   const { deliveryAgent } = require('../api/dist/automations/supply-agents');

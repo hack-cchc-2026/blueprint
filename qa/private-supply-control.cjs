@@ -10,6 +10,13 @@ const participants = ['FIELD_WORKER', 'WAREHOUSE_KEEPER', 'SUPPLIER', 'SITE_CHIE
 const phone = (env, role) => env['SUPPLY_' + role + '_PHONE'];
 const suffix = value => '••••' + value.slice(-4);
 
+// A stale API build must not start the WhatsApp sequence or place the trial call.
+function voiceReadyForTrial(voice, env) {
+  return voice.transportMode === 'real' && voice.canCall === true && voice.configured === true &&
+    voice.realtimeModel === 'gpt-live-1.2' && !!env.VOICE_ALLOWED_DESTINATION &&
+    env.VOICE_ALLOWED_DESTINATION === phone(env, 'SUPPLIER') && env.VOICE_TRIAL_KEY?.length >= 32;
+}
+
 function checkPreview(data, pilot, env, mode) {
   ensure(data.mode === 'DRY_RUN' && data.itemsMatched === 1 && data.supplyPreview?.length === 1 &&
     data.missionsCreated === 0, 'Vista previa ambigua.');
@@ -27,8 +34,8 @@ function checkPreview(data, pilot, env, mode) {
 }
 
 async function main(command) {
-  ensure(['preview', 'status', 'watch', 'activate', 'trial-call', 'pause'].includes(command),
-    'Comandos disponibles: preview, status, watch, activate, trial-call, pause.');
+  ensure(['preview', 'status', 'watch', 'activate', 'availability', 'trial-call', 'pause'].includes(command),
+    'Comandos disponibles: preview, status, watch, activate, availability, trial-call, pause.');
   const pilot = JSON.parse(file('case.json'));
   const env = parseEnv(['setup.env', 'contacts.env', 'scope.env', 'channels.env'].map(file).join('\n'));
   ensure(env.SUPPLY_PROJECT_ID === pilot.projectId && env.SUPPLY_CONSTRAINT_ID === pilot.constraintId &&
@@ -76,8 +83,8 @@ async function main(command) {
       });
       if (previous !== value) console.log(new Date().toISOString(), value);
       previous = value;
-      if (cases.some(c => c.trialReady || c.steps.some(s => s.stage.startsWith('REPORT_') &&
-        !['PENDING', 'SENDING', 'QUEUED'].includes(s.status)))) break;
+      if (cases.some(c => c.trialReady || (c.stage !== 'CONTACT_SUPPLIER' && c.steps.some(s => s.stage.startsWith('REPORT_') &&
+        !['PENDING', 'SENDING', 'QUEUED'].includes(s.status))))) break;
       await new Promise(resolve => setTimeout(resolve, 5000));
     }
     return;
@@ -86,10 +93,9 @@ async function main(command) {
   const mode = voice.transportMode;
   const senderMatches = wa.transportMode === 'real' && wa.readyToSend === true &&
     '+' + wa.info?.number?.replace(/\D/g, '') === env.SUPPLY_WHATSAPP_SENDER;
-  const voiceReady = mode === 'real' && voice.canCall && voice.configured &&
-    env.VOICE_ALLOWED_DESTINATION === phone(env, 'SUPPLIER') && env.VOICE_TRIAL_KEY?.length >= 32;
+  const voiceReady = voiceReadyForTrial(voice, env);
   console.log({ enabled: rule.enabled, voice: mode, whatsapp: wa.transportMode, senderMatches,
-    voiceReady: !!voiceReady, attempts: voice.recentCalls.length, cases: cases.length });
+    voiceModel: voice.realtimeModel, voiceReady, attemptsInMode: voice.recentCalls.length, cases: cases.length });
   for (const c of cases) {
     console.log({ stage: c.stage, remaining: c.remaining, trialReady: c.trialReady, steps:
       c.steps.map(s => ({ action: s.stage, status: s.status, evidence: !!s.evidence })) });
@@ -104,6 +110,7 @@ async function main(command) {
   console.log({ remaining: item.remaining, deferred: preview.deferredByWorkingHours, recipients:
     item.participants.map(({ role, channel, phone }) => ({ role, channel, phone })) });
   if (command === 'preview') return;
+  ensure(voice.realtimeModel === 'gpt-live-1.2', 'Actualiza la API del piloto para usar GPT Live 1.2.');
   ensure(senderMatches && voiceReady && !voice.recentCalls.length && !preview.deferredByWorkingHours &&
     Date.parse(env.SUPPLY_PILOT_EXPIRES_AT) > Date.now(), 'Canales, reserva o plazo del piloto sin verificar.');
   if (command === 'activate') {
@@ -113,6 +120,14 @@ async function main(command) {
     return;
   }
   const [c] = cases;
+  if (command === 'availability') {
+    ensure(rule.enabled && cases.length === 1 && c.ruleId === id && !c.simulated && c.stage === 'REVIEW' &&
+      !c.missionId && c.constraintIds.length === 1 && c.constraintIds[0] === pilot.constraintId,
+      'Solo se puede consultar disponibilidad en una discrepancia de la obra sin llamada previa.');
+    await api('automations/supply/' + c.id + '/availability', {}, 'POST', true);
+    console.log('Consulta de disponibilidad y plazo preparada sin cantidad ni despacho. Aún no se ha marcado.');
+    return;
+  }
   ensure(rule.enabled && cases.length === 1 && c.ruleId === id && !c.simulated && c.trialReady &&
     c.stage === 'CONTACT_SUPPLIER' && c.missionId && c.constraintIds.length === 1 &&
     c.constraintIds[0] === pilot.constraintId && c.trialDestination === suffix(env.SUPPLY_SUPPLIER_PHONE) &&
@@ -121,7 +136,7 @@ async function main(command) {
   await api('automations/missions/' + c.missionId + '/trial-call', {}, 'POST', true);
   console.log('Intento reservado. Comprueba el resultado en el historial.');
 }
-module.exports = { checkPreview };
+module.exports = { checkPreview, voiceReadyForTrial };
 if (require.main === module) main(process.argv[2] || 'preview').catch(e => {
   console.error(e.name === 'Error' ? e.message : 'No se pudo validar la instancia privada.');
   process.exitCode = 1;

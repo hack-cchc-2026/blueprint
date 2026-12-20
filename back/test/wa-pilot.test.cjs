@@ -11,8 +11,10 @@ const chief = '12025550103';
 const projectId = 'pilot-project';
 const notice = 'Prueba de coordinación, sin pedido real.';
 const ref = '#D9BCDE021';
-const question = 'Hola Participante, soy el asistente de Dextraba. ' + notice +
-  ' Obra piloto.\n¿Puedes confirmar?\nIncluye ' + ref + ' en tu respuesta.';
+const stockRef = '#DAAAAAAAA';
+const plainQuestion = 'Hola Participante, soy el asistente de Dextraba. ' + notice +
+  ' Obra piloto.\n¿Puedes confirmar?';
+const question = plainQuestion + '\nIncluye ' + ref + ' en tu respuesta.';
 
 function configure(t, changes = {}) {
   const env = {
@@ -33,16 +35,19 @@ function configure(t, changes = {}) {
 
 function references() {
   const data = new Map();
+  const read = key => {
+    const entry = data.get(key);
+    return entry && Date.now() < entry.expiry ? entry.value : null;
+  };
   return {
     async set(key, value, mode, expiry, condition) {
       assert.equal(mode, 'PXAT');
-      assert.equal(expiry, Date.parse(process.env.SUPPLY_PILOT_EXPIRES_AT));
-      assert.equal(condition, 'NX');
-      if (data.has(key)) return null;
-      data.set(key, value);
+      assert.ok(expiry > Date.now() && expiry <= Date.parse(process.env.SUPPLY_PILOT_EXPIRES_AT));
+      if (condition === 'NX' && read(key) !== null) return null;
+      data.set(key, { value, expiry });
       return 'OK';
     },
-    async get(key) { return data.get(key) ?? null; },
+    async get(key) { return read(key); },
   };
 }
 
@@ -102,8 +107,8 @@ test('pilot only sends trial text from the expected sender to the three site pho
   client.getNumberId = async () => ({ $1: '123@lid' });
   await session.send(job);
   client.getNumberId = async phone => ({ _serialized: phone + '@c.us' });
-  await session.send({ ...job, to: store, message: question.replace(ref, '#DAAAAAAAA') });
-  await session.send({ ...job, to: chief, message: question.split('\nIncluye')[0] });
+  await session.send({ ...job, to: store, message: question.replace(ref, stockRef) });
+  await session.send({ ...job, to: chief, message: plainQuestion });
   assert.deepEqual(sent.map(([to]) => to), ['123@lid', store + '@c.us', chief + '@c.us']);
   await assert.rejects(session.send({ ...job, to: store }));
   assert.equal(sent.length, 3);
@@ -124,7 +129,7 @@ test('pilot checks the resolved number and rechecks the account after lookup', a
   assert.deepEqual(sent, []);
 });
 
-test('pilot admits only direct text matching the issued reference and sender after restart', async t => {
+test('legacy pilot accepts direct text with the correct visible reference and sender after restart', async t => {
   configure(t);
   const redis = references();
   const first = await setup(t, redis);
@@ -153,6 +158,112 @@ test('pilot admits only direct text matching the issued reference and sender aft
   assert.deepEqual(chats, []);
 });
 
+test('pilot accepts natural replies from each queried role after restart without exposing internal references', async t => {
+  t.mock.timers.enable({ apis: ['Date'], now: Math.floor(Date.now() / 1000) * 1000 });
+  configure(t, { SUPPLY_PILOT_EXPIRES_AT: new Date(Date.now() + 3_600_000).toISOString() });
+  const redis = references();
+  const first = await setup(t, redis);
+  const job = { ...first.job, message: plainQuestion, supplyReference: ref };
+  const fieldText = 'Faltan 34 unidades de cerámicos para la partida A-3';
+  const stockText = 'Confirmo stock físico de 8 unidades';
+  first.inbound({ body: fieldText });
+  await setImmediate();
+  assert.deepEqual(first.received, []);
+  await first.session.send(job);
+  await first.session.send({ ...job, to: store, supplyReference: stockRef });
+  await first.session.send({ ...first.job, to: chief, message: plainQuestion });
+  assert.deepEqual(first.sent.map(([, text]) => text), [plainQuestion, plainQuestion, plainQuestion]);
+  await first.session.stop();
+  const { inbound, received, downloads, chats } = await setup(t, redis);
+  t.mock.timers.tick(3000);
+  for (const patch of [
+    { from: '12025550199@c.us' }, { from: chief + '@c.us' }, { from: sender + '@c.us' },
+    { from: '123@g.us', author: field + '@c.us' }, { isForwarded: true },
+    { fromMe: true }, { broadcast: true }, { hasMedia: true }, { type: 'vcard' },
+    { body: fieldText + ' ' + stockRef }, { body: fieldText + ' #D1234ABCD' },
+    { body: fieldText + ' ' + ref + ' ' + stockRef },
+  ]) inbound({ body: fieldText, ...patch });
+  await setImmediate();
+  assert.deepEqual(received, []);
+  inbound({ from: '123@lid', body: fieldText });
+  await setImmediate();
+  inbound({ from: store + '@c.us', body: stockText });
+  await setImmediate();
+  assert.deepEqual(received.map(({ from, body }) => [from, body]), [
+    [field + '@c.us', fieldText], [store + '@c.us', stockText],
+  ]);
+  assert.deepEqual(downloads, []);
+  assert.deepEqual(chats, []);
+});
+
+test('pilot only opens a 15 minute reply window following a private question to the same number', async t => {
+  const start = Math.floor(Date.now() / 1000);
+  t.mock.timers.enable({ apis: ['Date'], now: start * 1000 });
+  configure(t, { SUPPLY_PILOT_EXPIRES_AT: new Date(Date.now() + 3_600_000).toISOString() });
+  const { session, job, received, inbound } = await setup(t);
+  const body = 'Faltan 34 unidades de cerámicos en A-3';
+  await session.send({ ...job, message: plainQuestion, supplyReference: ref });
+  inbound({ body, timestamp: start - 60 });
+  inbound({ body, from: store + '@c.us' });
+  await setImmediate();
+  assert.deepEqual(received, []);
+  t.mock.timers.tick(899_000);
+  inbound({ body });
+  await setImmediate();
+  assert.deepEqual(received.map(m => m.body), [body]);
+  t.mock.timers.tick(2000);
+  inbound({ body: 'Después del plazo' });
+  inbound({ body: 'Después del plazo ' + ref });
+  await setImmediate();
+  assert.equal(received.length, 1);
+});
+
+test('pilot rejects invalid, conflicting or replayed internal references before delivery', async t => {
+  configure(t);
+  const { session, job, sent } = await setup(t);
+  const hidden = { ...job, message: plainQuestion, supplyReference: ref };
+  await assert.rejects(session.send({ ...hidden, supplyReference: 'malformed' }));
+  await assert.rejects(session.send({ ...hidden, to: chief }));
+  await assert.rejects(session.send({ ...hidden, message: question.replace(ref, stockRef) }));
+  await session.send(hidden);
+  await assert.rejects(session.send(hidden));
+  await assert.rejects(session.send({ ...hidden, to: store }));
+  assert.equal(sent.length, 1);
+});
+
+test('an unacknowledged question never opens a private conversation', async t => {
+  configure(t);
+  const { session, client, job, received, inbound } = await setup(t);
+  client.sendMessage = async () => ({ id: { _serialized: 'failed' }, ack: -1 });
+  const hidden = { ...job, message: plainQuestion, supplyReference: ref };
+  await assert.rejects(session.send(hidden));
+  inbound({ body: 'Mensaje sin relación con la obra' });
+  inbound({ body: 'Mensaje con referencia interna ' + ref });
+  await setImmediate();
+  assert.deepEqual(received, []);
+  await assert.rejects(session.send(hidden), /piloto/i);
+});
+
+test('a clarification replaces the previous window for that recipient only', async t => {
+  t.mock.timers.enable({ apis: ['Date'], now: Math.floor(Date.now() / 1000) * 1000 });
+  configure(t);
+  const { session, job, received, inbound } = await setup(t);
+  const hidden = { ...job, message: plainQuestion, supplyReference: ref };
+  await session.send(hidden);
+  await session.send({ ...hidden, to: store, supplyReference: stockRef });
+  const oldTimestamp = Date.now() / 1000;
+  t.mock.timers.tick(10_000);
+  await session.send({ ...hidden, supplyReference: '#DCCCC1234' });
+  inbound({ body: 'Respuesta de la primera consulta', timestamp: oldTimestamp });
+  inbound({ body: 'Respuesta de la primera consulta ' + ref });
+  await setImmediate();
+  assert.deepEqual(received, []);
+  inbound({ body: 'Se necesitan 34 unidades' });
+  inbound({ body: 'Tengo 8 unidades', from: store + '@c.us', timestamp: oldTimestamp });
+  await setImmediate();
+  assert.deepEqual(received.map(m => m.body).sort(), ['Se necesitan 34 unidades', 'Tengo 8 unidades']);
+});
+
 test('pilot expiry is absolute and also checked after async resolution', async t => {
   t.mock.timers.enable({ apis: ['Date'], now: Date.now() });
   configure(t);
@@ -162,7 +273,7 @@ test('pilot expiry is absolute and also checked after async resolution', async t
     t.mock.timers.tick(60_000);
     return { _serialized: store + '@c.us' };
   };
-  const second = { ...job, to: store, message: question.replace(ref, '#DAAAAAAAA') };
+  const second = { ...job, to: store, message: question.replace(ref, stockRef) };
   await assert.rejects(session.send(second));
   await assert.rejects(session.send(second));
   inbound();

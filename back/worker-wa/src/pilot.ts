@@ -21,7 +21,7 @@ async function directPhone(client: Client, address: string) {
 }
 
 // Enforce the pilot at the device boundary, including jobs from other API routes.
-// Only a reference issued to that same number can enter the private inbox.
+// New questions carry a server-side reference, never a code for the person to type.
 export function supplyPilot(store?: ReferenceStore) {
   const env = process.env;
   if (!env.SUPPLY_PILOT || env.SUPPLY_PILOT === 'false') return;
@@ -53,14 +53,24 @@ export function supplyPilot(store?: ReferenceStore) {
         throw denied();
       }
     },
-    async authorize(client: Client, address: string, to: string, text: string) {
+    async authorize(client: Client, address: string, to: string, text: string, reference?: string) {
       if (!active(client) || await directPhone(client, address) !== to) throw denied();
       const refs = text.match(/#D[A-F0-9]{8}\b/gi) || [];
-      if (!refs.length) return;
-      if (refs.length !== 1 || !text.endsWith('Incluye ' + refs[0] + ' en tu respuesta.')) throw denied();
+      if (reference !== undefined && (!/^#D[A-F0-9]{8}$/.test(reference) || refs.length ||
+          to === phone(env.SUPPLY_SITE_CHIEF_PHONE))) throw denied();
+      if (refs.length && (refs.length !== 1 || !text.endsWith('Incluye ' + refs[0] + ' en tu respuesta.'))) throw denied();
+      const ref = reference ?? refs[0]?.toUpperCase();
+      if (!ref) return;
       // Reserve before handing off to WhatsApp, including for an ambiguous send.
       // NX prevents replay. PXAT preserves the absolute cutoff across restarts.
-      if (!await store.set(key(refs[0].toUpperCase()), sender + ':' + to, 'PXAT', expiry, 'NX')) throw denied();
+      const reserved = (reference ? 'internal:' : '') + sender + ':' + to;
+      if (!await store.set(key(ref), reserved, 'PXAT', expiry, 'NX')) throw denied();
+    },
+    async sent(to: string, ref?: string) {
+      if (!ref) return;
+      const start = Math.floor(Date.now() / 1000);
+      const end = start + 900;
+      await store.set(key('window:' + to), JSON.stringify({ ref, start, end }), 'PXAT', Math.min(end * 1000, expiry));
     },
     async receive(client: Client, msg: Message): Promise<WaInboundJob | null> {
       // Do not fetch chat metadata, attachments or contact details for unrelated messages.
@@ -68,10 +78,20 @@ export function supplyPilot(store?: ReferenceStore) {
           msg.hasMedia || msg.type !== MessageTypes.TEXT || !/^\d+@(c\.us|lid)$/.test(msg.from)) {
         return null;
       }
-      const refs = msg.body?.match(/#D[A-F0-9]{8}\b/gi);
-      if (refs?.length !== 1) return null;
-      const [account, from] = (await store.get(key(refs[0].toUpperCase())))?.split(':') || [];
-      if (account !== sender || !allowed.has(from) || await directPhone(client, msg.from) !== from) return null;
+      const refs = msg.body?.toUpperCase().match(/#D[A-F0-9]{8}\b/g) ?? [];
+      if (refs.length > 1 || !msg.body?.trim() || !Number.isFinite(msg.timestamp)) return null;
+      const from = await directPhone(client, msg.from);
+      if (!from || !allowed.has(from) || from === phone(env.SUPPLY_SITE_CHIEF_PHONE)) return null;
+      const raw = await store.get(key('window:' + from));
+      const window = raw ? JSON.parse(raw) : null;
+      if (window && (!Number.isFinite(window.start) || !Number.isFinite(window.end) ||
+          window.end - window.start > 900 || msg.timestamp < window.start || msg.timestamp >= window.end ||
+          Date.now() >= window.end * 1000 || (refs.length && refs[0] !== window.ref))) return null;
+      const ref = window?.ref ?? refs[0];
+      if (!ref) return null;
+      const claim = await store.get(key(ref));
+      const pair = sender + ':' + from;
+      if (claim !== pair && !(window && claim === 'internal:' + pair)) return null;
       return {
         externalId: msg.id._serialized,
         from: from + '@c.us',

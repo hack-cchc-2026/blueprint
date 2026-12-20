@@ -441,6 +441,23 @@ test('disconnects during connection and after model loss close both sides', asyn
   assert.equal(active.ctx.status, 'failed');
 });
 
+test('legacy and mistaken model settings cannot switch the Twilio session away from Live 1.2', async t => {
+  const previous = process.env.OPENAI_LIVE_MODEL;
+  t.after(() => { process.env.OPENAI_LIVE_MODEL = previous; });
+  process.env.OPENAI_LIVE_MODEL = 'gpt-realtime';
+  const { phone, model, service } = await bridge(t);
+  try {
+    model.open();
+    assert.equal(model.url, 'wss://api.openai.com/v1/live/sessions');
+    assert.equal(model.sent[0].type, 'session.start');
+    assert.equal(model.sent[0].session.model, 'gpt-live-1.2');
+    assert.equal((await service.getStatus(ctx)).realtimeModel, model.sent[0].session.model);
+  } finally {
+    phone.close();
+    model.close();
+  }
+});
+
 test('Live starts with the configured call, then streams PCMU in both directions', async t => {
   const { phone, model, ctx: call, service } = await bridge(t);
   Object.assign(call, { voice: 'ash', projectName: 'Torre A', objective: 'Consultar avance' });
@@ -493,6 +510,32 @@ test('Live keeps both speakers and trailing transcript fragments during close', 
     ['assistant', 'Hola, ¿cómo estás?'], ['user', 'Sí sí'], ['user', 'Todo bien.'],
   ]);
   assert.ok(!ctx.logs.some(log => log.event === 'transcript.input_missing'));
+});
+
+test('an informational supplier trial asks only about availability and lead times through the closing prompt', async t => {
+  t.mock.timers.enable({ apis: ['setTimeout'] });
+  const { phone, model, ctx } = await bridge(t);
+  Object.assign(ctx, {
+    trial: true,
+    objective: 'Consulta informativa de disponibilidad y plazos. Consultar al proveedor por cerámicos esmaltados y plazo estimado de entrega.',
+  });
+  model.open();
+  const { session } = model.sent[0];
+  model.message({ type: 'session.started' });
+  t.mock.timers.tick(150000);
+  const greeting = session.input[0].content[0].text;
+  const closing = model.sent.at(-1).content;
+  phone.close();
+  model.message({ type: 'session.closed', reason: 'close_requested' });
+  assert.match(greeting, /asistente de IA de Dextraba.*prueba.*sin pedido real.*disponibilidad/);
+  assert.match(session.instructions, /cerámicos esmaltados/);
+  assert.match(session.instructions, /plazo estimado de entrega.*rango horario/);
+  assert.match(session.instructions, /No (?:pidas|supongas).*cantidades/);
+  assert.match(session.instructions, /alguna duda/);
+  assert.match(closing, /alguna duda/);
+  assert.match(session.delegation.responses.instructions, /disponibilidad.*plazos/);
+  assert.doesNotMatch(JSON.stringify([session, closing]),
+    /acuerdos|confirma[r]? (?:un |el )?despacho|cantidad con su unidad|salida de planta|corrija o confirme|simular la entrega|saldo|compra/i);
 });
 
 test('supplier trial asks for delivery evidence and flags missing caller speech at session close', async t => {

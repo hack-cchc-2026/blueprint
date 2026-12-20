@@ -27,6 +27,111 @@ export function pilotRecipient(channel: 'CALL' | 'WHATSAPP', phone: string) {
       : crew.includes(phone));
 }
 
+type ReplyScope = {
+  tenantId: string; projectId?: string; fromPhone: string; capturedAt: Date; reference?: string;
+};
+
+type Question =
+  | { kind: 'supply'; projectId: string; id: string }
+  | { kind: 'mission'; projectId: string; id: string; missionId: string; actorUserId: string; updatedAt: Date };
+
+// WhatsApp timestamps have one-second resolution. Never let an older text
+// match a later question when the queue catches up after a restart.
+const endOfSecond = (date: Date) => new Date(Math.floor(+date / 1000) * 1000 + 999);
+
+async function supplyQuestions(db: PrismaService, input: ReplyScope): Promise<Question[]> {
+  const { tenantId, projectId, fromPhone, capturedAt, reference } = input;
+  if (!db.supplyStep) return [];
+  const env = process.env;
+  if (pilot() && (!pilotActive() || !env.SUPPLY_PROJECT_ID || !env.SUPPLY_CONSTRAINT_ID ||
+      (projectId && projectId !== env.SUPPLY_PROJECT_ID) ||
+      !pilotRecipient('WHATSAPP', '+' + fromPhone))) return [];
+  // Previously issued codes can identify a correction even after a first
+  // response. The private pilot always enforces its tighter reply window.
+  if (reference && !pilot()) {
+    const step = await db.supplyStep.findFirst({
+      where: {
+        tenantId, projectId, channel: 'WHATSAPP', reference,
+        createdAt: { lte: endOfSecond(capturedAt) },
+        coordination: {
+          project: { status: 'ACTIVE' }, NOT: { caseKey: { startsWith: 'sim/' } },
+          rule: { enabled: true, continuous: true },
+        },
+      },
+      select: { id: true, projectId: true, destination: true },
+    });
+    return step?.destination === '+' + fromPhone ? [{ kind: 'supply', id: step.id, projectId: step.projectId }] : [];
+  }
+  const matches = await db.supplyStep.findMany({
+    where: {
+      tenantId, projectId: pilot() ? env.SUPPLY_PROJECT_ID : projectId,
+      channel: 'WHATSAPP', destination: '+' + fromPhone, reference: reference || { not: null },
+      status: { in: ['SENDING', 'PENDING', 'SENT', 'DELIVERED'] },
+      createdAt: { lte: endOfSecond(capturedAt) },
+      deadline: { gte: capturedAt },
+      coordination: {
+        project: { status: 'ACTIVE' }, NOT: { caseKey: { startsWith: 'sim/' } },
+        stage: { in: ['CHECK_STOCK', 'CONTACT_SUPPLIER'] },
+        rule: { enabled: true, continuous: true, armedModes: { path: ['WHATSAPP'], equals: 'real' } },
+        ...(pilot() && { constraintIds: { equals: [env.SUPPLY_CONSTRAINT_ID!] } }),
+      },
+    },
+    select: { id: true, projectId: true },
+    take: 2,
+  });
+  return matches.map(step => ({ kind: 'supply', ...step }));
+}
+
+async function missionQuestions(db: PrismaService, input: ReplyScope): Promise<Question[]> {
+  if (pilot() || !db.agentMission) return [];
+  const { tenantId, projectId, fromPhone, capturedAt, reference } = input;
+  const open = await db.agentMission.findMany({
+    where: {
+      tenantId, projectId: projectId ?? { not: null }, project: { status: 'ACTIVE' },
+      rule: { enabled: true, continuous: false }, simulated: false, currentChannel: 'WHATSAPP',
+      status: 'WAITING_REPLY', targetPhone: { not: null }, nextRetryAt: { gte: capturedAt },
+    },
+    select: {
+      id: true, actorUserId: true, projectId: true, targetPhone: true, currentStepIndex: true,
+      updatedAt: true, nextRetryAt: true,
+      attempts: {
+        orderBy: [{ createdAt: 'desc' }, { id: 'desc' }], take: 1,
+        select: { id: true, channel: true, stepIndex: true, status: true, recipient: true,
+          providerJobId: true, createdAt: true, outboundPayload: true },
+      },
+    },
+  });
+  const matches: Question[] = [];
+  for (const m of open) {
+    const a = m.attempts[0];
+    if (!m.projectId || !m.actorUserId || !m.nextRetryAt || m.nextRetryAt < capturedAt ||
+        m.targetPhone?.replace(/\D/g, '') !== fromPhone || a?.channel !== 'WHATSAPP' ||
+        a.stepIndex !== m.currentStepIndex || a.recipient.replace(/\D/g, '') !== fromPhone ||
+        !a.providerJobId || !['PENDING', 'WAITING_REPLY', 'REPLIED_INCOMPLETE'].includes(a.status) ||
+        a.createdAt > endOfSecond(capturedAt) ||
+        (reference && !a.outboundPayload.toUpperCase().match(/#D[A-F0-9]{8}\b/g)?.includes(reference))) continue;
+    matches.push({ kind: 'mission', id: a.id, missionId: m.id, actorUserId: m.actorUserId,
+      updatedAt: m.updatedAt, projectId: m.projectId });
+    if (matches.length === 2) break;
+  }
+  return matches;
+}
+
+// A shared inbox can serve several sites. Resolve both workflows together,
+// before a site is assigned or either workflow is allowed to consume a reply.
+export async function openWhatsappQuestion(db: PrismaService, input: ReplyScope) {
+  if (!Number.isFinite(+input.capturedAt) || !input.fromPhone) return;
+  const [supply, standard] = await Promise.all([supplyQuestions(db, input), missionQuestions(db, input)]);
+  const matches = [...supply, ...standard];
+  if (matches.length > 1) return { kind: 'ambiguous' as const };
+  return matches[0];
+}
+
+export async function openSupplyQuestion(db: PrismaService, input: ReplyScope) {
+  const match = await openWhatsappQuestion(db, input);
+  return match?.kind === 'supply' ? match : undefined;
+}
+
 type Reservation = {
   stepId?: string;
   projectId?: string;

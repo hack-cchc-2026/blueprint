@@ -29,6 +29,8 @@ El importador exige una base vacía llamada `supply_pilot`, la migración 0016 y
 
 ## Verificar la voz antes de activar
 
+La vista previa debe indicar `voiceModel` igual a `gpt-live-1.2`. El control impide iniciar el ensayo si la API usa otro modelo. El contador `attemptsInMode` muestra solo los intentos del modo activo. Cuando se vuelve a simulación, la reserva real se mantiene en la base.
+
 El túnel de Cloudflare es temporal y solo da acceso al proxy de voz. El proxy admite los dos POST de Twilio ligados a un identificador de llamada y la conexión de audio. La API verifica las firmas. La primera prueba usa una clave aleatoria, ningún identificador de cuenta y ninguna llamada. Espera a que el túnel indique que se conectó antes de leer el registro. Si el túnel se reinicia, actualiza el origen y verifica de nuevo.
 
 ```sh
@@ -58,9 +60,11 @@ piloto_compose up -d worker
 node qa/private-supply-control.cjs preview
 ```
 
-**Los próximos pasos sí pueden contactar a personas.** Solo dentro de la franja acordada, `node qa/private-supply-control.cjs activate` activa la consulta de terreno y bodega. Cada uno debe incluir su propia referencia de WhatsApp en su respuesta de texto. Terreno indica partida, material y cantidad con unidad. Bodega confirma la cantidad disponible o informa diferencias.
+**Los próximos pasos sí pueden contactar a personas.** Solo dentro de la franja acordada, `node qa/private-supply-control.cjs activate` activa la consulta de terreno y bodega. Cada persona responde en el mismo chat con texto libre. Dextraba vincula el mensaje con la única pregunta abierta para el remitente, la obra y la hora de recepción. Si hay varias preguntas posibles, no elige una por inferencia. Terreno confirma el material y la cantidad o informa que la necesidad cambió. Bodega confirma la cantidad disponible o informa diferencias.
 
 Consulta `node qa/private-supply-control.cjs status` para una lectura o `node qa/private-supply-control.cjs watch` para ver los cambios sin exponer mensajes ni transcripciones. Con ambas confirmaciones, saldo vigente y `trialReady` en verdadero, `node qa/private-supply-control.cjs trial-call` pide una única llamada al proveedor, de hasta tres minutos. Si hay un error o no llega el acuse, revisa el historial sin volver a marcar. El agente comunica el resultado o el motivo de revisión a jefatura. Una promesa de entrega no cambia las existencias. Consulta [el procedimiento de recepción y cierre](seguimiento-de-obra.md).
+
+Si terreno y bodega discrepan, jefatura recibe el motivo de revisión. En el piloto, con las dos respuestas registradas y el aviso confirmado, la misma persona administradora puede autorizar una consulta informativa con `node qa/private-supply-control.cjs availability`. Esa acción prepara una misión para preguntar únicamente por disponibilidad y plazos. No determina ni solicita cantidades. Solo `trial-call` inicia la llamada y usa la misma reserva de un solo intento. El resultado vuelve a revisión sin convertir la estimación en un despacho. Jefatura puede consultar la evidencia en Seguimiento de obra.
 
 ## Cerrar
 

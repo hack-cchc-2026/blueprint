@@ -132,28 +132,60 @@ test('pilot checks the deadline again after asynchronous provider preparation', 
   assert.deepEqual([jobs, calls], [[], []]);
 });
 
-test('pilot stores only referenced crew replies and suppresses the optional echo', async t => {
+test('pilot stores plain crew replies to one active question and suppresses the optional echo', async t => {
   const { wa, db, jobs, inbox } = fixture(t);
   const direct = {
-    externalId: 'incoming', from: crew[0].slice(1) + '@c.us', body: 'Confirmado #D12345678',
+    externalId: 'incoming', from: crew[0].slice(1) + '@c.us', body: 'Confirmo stock de 8 unidades',
     isGroup: false, timestampIso: new Date().toISOString(),
   };
-  db.supplyStep.findFirst = async ({ where }) => where.reference === '#D12345678'
-    ? { projectId, destination: crew[0] } : null;
+  const issued = Date.now() - 120000;
+  const deadline = Date.now() - 10000;
+  direct.timestampIso = new Date(issued + 10000).toISOString();
+  const forwarded = [];
+  wa.automationsService = { handleInboundWhatsappReply: async reply => { forwarded.push(reply); return true; } };
+  let active = 1;
+  db.supplyStep.findMany = async ({ where, take }) => {
+    assert.equal(take, 2);
+    assert.equal(where.projectId, projectId);
+    assert.deepEqual(where.coordination.constraintIds, { equals: ['need'] });
+    assert.equal(where.coordination.rule.enabled, true);
+    assert.ok(!where.status.in.includes('REPLIED'));
+    if (where.destination !== crew[0] || where.createdAt.lte < issued || where.deadline.gte > deadline ||
+        (typeof where.reference === 'string' && where.reference !== '#D12345678')) return [];
+    return Array.from({ length: active }, (_, i) => ({ projectId, id: 'request-' + i }));
+  };
   db.project.findFirst = async ({ where }) => ({ id: where.code });
   for (const change of [
     { from: supplier.slice(1) + '@c.us' }, { from: crew[1].slice(1) + '@c.us' }, { isGroup: true },
-    { media: {} }, { projectCode: 'different' }, { body: 'Privado' }, { body: 'Otro #DAAAAAAAA' },
+    { media: {} }, { projectCode: 'different' }, { body: 'Otro #DAAAAAAAA' },
+    { timestampIso: new Date(issued - 1000).toISOString() }, { timestampIso: new Date(deadline + 1000).toISOString() },
     { body: '#D12345678 #D12345678' },
   ]) await wa.handleInbound({ ...direct, ...change });
+  for (active of [0, 2]) await wa.handleInbound(direct);
+  active = 1;
   assert.deepEqual(inbox, []);
   await wa.handleInbound(direct);
   assert.equal(inbox.length, 1);
   assert.equal(inbox[0].projectId, projectId);
+  assert.equal(inbox[0].rawText, direct.body);
+  assert.equal(forwarded[0].text, direct.body);
+  assert.equal(forwarded[0].supplyStepId, 'request-0');
+  assert.equal(forwarded[0].capturedAt.toISOString(), direct.timestampIso);
+  await wa.handleInbound({ ...direct, externalId: 'legacy', body: direct.body + ' #D12345678' });
+  assert.equal(inbox.length, 2);
   process.env.SUPPLY_PILOT_EXPIRES_AT = new Date(Date.now() - 1000).toISOString();
   await wa.handleInbound(direct);
-  assert.equal(inbox.length, 1);
+  assert.equal(inbox.length, 2);
   assert.deepEqual(jobs, []);
+});
+
+test('the supply reference is passed to the queue only as internal metadata', async t => {
+  const { wa, jobs } = fixture(t);
+  const supplyReference = '#DABC12345';
+  await wa.sendMessage(admin, send, { ...waOptions, supplyReference });
+  assert.equal(jobs[0].message, send.message);
+  assert.equal(jobs[0].supplyReference, supplyReference);
+  assert.ok(!jobs[0].message.includes(supplyReference));
 });
 
 test('pilot keeps late provider outcomes for a call initiated within the window', async t => {

@@ -302,34 +302,42 @@ async function expectStage(fixture, stage, limit = 3) {
   assert.equal(current.stage, stage, fixture.slug + ' · ' + current.stage + ' · ' + current.detail);
   return current;
 }
-function reference(fixture, role) {
+function checkPrompt(fixture, role) {
   const outbound = fixture.sent(role);
   assert.equal(outbound.length, 1, 'One WhatsApp request to ' + role);
-  const refs = outbound[0].message.match(/#D[0-9A-F]{8}\b/g);
-  assert.equal(refs?.length, 1, 'A unique reply code for ' + role);
-  return refs[0];
+  assert.doesNotMatch(outbound[0].message, /#D[0-9A-F]{8}\b/i, 'The crew can answer in plain text');
+}
+// A question sent before the upgrade already has a stored reference. Exercise
+// that compatibility path independently of the text visible to the crew today.
+async function legacyReference(fixture, role) {
+  const step = await db.supplyStep.findFirstOrThrow({
+    where: { ...fixture.scope, stage: role, channel: 'WHATSAPP', destination: phone[role] },
+  });
+  assert.match(step.reference, /^#D[0-9A-F]{8}$/);
+  return step.reference;
 }
 function reply(fixture, role, text, extra = {}) {
   const fromPhone = phone[role].slice(1);
   return workers[0].handleReply({ ...fixture.scope, fromPhone, chatId: fromPhone + '@c.us', text, ...extra }, clock);
 }
 async function checkStock(fixture, testCorrelation = false) {
-  const field = reference(fixture, 'FIELD_WORKER');
-  const store = reference(fixture, 'WAREHOUSE_KEEPER');
-  const confirmation = warehouseReply + ' ' + store;
-  assert.notEqual(field, store);
+  checkPrompt(fixture, 'FIELD_WORKER');
+  checkPrompt(fixture, 'WAREHOUSE_KEEPER');
   if (testCorrelation) {
-    assert.equal(await reply(fixture, 'WAREHOUSE_KEEPER', confirmation, { isGroup: true, chatId: '123@g.us' }), false);
-    assert.equal(await reply(fixture, 'WAREHOUSE_KEEPER', confirmation, { projectId: randomUUID() }), false);
-    assert.equal(await reply(fixture, 'FIELD_WORKER', confirmation), false);
-    assert.equal(await reply(fixture, 'WAREHOUSE_KEEPER', warehouseReply + ' ' + field), false);
+    assert.equal(await reply(fixture, 'WAREHOUSE_KEEPER', warehouseReply, { isGroup: true, chatId: '123@g.us' }), false);
+    assert.equal(await reply(fixture, 'WAREHOUSE_KEEPER', warehouseReply, { projectId: randomUUID() }), false);
+    assert.equal(await reply(fixture, 'WAREHOUSE_KEEPER', warehouseReply, { tenantId: randomUUID() }), false);
+    assert.equal(await reply(fixture, 'SITE_CHIEF', warehouseReply), false);
+    assert.equal(await reply(fixture, 'FIELD_WORKER', fieldReply, { chatId: phone.SITE_CHIEF.slice(1) + '@c.us' }), false);
+    assert.equal(await reply(fixture, 'FIELD_WORKER', fieldReply, { capturedAt: new Date(+clock - 86400000) }), false);
+    assert.equal(await reply(fixture, 'WAREHOUSE_KEEPER', warehouseReply, { capturedAt: new Date(+clock + 86400000) }), false);
+    assert.equal(await db.supplyStep.count({ where: { ...fixture.scope, evidence: { not: null } } }), 0);
     assert.equal(fixture.dialed().length, 0);
   }
-  const text = fieldReply + ' ' + field;
-  assert.ok(await reply(fixture, 'FIELD_WORKER', text));
-  if (testCorrelation) await reply(fixture, 'FIELD_WORKER', text);
-  assert.ok(await reply(fixture, 'WAREHOUSE_KEEPER', confirmation));
-  if (testCorrelation) await reply(fixture, 'WAREHOUSE_KEEPER', confirmation);
+  assert.ok(await reply(fixture, 'FIELD_WORKER', fieldReply));
+  if (testCorrelation) await reply(fixture, 'FIELD_WORKER', fieldReply);
+  assert.ok(await reply(fixture, 'WAREHOUSE_KEEPER', warehouseReply));
+  if (testCorrelation) await reply(fixture, 'WAREHOUSE_KEEPER', warehouseReply);
 }
 async function onlyCall(fixture) {
   const rows = await db.voiceCall.findMany({ where: fixture.scope });
@@ -397,7 +405,7 @@ async function start() {
   assert.equal(visible[0].id, state.id);
   assert.ok(visible[0].owner && visible[0].detail && visible[0].steps.length);
   for (const number of Object.values(phone)) assert.ok(!JSON.stringify(visible).includes(number.slice(1)));
-  console.log('PASS supply · holiday, pause, deduplication, coded WhatsApp replies, one call in progress', state.id);
+  console.log('PASS supply · holiday, pause, deduplication, plain-text WhatsApp replies, one call in progress', state.id);
 }
 
 // The callback can arrive before the final transcript. Start with the assistant's
@@ -621,14 +629,20 @@ async function changedRepliesAndBalance() {
       setup('qa-' + name + '-' + randomUUID().slice(0, 8), false, name === 'standalone')),
   );
   await scan();
-  for (const f of [correction, late, standalone]) await checkStock(f);
-  const sameCode = reference(correction, 'WAREHOUSE_KEEPER');
+  for (const f of [late, standalone]) await checkStock(f);
+  const fieldCode = await legacyReference(correction, 'FIELD_WORKER');
+  const sameCode = await legacyReference(correction, 'WAREHOUSE_KEEPER');
+  assert.notEqual(fieldCode, sameCode);
+  assert.equal(await reply(correction, 'FIELD_WORKER', warehouseReply + ' ' + sameCode), false);
+  assert.equal(await reply(correction, 'WAREHOUSE_KEEPER', warehouseReply + ' ' + fieldCode), false);
+  assert.ok(await reply(correction, 'FIELD_WORKER', fieldReply + ' ' + fieldCode));
+  assert.ok(await reply(correction, 'WAREHOUSE_KEEPER', warehouseReply + ' ' + sameCode));
   const replacement = 'Corrijo el stock físico, contamos con 7 unidades';
   assert.ok(await reply(correction, 'WAREHOUSE_KEEPER', replacement + ' ' + sameCode));
   assert.ok(await reply(correction, 'WAREHOUSE_KEEPER', replacement + ' ' + sameCode));
   const accident = 'Hubo un accidente en el piso 4, necesitamos ayuda urgente';
-  assert.ok(await reply(safety, 'FIELD_WORKER', accident + ' ' + reference(safety, 'FIELD_WORKER')));
-  assert.ok(await reply(safety, 'WAREHOUSE_KEEPER', warehouseReply + ' ' + reference(safety, 'WAREHOUSE_KEEPER')));
+  assert.ok(await reply(safety, 'FIELD_WORKER', accident));
+  assert.ok(await reply(safety, 'WAREHOUSE_KEEPER', warehouseReply));
   const order = await standalone.state();
   assert.deepEqual(order.constraintIds, []);
   await api(standalone.admin, 'automations/supply/' + order.id + '/action',
@@ -672,7 +686,7 @@ async function changedRepliesAndBalance() {
 
 // Exercise the same one-use reservation as VoiceService in a separate QA tenant.
 // The synthetic environment exists only in this test process. No Twilio client is constructed.
-async function trialGate() {
+async function trialGate(informational = false) {
   const { VoiceService } = require('./api/dist/voice/voice.service');
   const key = randomUUID();
   const fake = {
@@ -716,7 +730,22 @@ async function trialGate() {
     assert.equal(armedModes.trial, true);
     await f.setRule({ armedModes });
     await scan();
-    await checkStock(f);
+    if (informational) {
+      assert.ok(await reply(f, 'FIELD_WORKER', 'No necesitamos más material'));
+      assert.ok(await reply(f, 'WAREHOUSE_KEEPER', 'Una pieza se rompió'));
+      await scan();
+      await scan();
+      const review = await f.state();
+      assert.equal(review.stage, 'REVIEW');
+      assert.equal(review.missionId, null);
+      assert.equal(f.sent('SITE_CHIEF').length, 1);
+      const authorize = (user, auth, data) => workers[0].requestAvailability(user, review.id, auth, data);
+      await assert.rejects(authorize({ ...ctx, tenantRole: 'MEMBER' }, key, {}), { status: 403 });
+      await assert.rejects(authorize(ctx, key, { quantity: 100 }), { status: 400 });
+      await assert.rejects(authorize(ctx, randomUUID(), {}), { status: 403 });
+      await authorize(ctx, key, {});
+      await assert.rejects(authorize(ctx, key, {}), { status: 409 });
+    } else await checkStock(f);
     await scan();
     await scan();
     await scan();
@@ -745,6 +774,23 @@ async function trialGate() {
     assert.ok(!JSON.stringify(requests).includes(key));
     assert.equal(await db.auditLog.count({ where: { tenantId: ctx.tenantId, action: 'VOICE_TRIAL_CLAIMED' } }), 1);
     assert.equal((await onlyCall(f)).trial, true);
+    if (informational) {
+      const call = await onlyCall(f);
+      assert.match(call.objective, /^Consulta informativa de disponibilidad y plazos\./);
+      assert.doesNotMatch(call.objective, /faltan|\d+ unidades/i);
+      const end = new Date().toISOString();
+      await history.save({ ...call, status:'completed', endedAt:end, summary:'Plazo orientativo de dos días.',
+        transcript:[{ role:'user', text:'Tenemos stock, en dos días sería posible.', timestamp:end }],
+        logs:[...call.logs, {source:'openai',event:'session.closed',timestamp:end}] });
+      await scan();
+      await scan();
+      const after = await f.state();
+      assert.equal(after.stage, 'REVIEW');
+      assert.equal(after.proposal, null);
+      assert.equal(f.sent('SITE_CHIEF').length, 1);
+      assert.equal(await db.actionItem.count({where:f.scope}),0);
+      console.log('PASS supply · informational call after a discrepancy, no order, balance change or duplicate notice');
+    }
     console.log('PASS supply · one authorized fixture call, refused wrong role, key, target and replay');
   } finally {
     for (const field of Object.keys(fake)) delete process.env[field];
@@ -761,6 +807,7 @@ try {
     await resume();
     if (!privateRun) {
       await trialGate();
+      await trialGate(true);
       await alternateOutcomes();
       await changedRepliesAndBalance();
     } else {

@@ -44,6 +44,12 @@ export class AutomationsController {
     return this.supply.trial(user,id,key,body);
   }
 
+  @Post('supply/:id/availability')
+  availability(@CurrentUser() user: AuthUserContext, @Param('id') id: string,
+    @Headers('x-voice-trial-key') key: string, @Body() body: unknown) {
+    return this.supply.requestAvailability(user, id, key, body);
+  }
+
   @Get()
   listRules(
     @CurrentUser() user: AuthUserContext,

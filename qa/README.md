@@ -151,7 +151,7 @@ La [prueba de ERP](erp-browser.mjs) mide la navegación automatizada desde Obras
 
 ## Continuous supply rehearsal
 
-The [integration suite](continuous-supply.mjs) starts on the isolated QA network with two PostgreSQL clients and the fake WA worker. It runs across the same API restart as the history tests. The clock advances independently of the browser. The agents read a real plan, roles, OC, receipts and tasks in a disposable database. Fake network adapters capture the outbound destinations, inject coded replies and write a voice history, including a late transcript. [Browser checks](continuous-supply-browser.mjs) exercise the editor and monitoring panel at 390 and 1440 pixels.
+The [integration suite](continuous-supply.mjs) starts on the isolated QA network with two PostgreSQL clients and the fake WA worker. It runs across the same API restart as the history tests. The clock advances independently of the browser. The agents read a real plan, roles, OC, receipts and tasks in a disposable database. Fake network adapters capture the outbound destinations, inject natural replies and check legacy codes and write a voice history, including a late transcript. [Browser checks](continuous-supply-browser.mjs) exercise the editor and monitoring panel at 390 and 1440 pixels.
 
 For a separate four-person rehearsal, run `sh qa/rehearse-supply.sh < "$PRIVATE_SCENARIO_FILE"` with a local, private JSON file outside Git. The script uses a unique Compose project, no project environment file, an internal network, a test model and a disposable database. It passes the directory through standard input, checks the four destinations and tears down the containers. All calls and messages are simulated. Never use this script to contact a live number.
 

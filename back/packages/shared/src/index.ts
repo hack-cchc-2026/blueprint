@@ -179,6 +179,8 @@ export interface WaOutboundJob {
   sessionId: string;
   tenantId: string;
   projectId?: string;
+  // Never displayed to the recipient. Used only to bind direct answers.
+  supplyReference?: string;
   to: string;
   chatId?: string;
   message: string;

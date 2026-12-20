@@ -1,6 +1,6 @@
 const { test } = require('node:test');
 const assert = require('node:assert/strict');
-const { checkPreview } = require('./private-supply-control.cjs');
+const { checkPreview, voiceReadyForTrial } = require('./private-supply-control.cjs');
 
 const roles = ['FIELD_WORKER', 'WAREHOUSE_KEEPER', 'SUPPLIER', 'SITE_CHIEF'];
 const env = Object.fromEntries(roles.map((role, i) => ['SUPPLY_' + role + '_PHONE', '+5690000000' + i]));
@@ -10,6 +10,17 @@ const item = { remaining: 34, participants: roles.map((role, i) => ({
 })) };
 const data = { mode: 'DRY_RUN', itemsMatched: 1, missionsCreated: 0, supplyPreview: [item] };
 const check = (d, e = env) => checkPreview(d, { shortage: 34 }, e, 'real');
+test('trial requires Live 1.2 and a ready channel for the exact supplier', () => {
+  const source = { ...env, VOICE_ALLOWED_DESTINATION: env.SUPPLY_SUPPLIER_PHONE, VOICE_TRIAL_KEY: 'x'.repeat(32) };
+  const status = { transportMode: 'real', canCall: true, configured: true, realtimeModel: 'gpt-live-1.2' };
+  assert.equal(voiceReadyForTrial(status, source), true);
+  for (const patch of [{ realtimeModel: 'gpt-realtime' }, { realtimeModel: undefined },
+    { transportMode: 'sim' }, { configured: false }, { canCall: false }]) {
+    assert.equal(voiceReadyForTrial({ ...status, ...patch }, source), false);
+  }
+  assert.equal(voiceReadyForTrial(status, { ...source, VOICE_ALLOWED_DESTINATION: env.SUPPLY_SITE_CHIEF_PHONE }), false);
+  assert.equal(voiceReadyForTrial(status, { ...source, VOICE_TRIAL_KEY: undefined }), false);
+});
 test('accepts a single shortage and three WhatsApps, caller is not a WhatsApp destination', () => {
   assert.equal(check(data), item);
 });

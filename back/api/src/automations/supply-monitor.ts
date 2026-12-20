@@ -26,7 +26,7 @@ import { VoiceService } from '../voice/voice.service';
 import { VoiceHistory } from '../voice/voice-history';
 import { WhatsappService } from '../whatsapp/whatsapp.service';
 import { supplyPriorities } from './supply-priority';
-import { assertPilotActive, pilot } from './supply-pilot';
+import { assertPilotActive, openSupplyQuestion, pilot } from './supply-pilot';
 import { voiceResult } from './voice-result';
 import {
   assertManager,
@@ -84,7 +84,10 @@ const plus = (now: Date, ms = 15_000) => new Date(+now + ms);
 const stopped = ['CLOSED', 'CANCELLED'];
 const stepOf = (c: Case, stage: string) => c.steps.find((s) => s.stage === stage);
 const accepted = ['SENT', 'DELIVERED', 'SIMULATED', 'REPLIED'];
-type Incoming = Scope & { chatId: string; fromPhone: string; text: string; isGroup?: boolean };
+type Incoming = Scope & {
+  chatId: string; fromPhone: string; text: string; isGroup?: boolean;
+  capturedAt?: Date; supplyStepId?: string;
+};
 
 // PostgreSQL owns all transitions. The lease only divides work between replicas.
 // A permanent unique reservation for each outward effect protects against a
@@ -636,6 +639,7 @@ export class SupplyMonitor {
     now: Date,
     extra: Prisma.SupplyCaseUncheckedUpdateInput = {},
     resume = false,
+    availability = false,
   ) {
     const summary = await this.db.$transaction(async (tx) => {
       const result = await tx.supplyCase.update({
@@ -652,7 +656,7 @@ export class SupplyMonitor {
         data: {
           ...scopeOf(c),
           caseId: c.id,
-          stage: stage + '/' + randomUUID(),
+          stage: availability ? 'AVAILABILITY_REQUEST' : stage + '/' + randomUUID(),
           channel: 'INTERNAL',
           status: stage,
           detail,
@@ -845,7 +849,6 @@ export class SupplyMonitor {
         c.project.name +
         '.',
       body,
-      ref ? 'Incluye ' + ref + ' en tu respuesta.' : '',
     ]
       .filter(Boolean)
       .join('\n');
@@ -880,6 +883,7 @@ export class SupplyMonitor {
           forceSim: mode === 'sim',
           supply: true,
           supplyStepId: step.id,
+          supplyReference: ref,
           expectedSender: (c.rule.armedModes as Modes).sender,
         },
       );
@@ -903,7 +907,7 @@ export class SupplyMonitor {
     if (mode === 'sim' && reply && simulatedReply && ref) {
       const fromPhone = digits(target.phone);
       await this.handleReply(
-        { ...scopeOf(c), chatId: fromPhone + '@c.us', fromPhone, text: simulatedReply + ' ' + ref },
+        { ...scopeOf(c), chatId: fromPhone + '@c.us', fromPhone, text: simulatedReply, supplyStepId: step.id },
         now,
         true,
       );
@@ -914,9 +918,19 @@ export class SupplyMonitor {
   async handleReply(input: Incoming, now = new Date(), simulated = false) {
     const from = digits(input.fromPhone);
     const refs = input.text.toUpperCase().match(/#D[A-F0-9]{8}\b/g);
-    if (input.isGroup || !from || input.chatId !== from + '@c.us' || refs?.length !== 1) return false;
+    if (input.isGroup || !from || input.chatId !== from + '@c.us' || (refs?.length ?? 0) > 1) return false;
+    let stepId = input.supplyStepId;
+    if (!simulated && (!refs || pilot())) {
+      const question = await openSupplyQuestion(this.db, {
+        tenantId: input.tenantId, projectId: input.projectId, fromPhone: from,
+        capturedAt: input.capturedAt ?? now, reference: refs?.[0],
+      });
+      if (!question || (stepId && question.id !== stepId)) return false;
+      stepId = question.id;
+    }
+    if (!stepId && !refs) return false;
     const step = await this.db.supplyStep.findFirst({
-      where: { tenantId: input.tenantId, projectId: input.projectId, channel: 'WHATSAPP', reference: refs[0] },
+      where: { tenantId: input.tenantId, projectId: input.projectId, channel: 'WHATSAPP', id: stepId, reference: refs?.[0] },
       include: { coordination: { include } },
     });
     if (!step?.destination || digits(step.destination) !== from) return false;
@@ -959,6 +973,8 @@ export class SupplyMonitor {
   private async checkStock(c: Case, ctx: AuthUserContext, codes: string[], now: Date) {
     const field = fieldAgent(c, codes, c.steps, now);
     const store = warehouseAgent(c, c.steps, now);
+    if (field.kind === 'review' && store.kind === 'review' && !store.guide)
+      return this.move(c, ctx, 'REVIEW', field.detail + ' ' + store.detail, now);
     for (const result of [field, store]) {
       if (result.kind === 'review') {
         if (result.guide) await this.message(c, 'WAREHOUSE_KEEPER', 'WAREHOUSE_GUIDE', result.guide, now);
@@ -977,13 +993,47 @@ export class SupplyMonitor {
     );
   }
 
+  // A discrepancy can justify an informational inquiry, never a dispatch.
+  // Record the administrator's choice separately from the one-use dial action.
+  async requestAvailability(ctx: AuthUserContext, id: string, key: string, body: unknown) {
+    if (!pilot() || ctx.tenantRole !== 'TENANT_ADMIN' || !key) throw new ForbiddenException();
+    if (body == null || typeof body !== 'object' || Array.isArray(body) || Object.keys(body).length)
+      throw new BadRequestException('La consulta no admite destinatario, cantidad ni instrucciones externas.');
+    const c = await this.db.supplyCase.findFirst({
+      where: { tenantId: ctx.tenantId, id, stage: 'REVIEW', missionId: null,
+        rule: { enabled: true, armedByUserId: ctx.userId } }, include,
+    });
+    const now = new Date();
+    if (!c || c.remaining <= 0 || c.proposal || (c.leaseUntil && c.leaseUntil > now) ||
+        !evaluateWorkingHoursWindow(now, hours(c)).withinWindow ||
+        !['FIELD_WORKER', 'WAREHOUSE_KEEPER'].every(role => {
+          const reply = stepOf(c, role);
+          return reply?.status === 'REPLIED' && reply.evidence;
+        }) || !['SENT', 'DELIVERED'].includes(stepOf(c, 'REPORT_REVIEW')?.status ?? '') ||
+        c.steps.some(s => s.channel === 'CALL' || s.stage === 'AVAILABILITY_REQUEST' ||
+          ['SAFETY', 'CORRECTION', 'UNKNOWN', 'FAILED', 'OPT_OUT'].includes(s.status)))
+      throw new ConflictException('Se necesita una revisión vigente con ambas respuestas y aviso a jefatura.');
+    await this.voice.assertTrial(ctx, key, people(c).SUPPLIER.phone);
+    await this.verifyRecipient(c, 'SUPPLIER');
+    await this.move(c, ctx, 'CONTACT_SUPPLIER',
+      'Consulta informativa autorizada. Disponibilidad y plazos, sin definir cantidades ni solicitar despacho.',
+      now, {}, false, true);
+    return { status: 'AVAILABILITY_REQUEST' };
+  }
+
   private async beginCall(c: Case, ctx: AuthUserContext, now: Date, key?: string) {
     const to = people(c).SUPPLIER;
     const scope = scopeOf(c);
     const mode = (c.rule.armedModes as Modes).CALL;
     if (pilot() && mode === 'real' && !this.voice.trialRequired) throw new ForbiddenException();
     const trial = mode === 'real' && !!this.voice.trialRequired;
-    const objective =
+    const informational = !!stepOf(c, 'AVAILABILITY_REQUEST');
+    if (informational && (!pilot() || !trial)) throw new ForbiddenException();
+    const objective = informational
+      ? 'Consulta informativa de disponibilidad y plazos. Pregunta a ' + to.name +
+        ' por la disponibilidad de ' + c.material + ' y el plazo estimado de entrega para ' + c.project.name +
+        '. Es una prueba sin pedido real. No menciones ni solicites cantidades, no reserves ni solicites despacho.'
+      :
       (trial ? 'Es una prueba sin pedido real. ' : '') +
       'Pregunta a ' +
       to.name +
@@ -1012,7 +1062,7 @@ export class SupplyMonitor {
             entityId: c.id,
             entityTitle: c.title,
             objectivePrompt: objective,
-            expectedFieldsJson: supplierFields,
+            expectedFieldsJson: informational ? ['disponibilidad', 'plazo_estimado'] : supplierFields,
             channelLadderJson: trial ? ['CALL'] : json(params(c).channelLadder),
             status: trial ? 'TRIAL_READY' : 'COORDINATING',
           },
@@ -1033,6 +1083,7 @@ export class SupplyMonitor {
     if (
       (mission.status === 'TRIAL_READY') !== trial ||
       mission.actorUserId !== ctx.userId ||
+      (informational && mission.objectivePrompt !== objective) ||
       mission.targetPhone !== to.phone ||
       !['TRIAL_READY', 'COORDINATING'].includes(mission.status)
     )
@@ -1313,7 +1364,7 @@ export class SupplyMonitor {
         'SITE_CHIEF',
         pending.stage,
         c.title +
-          '. Saldo físico pendiente de ' +
+          (c.stage === 'REVIEW' ? '. El plan indica un faltante por verificar de ' : '. Saldo físico pendiente de ') +
           remaining +
           ' ' +
           unitLabel(remaining, c.unit) +
@@ -1429,6 +1480,12 @@ export class SupplyMonitor {
           },
         }),
       ]);
+    if (result.kind === 'reply' && stepOf(c, 'AVAILABILITY_REQUEST')) {
+      const summary = call?.summary?.trim().slice(0, 500);
+      return this.move(c, ctx, 'REVIEW',
+        'Consulta informativa atendida. Sin compromiso de despacho. Jefatura debe conciliar la demanda y las existencias.' +
+        (summary ? ' Resumen de la llamada. ' + summary : ' Revisa el historial de la llamada.'), now);
+    }
     if (result.kind === 'reply') return this.evaluate(c, ctx, result.text, result.at, now, 'Llamada');
     if (
       result.kind === 'no-answer' &&
