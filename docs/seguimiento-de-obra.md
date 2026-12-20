@@ -122,3 +122,7 @@ Desde **Automatizaciones → Demo en vivo**, un administrador con la llave de op
 Los ejemplos sirven para el ensayo. El sistema procesa lo que contesta cada persona en vivo. «1 caja», «2 cajas» y «3 cajas» son respuestas completas e independientes. Al recibir una cantidad clara en otra unidad, se registra el valor con su unidad y se deja pendiente solo la equivalencia. El agente nunca suma las respuestas ni resta cajas a unidades. Las decisiones numéricas de jefatura se interpretan como opciones.
 
 Al cerrar, se conserva el historial original y se detienen los envíos. Si el ensayo aislado anterior tenía un borrador final y una única tarea pendiente de Adquisiciones asociada, el servicio reasigna esa revisión a Jefatura y registra la corrección una sola vez. Las conversaciones y sus acuses se conservan intactos.
+
+### Reiniciar desde la demo
+
+Al terminar la ronda, el botón **Reiniciar ensayo** prepara la misma obra con los cuatro participantes, repone los saldos de prueba y abre una hora nueva. El informe y las respuestas anteriores se consultan en **Ver ensayo anterior**. Si WhatsApp se desconectó, el QR se muestra en la misma pestaña. Para contactar al equipo se requiere confirmar **Activar seguimiento**. La nueva ronda conserva su propio límite de llamadas y los mensajes de otra ronda no sirven de respuesta.

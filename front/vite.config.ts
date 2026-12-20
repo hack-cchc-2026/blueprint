@@ -21,7 +21,7 @@ export default defineConfig({
     host: '0.0.0.0',
     port: 5173,
     proxy: {
-      '^/demo-obra/(status|report|start|pause|retry-busy)$': {
+      '^/demo-obra/(status|report|previous|reset|start|pause|retry-busy)$': {
         target: process.env.PILOT_UPSTREAM || 'http://127.0.0.1:1',
         changeOrigin: true,
         rewrite: path => path.slice('/demo-obra'.length),

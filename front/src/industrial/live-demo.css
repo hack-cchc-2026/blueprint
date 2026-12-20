@@ -57,6 +57,11 @@
 .dx-demo-log {
   padding: 14px var(--inset);
 }
+.dx-demo-ready {
+  padding: 12px var(--inset);
+  color: #14593c;
+  background: #edf7f1;
+}
 .dx-demo-heading {
   border-bottom: 1px solid var(--dx-line);
 }

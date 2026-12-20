@@ -7,6 +7,10 @@ import { getWaConfig, WA_QUEUES, type WaInboundJob, type WaOutboundJob } from '@
 import { WhatsappSession } from './session';
 
 const { clientId, tenantSlug, redisUrl, prefix, statusKey } = getWaConfig();
+// The authenticated device can outlive a demo. Redis queues and response
+// windows always use the distinct run identifiers, never this profile ID.
+const profile = process.env.HOSTED_PILOT === 'true' && /^supply_pilot_[0-9a-f]{32}$/.test(process.env.WA_PROFILE_ID ?? '')
+  ? process.env.WA_PROFILE_ID! : clientId;
 const authPath = path.resolve(process.env.WA_AUTH_PATH || '.wwebjs_auth', tenantSlug);
 
 async function bootstrap() {
@@ -22,7 +26,7 @@ async function bootstrap() {
     },
   });
   const session = new WhatsappSession(
-    () => createClient(clientId, authPath),
+    () => createClient(profile, authPath),
     state => redis.set(statusKey, JSON.stringify(state), 'EX', 30),
     data => inboundQueue.add('wa-message', {
       ...data,

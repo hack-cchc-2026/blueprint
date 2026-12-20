@@ -113,9 +113,10 @@ require('node:child_process').spawn = (exe,args) => {
 require('./api/dist/voice/voice.service').VoiceService.prototype.getTwilioClient = () => ({
   calls:{create:async request => {dials.push(request.to);return {sid:'CA'+'a'.repeat(32),status:'queued'}}}
 });
+const seedSettings={...env,HOSTED_PILOT:'true'};
 require('./pilot/boot.cjs');
-const call = (path,method='GET') => fetch('http://localhost:3000/'+path,{method,headers:{authorization:'Bearer '+env.PILOT_OPERATOR_KEY}});
-async function test() {
+const call = (path,method='GET',id=env.SUPPLY_PROJECT_ID) => fetch('http://localhost:3000/'+path,{method,headers:{authorization:'Bearer '+env.PILOT_OPERATOR_KEY,'X-Demo-Run':id}});
+async function test(second=false) {
   for(let i=0;i<60;i++){
     if(await call('status').then(r=>r.json()).then(r=>r.connected).catch(()=>false))break;
     await delay(500);
@@ -123,6 +124,8 @@ async function test() {
   assert.equal((await fetch('http://localhost:3000/')).status,404);
   assert.equal((await fetch('http://localhost:3000/status')).status,401);
   assert.equal((await fetch('http://localhost:3000/report')).status,401);
+  assert.equal((await fetch('http://localhost:3000/reset',{method:'POST'})).status,401);
+  assert.equal((await call('reset','POST')).status,409);
   const r=await Promise.all([call('start','POST'),call('start','POST')]);
   assert.deepEqual(r.map(x=>x.status).sort(),[204,409]);
   assert.equal((await call('start','POST')).status,204);
@@ -208,7 +211,49 @@ async function test() {
     assert.equal(await db.supplyStep.count({where:{stage:'CHIEF_REVIEW'}}),1);
     assert.equal(received.length,count);
     await db.$disconnect();
-    console.log('PASS hosted pilot chief');
+    if(direct && !second){
+      const closed=await (await call('status')).json();
+      assert.ok(closed.canReset && closed.closed);
+      const oldId=closed.runId;
+      const oldDatabase=env.DATABASE_URL;
+      const profile=env.WA_PROFILE_ID;
+      const requests=await Promise.all([call('reset','POST'),call('reset','POST')]);
+      assert.deepEqual(requests.map(r=>r.status).sort(),[204,409]);
+      let next;
+      for(let i=0;i<80;i++){
+        next=await call('status').then(r=>r.json()).catch(()=>null);
+        if(next?.connected && next.runId!==oldId)break;
+        await delay(300);
+      }
+      assert.ok(next?.connected && next.created && !next.enabled && !next.closed && !next.claimed);
+      assert.ok(next.hasPrevious && !next.canReset && Date.parse(next.expires)>Date.now()+3300000);
+      assert.deepEqual(next.people,closed.people);
+      assert.deepEqual(next.work,closed.work);
+      assert.equal(next.calls.length+next.cases.length,0);
+      assert.notEqual(oldDatabase,env.DATABASE_URL);
+      assert.equal(profile,env.WA_PROFILE_ID);
+      // A container starting from the original environment must recover the
+      // active round, even after the first round's cutoff has passed.
+      const reopened=await require('./pilot/rounds.cjs').openRounds({...seedSettings,
+        SUPPLY_PILOT_EXPIRES_AT:new Date(0).toISOString()});
+      assert.equal(reopened.settings.SUPPLY_PROJECT_ID,next.runId);
+      assert.equal(reopened.settings.SUPPLY_PILOT_EXPIRES_AT,next.expires);
+      assert.equal(reopened.settings.DATABASE_URL,env.DATABASE_URL);
+      assert.ok(reopened.hasPrevious);
+      await reopened.close();
+      console.log('PASS persisted current round after original cutoff');
+      assert.equal((await call('start','POST',oldId)).status,409);
+      assert.equal((await call('reset','POST',oldId)).status,409);
+      const archive=await (await call('previous')).json();
+      assert.deepEqual(archive.replies,evidence);
+      assert.ok(!archive.data.qr && archive.data.closed && archive.data.calls.length===1);
+      assert.equal(received.length,count);
+      assert.equal(dials.length,1);
+      console.log('PASS reset, clean inactive worksite, retained history and stale requests blocked');
+      received.length=0;dials.length=0;fieldRecheck=0;
+      return test(true);
+    }
+    console.log('PASS hosted pilot chief',second?'second round':'first round');
     return;
   }
   assert.deepEqual(received.sort(),[...(busy ? ['56900000002'] : []),'56900000002','56900000002',...(busy ? ['56900000003'] : []),'56900000003','56900000003','56900000004']);

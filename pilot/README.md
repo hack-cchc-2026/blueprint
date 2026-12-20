@@ -2,21 +2,28 @@
 
 El ensayo está en **Automatizaciones → Demo en vivo** de la web de Dextraba (`/automatizaciones?demo=obra`). El servicio de `Dockerfile.pilot` mantiene la API y el trabajador de WhatsApp en una réplica. Su ruta raíz devuelve 404. La interfaz de operador está implementada en React en `front/src/components/LiveDemo.tsx`.
 
-Configurar `PILOT_UPSTREAM` en el servicio web con el origen HTTPS de la API del ensayo, sin barra final. El proxy solo admite las cinco rutas privadas bajo `/demo-obra/`. El navegador omite las cookies y envía la llave con el encabezado de autorización. Sin configurar el origen, el proxy local queda desconectado del ensayo real. Nunca incorporar la llave a la compilación de la web.
+Configurar `PILOT_UPSTREAM` en el servicio web con el origen HTTPS de la API del ensayo, sin barra final. El proxy solo admite las siete rutas privadas bajo `/demo-obra/`. El navegador omite las cookies y envía la llave con el encabezado de autorización. Sin configurar el origen, el proxy local queda desconectado del ensayo real. Nunca incorporar la llave a la compilación de la web.
 
 ## Puesta en marcha
 
 - Establecer `NODE_ENV=production`, `AUTO_SEED_DEMO=false`, `SUPPLY_PILOT=true`, transportes de WhatsApp y voz en `real` y correo en `sim`. Configurar el origen HTTPS en `PUBLIC_BASE_URL`, la línea Twilio con sus credenciales y firma, OpenAI, las claves JWT y el puerto HTTP.
-- Definir `WA_DEFAULT_TENANT_SLUG` y `VOICE_DEFAULT_TENANT_SLUG` como `piloto-obra`, un `WA_CLIENT_ID` exclusivo, `WA_PROJECT_CODE` y un UUID nuevo en `SUPPLY_PROJECT_ID`. Conservar ese UUID, el identificador de cliente y las claves durante los reinicios.
+- Definir `WA_DEFAULT_TENANT_SLUG` y `VOICE_DEFAULT_TENANT_SLUG` como `piloto-obra`, un `WA_CLIENT_ID` exclusivo, `WA_PROJECT_CODE` y `SUPPLY_ISOLATE_RUN=true` y un UUID inicial en `SUPPLY_PROJECT_ID`. Conservar ese UUID, el identificador de cliente y las claves durante los reinicios.
 - Usar las variables de contactos y escenario de `qa/private-supply-setup.cjs`. Definir `SUPPLY_ADMIN_PASSWORD`, `PILOT_OPERATOR_KEY` y `VOICE_TRIAL_KEY` como secretos independientes de 32 bytes aleatorios en hexadecimal. Tanto `SUPPLY_WHATSAPP_SENDER` como `VOICE_ALLOWED_DESTINATION` deben coincidir con `SUPPLY_SUPPLIER_PHONE`. Fijar un corte UTC en `SUPPLY_PILOT_EXPIRES_AT`. La ventana por defecto de la obra dura una hora desde su creación.
 - El usuario de PostgreSQL de `DATABASE_URL` requiere permiso de creación de bases si no existe `supply_pilot`. El proceso usa exclusivamente esa base para las migraciones y la operación, y el índice 9 de `REDIS_URL` para las colas. No reutilizar una base ajena. Los perfiles del dispositivo son efímeros. Un nuevo despliegue puede requerir vincular otra vez.
 - Iniciar sesión como administrador de constructora en Dextraba. Ingresar la llave de operador desde la pestaña o abrir el lanzador local privado que apunta a la web principal con el fragmento `#operador=<llave>`. La web retira el fragmento antes de iniciar el enrutador y conserva la llave en memoria hasta ocultar la demo, cerrar sesión o recargar. No compartir el lanzador, la clave ni el QR. El servicio autentica todas las operaciones. Solo quedan abiertos salud y los webhooks de voz con firma. La sesión de audio usa GPT Live 1.2.
 - Vincular el dispositivo correcto, pulsar **Crear empresa y activar seguimiento** una vez y comprobar los eventos. Una discrepancia requiere respuestas de ambos y aviso previo al jefe. Si ambos confirman el faltante, la llamada informativa precede al informe. La llamada nunca autoriza un pedido. No repetir la marcación ante resultado incierto.
 - **Finalizar seguimiento** es definitivo para este ensayo. Al vencer la ventana se detiene el trabajador y se desactiva la regla. Comprobar los dispositivos vinculados en el teléfono. El registro queda disponible para imprimir en el panel.
 
-## Repetir el ensayo con autorización
+## Repetir el ensayo desde Dextraba
 
-Finalizar el ensayo anterior y comprobar que no hay llamadas en curso. Para un nuevo ensayo en producción, activar `SUPPLY_ISOLATE_RUN=true`, asignar un UUID nuevo a `SUPPLY_PROJECT_ID` y actualizar el vencimiento. El servicio usa una base PostgreSQL `supply_pilot_<uuid sin guiones>` y una cola de WhatsApp propia. La base anterior conserva sus respuestas y reservas. No cambiar el UUID durante un reinicio ni para reintentar una llamada. Al volver a vincular, verificar el remitente antes de activar la nueva obra.
+1. En **Automatizaciones → Demo en vivo**, espera a que termine la gestión o usa **Finalizar seguimiento**. El botón **Reiniciar ensayo** aparece cuando se puede preparar otra ronda. Una llamada abierta, un envío pendiente o incierto, una baja de contacto o una alerta de seguridad impiden el reinicio.
+2. Confirma **Reiniciar ensayo**. Se prepara una empresa de ensayo con la misma obra, plan, stock inicial y cuatro contactos. Se abre una ventana nueva de una hora y la regla queda desactivada. **Ver ensayo anterior** abre el último informe con actividad en modo lectura. **Volver al ensayo actual** regresa a la nueva ronda.
+3. Comprueba el remitente. Dentro del mismo contenedor se reutiliza el perfil de WhatsApp. Si la sesión se perdió o el contenedor se reemplazó, vincula el teléfono con el QR de la pestaña.
+4. Solo al confirmar **Activar seguimiento** se habilitan los mensajes y la llamada informativa. Si la ventana termina sin empezar, vuelve a usar **Reiniciar ensayo**.
+
+En el servicio aislado, el UUID inicial identifica la base que guarda la ronda activa y los informes históricos. Se mantienen las variables de Railway. El servidor genera otro UUID por ronda y prepara una base PostgreSQL `supply_pilot_<uuid sin guiones>`, colas de WhatsApp y una reserva de voz propias. La tabla `PilotCurrent` se actualiza junto con `PilotArchive` tras preparar la obra. El servicio vuelve a abrir la ronda vigente al desplegarse. La llave privada permanece en memoria en la pestaña durante el cambio.
+
+La interfaz envía el identificador de `GET /status` en la cabecera `X-Demo-Run` de cada operación POST. `POST /reset` no recibe teléfonos, fechas ni parámetros de la obra. `GET /previous` recupera el último informe archivado sin códigos QR. Una solicitud repetida o procedente de una ronda anterior se rechaza con 409.
 
 ## Conversaciones de abastecimiento
 
@@ -47,4 +54,4 @@ Consultar el [flujo de decisión y las acciones permitidas](../docs/seguimiento-
 
 ### Ensayo reproducible
 
-`QA_DEMO_REPLIES=true sh qa/rehearse-hosted.sh` reproduce la [secuencia de cuatro participantes](../docs/seguimiento-de-obra.md#demo-en-vivo-con-cuatro-personas) en una red aislada. Verifica una sola respuesta en cajas, el acuse, las opciones 3 y 4, el borrador de jefatura y la ausencia de cuentas o tareas de Adquisiciones. `qa/live-demo-browser.mjs` comprueba la interfaz en Chromium contra la web de QA con las solicitudes del ensayo interceptadas. Los simuladores quedan fuera de producción.
+`QA_DEMO_REPLIES=true sh qa/rehearse-hosted.sh` reproduce la [secuencia de cuatro participantes](../docs/seguimiento-de-obra.md#demo-en-vivo-con-cuatro-personas) en una red aislada. Ejecuta dos rondas consecutivas y comprueba el cambio de base, la recuperación del informe y el rechazo de solicitudes antiguas. En cada ronda verifica una sola respuesta en cajas, el acuse, las opciones 3 y 4, el borrador de jefatura y la ausencia de cuentas o tareas de Adquisiciones. `qa/live-demo-browser.mjs` comprueba la interfaz en Chromium contra la web de QA con las solicitudes del ensayo interceptadas. Los simuladores quedan fuera de producción.

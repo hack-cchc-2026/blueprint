@@ -59,8 +59,30 @@ async function reconcileClosedDraft(db, run) {
   });
 }
 
-async function attach(app, stop) {
-  const { fixtureOptions, prepare } = require('../qa/private-supply-setup.cjs');
+async function ensureRunTable(db) {
+  await db.$executeRaw`CREATE TABLE IF NOT EXISTS "PilotRun" (
+    id boolean PRIMARY KEY DEFAULT TRUE CHECK(id), plan jsonb NOT NULL, stopped boolean DEFAULT FALSE,
+    claimed boolean DEFAULT FALSE, created timestamptz DEFAULT now())`;
+}
+
+async function provision(db,cfg) {
+  const { prepare } = require('../qa/private-supply-setup.cjs');
+  await ensureRunTable(db);
+  await db.$transaction(async tx => {
+    const p = await prepare(tx,cfg);
+    await tx.$executeRaw`INSERT INTO "PilotRun"(plan) VALUES (${JSON.stringify(p)}::jsonb)`;
+  },{timeout:60000});
+}
+
+function resetAllowed(state) {
+  if (!state.closed && !state.finished) return false;
+  if (state.calls.some(c=>!c.ended)) return false;
+  if (state.claimed && !state.calls.length) return false;
+  return !state.cases.some(c=>c.steps.some(s=>['SAFETY','OPT_OUT','UNKNOWN','SENDING','QUEUED','PENDING'].includes(s.status)));
+}
+
+async function attach(app, stop, rounds, reload) {
+  const { fixtureOptions } = require('../qa/private-supply-setup.cjs');
   const service = (path, name) => app.get(require('../api/dist/' + path)[name]);
   const db = service('prisma/prisma.service','PrismaService');
   const rules = service('automations/automations.service','AutomationsService');
@@ -80,9 +102,8 @@ async function attach(app, stop) {
   const expired = () => Date.now() >= Date.parse(expires);
   const key = env.VOICE_TRIAL_KEY;
   const voiceReady = voice.isConfigured && voice.liveModel === 'gpt-live-1.2' && voice.trialRequired;
-  await db.$executeRaw`CREATE TABLE IF NOT EXISTS "PilotRun" (
-    id boolean PRIMARY KEY DEFAULT TRUE CHECK(id), plan jsonb NOT NULL, stopped boolean DEFAULT FALSE,
-    claimed boolean DEFAULT FALSE, created timestamptz DEFAULT now())`;
+  const runId = env.SUPPLY_PROJECT_ID;
+  await ensureRunTable(db);
   async function read() {
     const [run] = await db.$queryRaw`SELECT * FROM "PilotRun"`;
     if (!run) return null;
@@ -111,10 +132,7 @@ async function attach(app, stop) {
     if (!run) {
       const cfg = fixtureOptions(env);
       cfg.projectId = env.SUPPLY_PROJECT_ID;
-      await db.$transaction(async tx => {
-        const p = await prepare(tx,cfg);
-        await tx.$executeRaw`INSERT INTO "PilotRun"(plan) VALUES (${JSON.stringify(p)}::jsonb)`;
-      },{timeout:60000});
+      await provision(db,cfg);
       run = await read();
     }
     if (run.stopped || expired()) throw Error('Closed');
@@ -129,7 +147,7 @@ async function attach(app, stop) {
       await db.$executeRaw`UPDATE "PilotRun" SET stopped=TRUE WHERE id`;
       if (run.enabled) await rules.updateRule(run.ctx,run.plan.ruleId,{enabled:false});
     }
-    stop();
+    await stop();
   }
   async function retryBusy() {
     const run = await read();
@@ -159,9 +177,11 @@ async function attach(app, stop) {
     if (won && !expired()) await monitor.trial(ctx,cases[0].missionId,key,{});
   }
   let busy = false;
+  let switching = false;
+  let timer, cutoff;
   let warning = false;
   async function exclusive(fn) {
-    if (busy) return false;
+    if (busy || switching) return false;
     busy = true;
     try { await fn(); return true; } finally { busy = false; }
   }
@@ -186,14 +206,14 @@ async function attach(app, stop) {
   }
   if (!active) await pause(initial);
   else {
-    const timer = setInterval(() => {
+    timer = setInterval(() => {
       if (!busy) exclusive(tick).catch(e => {
         warning = true;
         console.warn('Seguimiento pendiente',e.name,e.code);
       });
     },5000);
     timer.unref();
-    setTimeout(stop,Math.max(0,Date.parse(expires)-Date.now())).unref();
+    cutoff = setTimeout(stop,Math.max(0,Date.parse(expires)-Date.now())).unref();
   }
   // Operator-only report. Read just the responses associated with this run.
   // Do not expose unrelated chats, the device session or provider credentials.
@@ -220,7 +240,7 @@ async function attach(app, stop) {
     const calls = run ? (await voice.getStatus(run.ctx,key)).recentCalls : [];
     const work = {name:site.name,material:config.material,task:config.task,unit:'unidad',
       required:run?.plan.required ?? site.required ?? config.required,stock:run?.plan.stock ?? site.stock ?? config.stock};
-    return {...state,work,people,followup,finished,sender:env.SUPPLY_WHATSAPP_SENDER.slice(-4),expires,closed,voiceReady,model:voice.liveModel,warning,created:run?.created,
+    const snapshot = {...state,runId,work,people,followup,finished,sender:env.SUPPLY_WHATSAPP_SENDER.slice(-4),expires,closed,voiceReady,model:voice.liveModel,warning,created:run?.created,
       enabled:!!run?.enabled && !closed,claimed:!!run?.claimed,
       cases:cases.map(c => ({stage:c.stage,owner:c.owner,steps:c.steps.map(s=>({stage:s.stage.split('/')[0],
         status:s.status,channel:s.channel,at:s.createdAt,evidence:!!s.evidence,
@@ -228,6 +248,16 @@ async function attach(app, stop) {
       calls:calls.map(c=>({status:c.status,provider:!!c.callSid,stream:!!c.streamSid,
         audioIn:c.logs.some(l=>l.event==='audio.received'),audioOut:c.logs.some(l=>l.event==='audio.sent'),
         summary:c.endedAt?c.summary?.slice(0,500):undefined,reply:c.transcript.some(t=>t.role==='user' && t.text?.trim()),at:c.createdAt,ended:c.endedAt}))};
+    return {...snapshot, hasPrevious:!!rounds.hasPrevious, canReset:!!rounds.reset && resetAllowed(snapshot)};
+  }
+  async function reset() {
+    const data=await status();
+    if(!data.canReset)throw Error('Active or unsafe');
+    const replies=data.cases.length ? await report() : [];
+    await pause(await read());
+    const snapshot=data.cases.length ? {data:{...data,closed:true,enabled:false,canReset:false,qr:null,connected:false},replies} : null;
+    await rounds.reset(runId,snapshot);
+    switching=true;
   }
   const http = app.getHttpAdapter().getInstance();
   http.disable('x-powered-by');
@@ -240,16 +270,26 @@ async function attach(app, stop) {
     if (req.path === '/') return res.sendStatus(404);
     if (!authorized(req.headers.authorization,env.PILOT_OPERATOR_KEY)) return res.sendStatus(401);
     try {
+      if (switching) return res.sendStatus(409);
+      if (req.method === 'GET' && req.path === '/previous') {
+        const snapshot = await rounds.previous?.();
+        return snapshot ? res.json(snapshot) : res.sendStatus(404);
+      }
       if (req.method === 'GET' && req.path === '/report') return res.json(await report());
       if (req.method === 'GET' && req.path === '/status') return res.json(await status());
-      if (req.method !== 'POST' || !['/start','/pause','/retry-busy'].includes(req.path)) return res.sendStatus(404);
-      const ok = await exclusive(req.path === '/start' ? start : req.path === '/retry-busy' ? retryBusy : async () => pause(await read()));
+      if (req.method !== 'POST' || !['/start','/pause','/retry-busy','/reset'].includes(req.path)) return res.sendStatus(404);
+      // Stale tabs and retries must never operate on the following round.
+      if (rounds.reset && req.headers['x-demo-run']!==runId) return res.sendStatus(409);
+      const commands={'/start':start,'/pause':async()=>pause(await read()),'/retry-busy':retryBusy,'/reset':reset};
+      const ok = await exclusive(commands[req.path]);
+      if (ok && switching) setImmediate(reload);
       return res.sendStatus(ok ? 204 : 409);
     } catch (e) {
       console.error('Operación rechazada',req.path,e.name,e.code,e.stack?.split('\n').find(l=>l.includes('at ') && l.includes('/pilot/')));
       return res.sendStatus(409);
     }
   });
-  return active && !completed && (followup || !initial?.claimed);
+  return {active:active && !completed && (followup || !initial?.claimed),
+    dispose(){clearInterval(timer);clearTimeout(cutoff)}};
 }
-module.exports = {attach,authorized,nextAction,decisionComplete,reconcileClosedDraft};
+module.exports = {attach,provision,resetAllowed,authorized,nextAction,decisionComplete,reconcileClosedDraft};

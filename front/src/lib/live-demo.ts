@@ -12,7 +12,7 @@ export function setDemoOperator(value: string) {
   operator = value;
 }
 
-export type DemoAction = 'start' | 'pause' | 'retry-busy';
+export type DemoAction = 'reset' | 'start' | 'pause' | 'retry-busy';
 export type DemoStep = {
   stage: string;
   channel: string;
@@ -26,7 +26,11 @@ export type DemoReply = {
   text: string;
   quantity?: { value: number; unit: string; label: string; comparable: boolean };
 };
+export type DemoArchive = { data: DemoStatus; replies: DemoReply[] };
 export type DemoStatus = {
+  runId: string;
+  canReset: boolean;
+  hasPrevious: boolean;
   connected: boolean;
   qr: string | null;
   sender: string;
@@ -54,20 +58,23 @@ export type DemoStatus = {
 
 export function demoRequest(key: string, path: 'status', signal?: AbortSignal): Promise<DemoStatus>;
 export function demoRequest(key: string, path: 'report', signal?: AbortSignal): Promise<DemoReply[]>;
-export function demoRequest(key: string, path: DemoAction): Promise<void>;
+export function demoRequest(key: string, path: 'previous', signal?: AbortSignal): Promise<DemoArchive>;
+export function demoRequest(key: string, path: DemoAction, runId: string): Promise<void>;
 export async function demoRequest(
   key: string,
-  path: 'status' | 'report' | DemoAction,
-  signal?: AbortSignal,
-): Promise<DemoStatus | DemoReply[] | void> {
-  const read = path === 'status' || path === 'report';
+  path: 'status' | 'report' | 'previous' | DemoAction,
+  scope?: AbortSignal | string,
+): Promise<DemoStatus | DemoReply[] | DemoArchive | void> {
+  const read = path === 'status' || path === 'report' || path === 'previous';
+  const signal = typeof scope === 'string' ? undefined : scope;
+  const timeout = AbortSignal.timeout(path === 'reset' ? 90000 : 15000);
   const response = await fetch('/demo-obra/' + path, {
     method: read ? 'GET' : 'POST',
     credentials: 'omit',
     redirect: 'error',
     cache: 'no-store',
-    headers: { Authorization: 'Bearer ' + key },
-    signal: signal ? AbortSignal.any([signal, AbortSignal.timeout(15000)]) : AbortSignal.timeout(15000),
+    headers: { Authorization: 'Bearer ' + key, ...(typeof scope === 'string' && { 'X-Demo-Run': scope }) },
+    signal: signal ? AbortSignal.any([signal, timeout]) : timeout,
   });
   if (response.status === 401) throw new Error('Llave de operador incorrecta.');
   if (response.status === 409) throw new Error('La operación no está disponible. Revisa el estado del ensayo.');

@@ -7,6 +7,8 @@ import {
   PhoneCall,
   Printer,
   RefreshCw,
+  RotateCcw,
+  History,
   Warehouse,
   HardHat,
   ClipboardCheck,
@@ -30,6 +32,7 @@ const date = (at: string) =>
 const actions = {
   start: 'Crear empresa y activar seguimiento',
   pause: 'Finalizar seguimiento',
+  reset: 'Reiniciar ensayo',
   'retry-busy': 'Reintentar llamada',
 };
 const labels: Record<string, string> = {
@@ -94,25 +97,41 @@ export function LiveDemo() {
   const [action, setAction] = useState<DemoAction>();
   const [operationError, setOperationError] = useState('');
   const [pending, setPending] = useState(false);
+  const [archive, setArchive] = useState(false);
+  const [restarting, setRestarting] = useState(false);
   const [revision, refresh] = useState(0);
   useEffect(() => {
-    if (!key || pending) return;
+    if (!key || pending || action) return;
     const controller = new AbortController();
     const { signal } = controller;
     let timer: number;
+    const began = Date.now();
     async function read() {
       try {
+        if (archive) {
+          const prior = await demoRequest(key, 'previous', signal);
+          if (!signal.aborted) {
+            setSnapshot({ ...prior, updated: new Date().toISOString() });
+            setError('');
+          }
+          return;
+        }
         const data = await demoRequest(key, 'status', signal);
         const replies = data.cases.some((c) => c.steps.some((s) => s.evidence && s.status === 'REPLIED'))
           ? await demoRequest(key, 'report', signal)
           : [];
         if (signal.aborted) return;
         setDemoOperator(key);
+        setRestarting(false);
         setSnapshot({ data, replies, updated: new Date().toISOString() });
         setError('');
         if (data.closed) return;
       } catch (e) {
         if (signal.aborted) return;
+        if (restarting && Date.now() - began < 15000) {
+          timer = window.setTimeout(read, 800);
+          return;
+        }
         setError(
           e instanceof Error && e.message.startsWith('Llave')
             ? e.message
@@ -130,21 +149,35 @@ export function LiveDemo() {
       controller.abort();
       window.clearTimeout(timer);
     };
-  }, [key, pending, revision]);
+  }, [key, pending, revision, archive, restarting, action]);
+
+  function switchView(previous: boolean) {
+    setError('');
+    setOperationError('');
+    setSnapshot(undefined);
+    setAction(undefined);
+    setArchive(previous);
+  }
 
   function lock() {
     setDemoOperator('');
     setOperationError('');
+    setArchive(false);
+    setRestarting(false);
     setKey('');
     setSnapshot(undefined);
     setAction(undefined);
   }
   async function confirm() {
-    if (!action || pending) return;
+    if (!action || pending || archive || !snapshot) return;
     setOperationError('');
     setPending(true);
     try {
-      await demoRequest(key, action);
+      await demoRequest(key, action, snapshot.data.runId);
+      if (action === 'reset') {
+        setSnapshot(undefined);
+        setRestarting(true);
+      }
       setAction(undefined);
     } catch {
       setOperationError('No se pudo confirmar la operación. Verifica el registro antes de repetirla.');
@@ -205,7 +238,12 @@ export function LiveDemo() {
   if (!snapshot)
     return (
       <div className="dx-demo dx-demo-access">
-        {warning || <p role="status">Consultando la obra…</p>}
+        {warning || <p role="status">{restarting ? 'Preparando el nuevo ensayo…' : 'Consultando la obra…'}</p>}
+        {archive && (
+          <button className={secondary} onClick={() => switchView(false)}>
+            Volver al ensayo actual
+          </button>
+        )}
         {exit}
       </div>
     );
@@ -219,15 +257,17 @@ export function LiveDemo() {
   const net = last('FIELD_RECHECK');
   const initialNet = replies.find((r) => r.role === 'FIELD_RECHECK')?.quantity;
   const delta = stock?.comparable ? stock.value - work.stock : null;
-  const phase = d.closed
-    ? 'Ensayo cerrado'
-    : d.finished
-      ? 'Seguimiento completado'
-      : d.enabled
-        ? label(d.cases[0]?.stage || 'CHECK_STOCK')
-        : d.connected
-          ? 'Listo para iniciar'
-          : 'Vinculación pendiente';
+  const phase = archive
+    ? 'Informe anterior'
+    : d.closed
+      ? 'Ensayo cerrado'
+      : d.finished
+        ? 'Seguimiento completado'
+        : d.enabled
+          ? label(d.cases[0]?.stage || 'CHECK_STOCK')
+          : d.connected
+            ? 'Listo para iniciar'
+            : 'Vinculación pendiente';
   const canRetry =
     d.enabled &&
     d.calls.length === 1 &&
@@ -245,10 +285,27 @@ export function LiveDemo() {
           </h2>
           <p>
             {work.task} · {work.material}
+            {d.created && (
+              <span className="block">
+                Ensayo del {date(d.created)} a las {time(d.created)}
+              </span>
+            )}
           </p>
         </div>
         <div className="dx-demo-actions">
           <span role="status">{phase}</span>
+          {!archive && d.canReset && (
+            <button type="button" className={primary} disabled={pending || !!error} onClick={() => setAction('reset')}>
+              <RotateCcw size={16} />
+              Reiniciar ensayo
+            </button>
+          )}
+          {(archive || d.hasPrevious) && (
+            <button type="button" className={secondary} disabled={pending} onClick={() => switchView(!archive)}>
+              <History size={16} />
+              {archive ? 'Volver al ensayo actual' : 'Ver ensayo anterior'}
+            </button>
+          )}
           <button type="button" className={secondary} onClick={() => window.print()}>
             <Printer size={15} />
             Imprimir informe
@@ -257,6 +314,12 @@ export function LiveDemo() {
         </div>
       </div>
       {warning}
+      {!archive && d.hasPrevious && active && !d.enabled && (
+        <p className="dx-demo-ready" role="status">
+          Obra preparada con los cuatro participantes. Los mensajes y la llamada solo se habilitan al activar el
+          seguimiento.
+        </p>
+      )}
       {operationError && <p role="alert">{operationError}</p>}
       {d.warning && (
         <p role="alert">Hay una operación pendiente de revisión. Consulta el historial antes de continuar.</p>
@@ -438,18 +501,20 @@ export function LiveDemo() {
           <div className="dx-dialog-body space-y-4">
             <h2>{buttonText(action)}</h2>
             <p>
-              {action === 'pause'
-                ? 'El cierre es definitivo para este ensayo. Podrás consultar las respuestas y el informe.'
-                : action === 'start'
-                  ? 'Se enviarán mensajes reales a terreno, bodega y jefatura. El agente podrá llamar al proveedor por Twilio para consultar disponibilidad y plazos.'
-                  : 'Se hará una segunda llamada real al proveedor. Los mensajes de WhatsApp no se repetirán.'}
+              {action === 'reset'
+                ? 'Se guardará el informe anterior y se preparará una nueva ronda de una hora para los mismos cuatro participantes. El seguimiento quedará desactivado. Si WhatsApp perdió la conexión, podrás vincularlo aquí.'
+                : action === 'pause'
+                  ? 'El cierre es definitivo para este ensayo. Podrás consultar las respuestas y el informe.'
+                  : action === 'start'
+                    ? 'Se enviarán mensajes reales a terreno, bodega y jefatura. El agente podrá llamar al proveedor por Twilio para consultar disponibilidad y plazos.'
+                    : 'Se hará una segunda llamada real al proveedor. Los mensajes de WhatsApp no se repetirán.'}
             </p>
             <div className="dx-demo-actions">
               <button className={secondary} disabled={pending} onClick={() => setAction(undefined)}>
                 Cancelar
               </button>
               <button className={primary} disabled={pending} onClick={confirm}>
-                {pending ? 'Procesando…' : buttonText(action)}
+                {pending ? (action === 'reset' ? 'Preparando ensayo…' : 'Procesando…') : buttonText(action)}
               </button>
             </div>
           </div>

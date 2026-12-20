@@ -39,3 +39,15 @@ test('a restart after the final chief receipt does not ask for a new device',()=
   assert.ok(decisionComplete([{stage:'CHIEF_PLAN',status:'PAUSE'},receipt]));
   assert.ok(decisionComplete([{stage:'CHIEF_NEXT',status:'DRAFT'},{stage:'CHIEF_NEXT_ACK',status:'SENT'}]));
 });
+
+test('reset requires a completed or stopped run and no live call, pending send or safety hold',()=>{
+  const {resetAllowed}=require('../pilot/portal.cjs');
+  const done={finished:true,closed:false,claimed:true,calls:[{ended:'2026-12-20T00:30:00Z'}],cases:[{steps:[]}]};
+  assert.ok(resetAllowed(done));
+  assert.ok(resetAllowed({...done,finished:false,closed:true}));
+  assert.ok(!resetAllowed({...done,finished:false}));
+  assert.ok(!resetAllowed({...done,calls:[{}]}));
+  assert.ok(!resetAllowed({...done,calls:[]}));
+  for(const status of ['PENDING','QUEUED','UNKNOWN','SENDING','OPT_OUT','SAFETY'])
+    assert.ok(!resetAllowed({...done,cases:[{steps:[{status}]}]}));
+});

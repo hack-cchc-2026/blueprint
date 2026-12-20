@@ -41,7 +41,11 @@ export default async function liveDemo(page, origin) {
       detail: 'Faltante neto informado · 2 cajas (equivalencia en unidades pendiente)',
     },
   );
+  let previous;
   const state = {
+    runId: 'one',
+    canReset: false,
+    hasPrevious: false,
     connected: true,
     voiceReady: true,
     sender: '0001',
@@ -61,7 +65,24 @@ export default async function liveDemo(page, origin) {
     assert.equal(req.headers().authorization, 'Bearer ' + key);
     const path = new URL(req.url()).pathname.split('/').at(-1);
     if (req.method() === 'POST') {
+      assert.equal(req.headers()['x-demo-run'], state.runId);
       posts.push(path);
+      if (path === 'reset') {
+        previous = { data: structuredClone(state), replies: record };
+        Object.assign(state, {
+          runId: 'two',
+          hasPrevious: true,
+          canReset: false,
+          created: at,
+          finished: false,
+          enabled: false,
+          connected: true,
+          closed: false,
+          cases: [],
+          calls: [],
+        });
+        return route.fulfill({ status: 204 });
+      }
       Object.assign(state, {
         enabled: true,
         created: at,
@@ -70,10 +91,10 @@ export default async function liveDemo(page, origin) {
         cases: [{ stage: 'REVIEW', owner: 'Jefatura', steps }],
         calls: [{ status: 'completed', at, summary: 'Disponibilidad en tres días, entre las 09:00 y las 12:00.' }],
       });
-      if (path === 'pause') Object.assign(state, { closed: true, enabled: false });
+      if (path === 'pause') Object.assign(state, { closed: true, enabled: false, canReset: true });
       return route.fulfill({ status: 204 });
     }
-    return route.fulfill({ json: path === 'report' ? record : state });
+    return route.fulfill({ json: path === 'previous' ? previous : path === 'report' ? record : state });
   });
   await page.goto(origin + '/automatizaciones?demo=obra#operador=' + key);
   await page.getByRole('button', { name: 'Entrar a mi constructora' }).click();
@@ -106,6 +127,24 @@ export default async function liveDemo(page, origin) {
     if (process.env.QA_DEMO_SCREENSHOTS)
       await page.screenshot({ path: process.env.QA_DEMO_SCREENSHOTS + '-' + width + '.png', fullPage: true });
   }
+  const reset = 'Reiniciar ensayo';
+  await button(reset).click();
+  await button('Cancelar').click();
+  assert.deepEqual(posts, ['start', 'pause']);
+  await button(reset).click();
+  await page.getByRole('dialog').getByRole('button', { name: reset }).click();
+  await button('Activar seguimiento').waitFor();
+  assert.deepEqual(posts, ['start', 'pause', 'reset']);
+  assert.equal(await page.getByText('2 cajas', { exact: true }).count(), 0);
+  assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth));
+  if (process.env.QA_DEMO_SCREENSHOTS)
+    await page.screenshot({ path: process.env.QA_DEMO_SCREENSHOTS + '-reset.png', fullPage: true });
+  await button('Ver ensayo anterior').click();
+  await page.getByText('2 cajas', { exact: true }).waitFor();
+  assert.equal(await button(reset).count(), 0);
+  await button('Volver al ensayo actual').click();
+  await button('Activar seguimiento').waitFor();
+  assert.deepEqual(posts, ['start', 'pause', 'reset']);
   await button('Ocultar demo').click();
   await page.getByLabel('Llave del operador').waitFor();
 }
