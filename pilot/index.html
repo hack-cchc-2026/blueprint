@@ -1,0 +1,80 @@
+<!doctype html>
+<html lang="es"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Dextraba · Coordinación de obra</title>
+<style>
+*{box-sizing:border-box}body{margin:0;background:#f5f6f2;color:#173332;font:16px/1.5 system-ui,sans-serif}main{max-width:1000px;margin:auto;padding:26px 5vw}
+header,footer,.row{display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap}header{border-bottom:1px solid #c6d3ce;padding-bottom:20px}
+b{font-size:22px;letter-spacing:-1px}small,footer,li{color:#526560;font-size:14px}h1{letter-spacing:-1.6px;line-height:1.12;font-size:clamp(28px,4vw,41px);margin:32px 0 13px}
+h2{font-size:18px;margin:0 0 12px}p{margin:10px 0 16px}section{display:grid;grid-template-columns:1fr 1.25fr;gap:20px;margin:25px 0}
+article{border-radius:18px;padding:24px;background:white;border:1px solid #dde3dd}img{display:block;width:min(100%,310px);margin:auto;image-rendering:pixelated}
+button{border:none;background:#07584c;color:white;border-radius:10px;padding:13px 16px;font:600 15px system-ui;cursor:pointer}button:disabled{background:#e5ebe8;color:#63726d;cursor:default}
+#start{width:100%;margin-top:16px}#pause{background:#9b3e24}#report{background:none;color:#07584c;border:1px solid}strong{background:#dff1d8;padding:6px 11px;border-radius:7px;font-size:13px}
+.row{padding:10px 0;border-bottom:1px solid #e8ebe8}#error{color:#95351c}ol{padding-left:21px}footer{margin-top:18px}[hidden]{display:none!important}
+@media(max-width:740px){section{grid-template-columns:1fr}article{padding:18px}}@media print{button,#device,header strong{display:none}section{display:block}body{background:#fff}}
+</style>
+<main><header><b>Dextraba</b><strong>Producción · Ensayo privado</strong></header>
+<p role="alert" id="error">Abre el acceso privado para ver el ensayo.</p>
+<div id="panel" hidden>
+<h1 id="title">Vincula el WhatsApp de la obra</h1>
+<p id="subtitle">En el teléfono del proveedor, abre WhatsApp → Dispositivos vinculados → Vincular un dispositivo. Escanea el QR de esta página.</p>
+<section><article id="device"><h2 id="wa">Conectando con WhatsApp…</h2>
+<img id="qr" hidden alt="QR de vinculación de WhatsApp"><small id="tip"></small></article>
+<article><h2>Edificio Alerce · Plan semanal</h2>
+<p>Revestimiento en segundo piso. El plan de prueba requiere 42 unidades de cerámicos y registra 8 disponibles en bodega.</p>
+<div class="row"><span id="field">Terreno</span> <small>WhatsApp</small></div>
+<div class="row"><span id="store">Bodega</span> <small>WhatsApp</small></div>
+<div class="row"><span id="chief">Jefatura</span> <small>Informe por WhatsApp</small></div>
+<div class="row"><span id="supplier">Proveedor</span> <small>Twilio · GPT Live 1.2</small></div>
+<p><small>Al activar, se envían mensajes reales. Con respuestas válidas de terreno y bodega, el agente puede llamar una vez para consultar disponibilidad y plazos. Sin cantidades, reservas ni compras.</small></p>
+<button id="start" disabled>Crear empresa y activar seguimiento</button>
+</article></section>
+<article><div class="row"><h2>Informe de actividad</h2><strong id="phase"></strong></div>
+<ol id="log"></ol><div class="row"><button id="report">Imprimir informe</button><button id="pause" hidden>Finalizar seguimiento</button></div></article>
+<footer><span id="expires"></span><span id="updated"></span></footer></div></main>
+<script>
+const el=id=>document.getElementById(id);
+if(location.hash){sessionStorage.setItem('operator',location.hash.slice(1));history.replaceState(null,'','/')}
+const key=sessionStorage.getItem('operator');
+const request=async(path,method='GET')=>{
+ const res=await fetch('/'+path,{method,cache:'no-store',headers:{Authorization:'Bearer '+key}});
+ if(!res.ok)throw Error(res.status===401?'Acceso privado inválido.':'No se pudo completar la operación. Verifica la conexión y el estado del piloto.');
+ if(method==='GET')return res.json();
+};
+const time=t=>new Date(t).toLocaleTimeString('es-CL',{timeZone:'America/Santiago'});
+let pending=false,notice='';
+const names={FIELD_WORKER:'Terreno',WAREHOUSE_KEEPER:'Bodega',REPORT_REVIEW:'Aviso a jefatura',REPORT_VALIDATE_COMMITMENT:'Informe a jefatura',SUPPLIER_CALL:'Llamada al proveedor',AVAILABILITY_REQUEST:'Consulta de disponibilidad',CONTACT_SUPPLIER:'Coordinación con proveedor',CHECK_STOCK:'Validación de existencias',REVIEW:'Revisión',REPLIED:'Respuesta recibida',SENT:'Enviado',DELIVERED:'Entregado',PENDING:'Pendiente',QUEUED:'En cola',FAILED:'Falló',UNKNOWN:'Sin confirmar',SENDING:'Enviando'};
+const label=s=>names[s]||s.replaceAll('_',' ');
+function show(d){
+ el('panel').hidden=false;
+ for(const [id,name] of Object.entries(d.people))el(id).textContent=name;
+ const supplier=d.people.supplier.split(' · ')[0];
+ el('error').textContent=notice||(d.warning?'Hay una operación pendiente de revisión.':'');
+ el('title').textContent=d.closed?'Ensayo finalizado':d.enabled?'Seguimiento en curso':d.connected?'WhatsApp de '+supplier+' vinculado':'Vincula el WhatsApp de '+supplier;
+ el('subtitle').hidden=d.closed||d.connected;
+ el('wa').textContent=d.closed?'Sesión cerrada':d.connected?'WhatsApp verificado · ••'+d.sender:d.qr?'Escanea el QR':'Esperando conexión…';
+ el('tip').textContent=d.closed?'Se detuvieron los nuevos envíos.':d.connected?'Las respuestas se asocian automáticamente a cada consulta. Nadie necesita escribir códigos.':'El código se renueva automáticamente. No lo compartas.';
+ el('qr').hidden=!d.qr;
+ if(d.qr){if(el('qr').src!==d.qr)el('qr').src=d.qr}else el('qr').removeAttribute('src');
+ el('start').disabled=pending||d.enabled||d.closed||!d.connected||!d.voiceReady;
+ el('start').textContent=d.closed?'Ensayo cerrado':d.enabled?'Seguimiento activo':d.created?'Activar seguimiento':'Crear empresa y activar seguimiento';
+ el('pause').hidden=!d.enabled;
+ el('phase').textContent=d.closed?'Cerrado':d.cases.length?label(d.cases[0].stage):d.enabled?'Buscando faltantes':'Sin iniciar';
+ const entries=[d.created?time(d.created)+' · Empresa y obra creadas':'Empresa pendiente de creación'];
+ for(const c of d.cases)for(const s of c.steps)entries.push(time(s.at)+' · '+label(s.stage)+' · '+label(s.status));
+ for(const c of d.calls)entries.push(time(c.at)+' · Twilio · '+c.status+(c.reply?' · Respuesta registrada':''));
+ el('log').replaceChildren(...entries.map(t=>{const li=document.createElement('li');li.textContent=t;return li}));
+ el('expires').textContent='Cierre programado a las '+time(d.expires)+' de Chile';
+ el('updated').textContent='Actualizado a las '+time(Date.now());
+}
+async function refresh(){
+ try{show(await request('status'))}catch(e){el('qr').hidden=true;el('start').disabled=true;el('error').textContent=e.message}
+}
+for(const id of ['start','pause'])el(id).onclick=async()=>{
+ if(pending)return;
+ pending=true;el(id).disabled=true;notice='';
+ try{await request(id,'POST')}catch(e){notice=e.message}
+ pending=false;el('pause').disabled=false;await refresh()
+};
+el('report').onclick=()=>window.print();
+if(key){refresh();setInterval(()=>{if(!pending)refresh()},3000)}
+</script></html>

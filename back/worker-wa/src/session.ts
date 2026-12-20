@@ -225,6 +225,9 @@ export class WhatsappSession {
   async stop() {
     if (this.stopped) return;
     this.stopped = true;
+    if (this.pilot && process.env.HOSTED_PILOT === 'true' && this.client?.info) {
+      await this.client.logout().catch(() => undefined);
+    }
     clearInterval(this.heartbeat);
     clearTimeout(this.retry);
     this.client?.removeAllListeners();

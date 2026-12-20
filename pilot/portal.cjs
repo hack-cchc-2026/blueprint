@@ -1,0 +1,163 @@
+'use strict';
+const { timingSafeEqual } = require('node:crypto');
+const { readFileSync } = require('node:fs');
+const env = process.env;
+
+function authorized(header, key) {
+  if (!key || !header) return false;
+  const expected = Buffer.from('Bearer ' + key);
+  const received = Buffer.from(header);
+  return expected.length === received.length && timingSafeEqual(expected, received);
+}
+
+function nextAction(cases, plan) {
+  if (cases.length !== 1) return;
+  const [c] = cases;
+  if (c.simulated || c.ruleId !== plan.ruleId || c.projectId !== plan.projectId || c.remaining <= 0 ||
+      c.constraintIds.length !== 1 || c.constraintIds[0] !== plan.constraintId || c.proposal ||
+      c.steps.some(s => s.channel === 'CALL' ||
+        ['SAFETY','CORRECTION','UNKNOWN','FAILED','OPT_OUT'].includes(s.status))) return;
+  if (!['FIELD_WORKER','WAREHOUSE_KEEPER'].every(role =>
+    c.steps.some(s => s.stage === role && s.status === 'REPLIED' && s.evidence))) return;
+  if (c.stage === 'REVIEW' && !c.missionId &&
+      c.steps.some(s => s.stage === 'REPORT_REVIEW' && ['SENT','DELIVERED'].includes(s.status)) &&
+      !c.steps.some(s => s.stage === 'AVAILABILITY_REQUEST')) return 'availability';
+  if (c.stage === 'CONTACT_SUPPLIER' && c.trialReady && c.missionId) return 'call';
+}
+
+async function attach(app, stop) {
+  const { fixtureOptions, prepare } = require('../qa/private-supply-setup.cjs');
+  const service = (path, name) => app.get(require('../api/dist/' + path)[name]);
+  const db = service('prisma/prisma.service','PrismaService');
+  const rules = service('automations/automations.service','AutomationsService');
+  const monitor = service('automations/supply-monitor','SupplyMonitor');
+  const voice = service('voice/voice.service','VoiceService');
+  const wa = service('whatsapp/whatsapp.service','WhatsappService');
+  const html = readFileSync(__dirname + '/index.html','utf8');
+  const contacts = fixtureOptions(env).people;
+  const people = {field:contacts.FIELD_WORKER.name+' · Terreno',store:contacts.WAREHOUSE_KEEPER.name+' · Bodega',
+    chief:contacts.SITE_CHIEF.name+' · Jefatura',supplier:contacts.SUPPLIER.name+' · Proveedor'};
+  const expires = env.SUPPLY_PILOT_EXPIRES_AT;
+  const expired = () => Date.now() >= Date.parse(expires);
+  const key = env.VOICE_TRIAL_KEY;
+  const voiceReady = voice.isConfigured && voice.liveModel === 'gpt-live-1.2' && voice.trialRequired;
+  await db.$executeRaw`CREATE TABLE IF NOT EXISTS "PilotRun" (
+    id boolean PRIMARY KEY DEFAULT TRUE CHECK(id), plan jsonb NOT NULL, stopped boolean DEFAULT FALSE,
+    claimed boolean DEFAULT FALSE, created timestamptz DEFAULT now())`;
+  async function read() {
+    const [run] = await db.$queryRaw`SELECT * FROM "PilotRun"`;
+    if (!run) return null;
+    const p = run.plan;
+    if (p.projectId !== env.SUPPLY_PROJECT_ID || p.tenantSlug !== env.WA_DEFAULT_TENANT_SLUG) throw Error('Scope');
+    env.SUPPLY_RULE_ID = p.ruleId;
+    env.SUPPLY_CONSTRAINT_ID = p.constraintId;
+    const user = await db.user.findFirstOrThrow({where:{tenantId:p.tenantId,email:p.adminEmail},
+      include:{membership:true,projectRoles:true,tenant:true}});
+    if (user.membership?.role !== 'TENANT_ADMIN') throw Error('Admin');
+    const ctx = {tenantId:p.tenantId, tenantSlug:p.tenantSlug,tenantName:user.tenant.name,
+      userId:user.id, email:user.email, fullName:user.fullName, tenantRole:user.membership.role,
+      rolesVersion:user.membership.rolesVersion, projectRoles:user.projectRoles};
+    const rule = await db.automationRule.findFirstOrThrow({where:{id:p.ruleId,projectId:p.projectId,tenantId:p.tenantId}});
+    return {...run,ctx,enabled:rule.enabled};
+  }
+  async function device() {
+    const state = await wa.getStatus({tenantSlug:env.WA_DEFAULT_TENANT_SLUG,tenantRole:'TENANT_ADMIN'});
+    const connected = state.transportMode === 'real' && state.readyToSend &&
+      state.info?.number === env.SUPPLY_WHATSAPP_SENDER.slice(1);
+    return {connected:!!connected, status:state.status, qr:state.qrDataUrl};
+  }
+  async function start() {
+    if (expired() || !voiceReady || !(await device()).connected) throw Error('Channels');
+    let run = await read();
+    if (!run) {
+      const cfg = fixtureOptions(env);
+      cfg.projectId = env.SUPPLY_PROJECT_ID;
+      await db.$transaction(async tx => {
+        const p = await prepare(tx,cfg);
+        await tx.$executeRaw`INSERT INTO "PilotRun"(plan) VALUES (${JSON.stringify(p)}::jsonb)`;
+      },{timeout:60000});
+      run = await read();
+    }
+    if (run.stopped || expired()) throw Error('Closed');
+    if (run.enabled) return;
+    const v = await voice.getStatus(run.ctx,key);
+    if (!v.canCall || v.transportMode !== 'real' || v.recentCalls.length ||
+        await db.supplyCase.count({where:{projectId:run.plan.projectId}})) throw Error('Used');
+    await rules.updateRule(run.ctx,run.plan.ruleId,{enabled:true});
+  }
+  async function pause(run) {
+    if (run) {
+      await db.$executeRaw`UPDATE "PilotRun" SET stopped=TRUE WHERE id`;
+      if (run.enabled) await rules.updateRule(run.ctx,run.plan.ruleId,{enabled:false});
+    }
+    stop();
+  }
+  async function tick() {
+    const run = await read();
+    if (expired() || run?.stopped) return pause(run);
+    if (!run?.enabled || run.claimed) return;
+    const {ctx,plan} = run;
+    const cases = await monitor.list(ctx,plan.projectId);
+    const action = nextAction(cases,plan);
+    if (!action || !(await device()).connected) return;
+    if (action === 'availability') return monitor.requestAvailability(ctx,cases[0].id,key,{});
+    // Never retry an uncertain provider submission, including across restarts.
+    const won = await db.$executeRaw`UPDATE "PilotRun" SET claimed=TRUE WHERE id AND NOT stopped AND NOT claimed`;
+    if (won && !expired()) await monitor.trial(ctx,cases[0].missionId,key,{});
+  }
+  let busy = false;
+  let warning = false;
+  async function exclusive(fn) {
+    if (busy) return false;
+    busy = true;
+    try { await fn(); return true; } finally { busy = false; }
+  }
+  const initial = await read();
+  const active = !expired() && !initial?.stopped;
+  if (!active) await pause(initial);
+  else {
+    const timer = setInterval(() => {
+      if (!busy) exclusive(tick).catch(e => {
+        warning = true;
+        console.warn('Seguimiento pendiente',e.name,e.code);
+      });
+    },5000);
+    timer.unref();
+    setTimeout(stop,Math.max(0,Date.parse(expires)-Date.now())).unref();
+  }
+  async function status() {
+    const run = await read();
+    const closed = expired() || !!run?.stopped;
+    const state = closed ? {connected:false,status:'OFFLINE',qr:null} : await device();
+    const cases = run ? await monitor.list(run.ctx,run.plan.projectId) : [];
+    const calls = run ? (await voice.getStatus(run.ctx,key)).recentCalls : [];
+    return {...state,people,sender:env.SUPPLY_WHATSAPP_SENDER.slice(-4),expires,closed,voiceReady,model:voice.liveModel,warning,created:run?.created,
+      enabled:!!run?.enabled && !closed,claimed:!!run?.claimed,
+      cases:cases.map(c => ({stage:c.stage,steps:c.steps.map(s=>({stage:s.stage.split('/')[0],
+        status:s.status,channel:s.channel,at:s.createdAt,evidence:!!s.evidence}))})),
+      calls:calls.map(c=>({status:c.status,provider:!!c.callSid,stream:!!c.streamSid,
+        reply:c.transcript.some(t=>t.role==='user' && t.text?.trim()),at:c.createdAt,ended:c.endedAt}))};
+  }
+  const http = app.getHttpAdapter().getInstance();
+  http.disable('x-powered-by');
+  http.use(async (req,res,next) => {
+    res.set({'Cache-Control':'no-store','X-Frame-Options':'DENY','Referrer-Policy':'no-referrer',
+      'X-Content-Type-Options':'nosniff','Content-Security-Policy':"default-src 'none'; frame-ancestors 'none'; base-uri 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; img-src data:; connect-src 'self'"});
+    if (req.method === 'POST' && /^\/api\/v1\/voice\/(incoming|callback)$/.test(req.path) &&
+        /^call_[a-f0-9-]{36}$/.test(req.query.contextId)) return next();
+    if (req.method === 'GET' && req.path === '/health') return res.json({ok:true});
+    if (req.method === 'GET' && req.path === '/') return res.type('html').send(html);
+    if (!authorized(req.headers.authorization,env.PILOT_OPERATOR_KEY)) return res.sendStatus(401);
+    try {
+      if (req.method === 'GET' && req.path === '/status') return res.json(await status());
+      if (req.method !== 'POST' || !['/start','/pause'].includes(req.path)) return res.sendStatus(404);
+      const ok = await exclusive(req.path === '/start' ? start : async () => pause(await read()));
+      return res.sendStatus(ok ? 204 : 409);
+    } catch (e) {
+      console.error('Operación rechazada',req.path,e.name,e.code,e.stack?.split('\n').find(l=>l.includes('at ') && l.includes('/pilot/')));
+      return res.sendStatus(409);
+    }
+  });
+  return active;
+}
+module.exports = {attach,authorized,nextAction};

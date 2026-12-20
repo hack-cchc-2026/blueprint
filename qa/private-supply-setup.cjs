@@ -23,6 +23,12 @@ function options(env, now = new Date()) {
   for (const name of ['WA_TRANSPORT', 'VOICE_TRANSPORT', 'EMAIL_TRANSPORT']) {
     check(env[name] === 'sim', 'Para preparar la obra usa ' + name + '=sim.');
   }
+  return fixtureOptions(env, now);
+}
+
+// Pure fixture validation shared with the isolated production runner.
+function fixtureOptions(env, now = new Date()) {
+  check(env.AUTO_SEED_DEMO === 'false' && env.NODE_ENV !== 'demo', 'Desactiva la demo.');
   const url = new URL(env.DATABASE_URL);
   check(['postgresql:', 'postgres:'].includes(url.protocol) && url.pathname === '/supply_pilot' &&
     !url.searchParams.has('options') && (url.searchParams.get('schema') || 'public') === 'public',
@@ -120,6 +126,7 @@ async function prepareSite(tx, cfg, tenant, admin, site) {
   const selected = projectCode === cfg.projectCode;
   const shortage = required - stock;
   const project = await tx.project.create({ data: {
+    ...(selected && cfg.projectId ? { id: cfg.projectId } : {}),
     tenantId: tenant.id, name: site.name, code: projectCode, workingHoursJson: workingHours,
   } });
   const scope = { tenantId: tenant.id, projectId: project.id };
@@ -247,7 +254,7 @@ async function main() {
   }
 }
 
-module.exports = { options, pilotRules, prepare };
+module.exports = { fixtureOptions, options, pilotRules, prepare };
 if (require.main === module || module.id === '[stdin]') main().catch(error => {
   // Never include driver messages, which can contain input records or URLs.
   console.error(error instanceof SetupError ? error.message :

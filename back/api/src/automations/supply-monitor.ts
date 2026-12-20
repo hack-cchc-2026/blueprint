@@ -1030,7 +1030,7 @@ export class SupplyMonitor {
     const mode = (c.rule.armedModes as Modes).CALL;
     if (pilot() && mode === 'real' && !this.voice.trialRequired) throw new ForbiddenException();
     const trial = mode === 'real' && !!this.voice.trialRequired;
-    const informational = !!stepOf(c, 'AVAILABILITY_REQUEST');
+    const informational = !!stepOf(c, 'AVAILABILITY_REQUEST') || (pilot() && process.env.HOSTED_PILOT === 'true');
     if (informational && (!pilot() || !trial)) throw new ForbiddenException();
     const objective = informational
       ? 'Consulta informativa de disponibilidad y plazos. Pregunta a ' + to.name +
@@ -1483,7 +1483,7 @@ export class SupplyMonitor {
           },
         }),
       ]);
-    if (result.kind === 'reply' && stepOf(c, 'AVAILABILITY_REQUEST')) {
+    if (result.kind === 'reply' && (stepOf(c, 'AVAILABILITY_REQUEST') || (pilot() && process.env.HOSTED_PILOT === 'true'))) {
       const summary = call?.summary?.trim().slice(0, 500);
       return this.move(c, ctx, 'REVIEW',
         'Consulta informativa atendida. Sin compromiso de despacho. Jefatura debe conciliar la demanda y las existencias.' +
