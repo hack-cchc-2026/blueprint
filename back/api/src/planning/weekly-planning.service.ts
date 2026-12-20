@@ -206,7 +206,7 @@ export class WeeklyPlanningService {
     const scope = { tenantId: ctx.tenantId, projectId };
     const project = await this.prisma.project.findFirst({
       where: { tenantId: ctx.tenantId, id: projectId, status: 'ACTIVE' },
-      select: { id: true, code: true, status: true },
+      select: { id: true, code: true, status: true, erpConfigJson: true },
     });
     if (!project) throw new NotFoundException('Obra no disponible.');
     const supply = await this.erp.weeklySupply(ctx, project, rows);
@@ -244,7 +244,7 @@ export class WeeklyPlanningService {
     // outside the transaction and recheck permissions and the site on commit.
     const site = await this.prisma.project.findFirst({
       where, select: {
-        id: true, code: true, status: true,
+        id: true, code: true, status: true, erpConfigJson: true,
         planVersions: { select: { versionNumber: true }, orderBy: { versionNumber: 'desc' }, take: 1 },
       },
     });
